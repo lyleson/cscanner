@@ -49,6 +49,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOTOOLCHAIN=local "$go_exe" build -tri
     -o "$payload/cscanner-agent" ./cmd/cscanner-agent
 install -m 0644 "$root/packaging/linux/cscanner-agent.service" "$payload/cscanner-agent.service"
 install -m 0600 "$root/packaging/linux/agent.conf" "$payload/agent.conf"
+install -m 0644 "$root/LICENSE" "$payload/LICENSE"
 
 mkdir -p "$topdir/BUILD" "$topdir/BUILDROOT" "$topdir/RPMS" "$topdir/SOURCES" "$topdir/SPECS" "$topdir/SRPMS"
 rpmbuild -bb "$root/packaging/linux/cscanner-agent.spec" \

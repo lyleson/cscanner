@@ -14,8 +14,8 @@ hosted service.
 > authentication (mutual TLS with signed sync envelopes), signed policy delivery, job
 > dispatch and TUF-verified agent self-update with staged install and rollback, and packages
 > that install the service definitions and their supervisor retry policy (Windows MSI, Linux
-> `.deb`/`.rpm`, server container image). Server-side release approval and rollout, per-user
-> console accounts and the project licence are still missing: [`DEVELOPMENT.md`](DEVELOPMENT.md)
+> `.deb`/`.rpm`, server container image). Server-side release approval and rollout, and
+> per-user console accounts are still missing: [`DEVELOPMENT.md`](DEVELOPMENT.md)
 > §10 lists every release blocker. The documents below are normative: implementation work must
 > comply with them. See [`AGENTS.md`](AGENTS.md) for the change-control rules that protect them.
 
@@ -261,9 +261,10 @@ private keys must never be committed to this repository.
 
 ## 7. License and branding
 
-Licensing is an open owner decision and must be recorded in a `LICENSE` file before the
-first public release; until then this repository grants no distribution rights beyond what
-the owner states elsewhere.
+CScanner is released under the MIT License; see [`LICENSE`](LICENSE). The same terms cover the
+binaries and packages built from this repository, which carry the licence in their metadata
+(the RPM `License:` field, the container image's `org.opencontainers.image.licenses` label and
+the `.deb` copyright file).
 
 The name **CScanner** and the vector mark in `assets/logo.svg` are the project's identity
 and must be used consistently in documentation, configuration, package metadata and

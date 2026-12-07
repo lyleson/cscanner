@@ -14,9 +14,7 @@ Version:        %{agent_version}
 Release:        1%{?dist}
 Summary:        CScanner endpoint agent
 
-# CScanner has no LICENSE file yet (README.md section 7), so the packages may not claim
-# a licence. Replace with the owner's choice before a public release.
-License:        Unlicensed
+License:        MIT
 URL:            https://github.com/cscanner/cscanner
 
 Requires:       systemd
@@ -43,6 +41,7 @@ install -d -m 0755 %{buildroot}/etc/cscanner
 install -m 0755 %{payload}/cscanner-agent %{buildroot}/usr/libexec/cscanner/cscanner-agent
 install -m 0644 %{payload}/cscanner-agent.service %{buildroot}%{_unitdir}/cscanner-agent.service
 install -m 0600 %{payload}/agent.conf %{buildroot}/etc/cscanner/agent.conf
+install -D -m 0644 %{payload}/LICENSE %{buildroot}/usr/share/licenses/cscanner-agent/LICENSE
 
 %post
 %systemd_post cscanner-agent.service
@@ -57,6 +56,7 @@ install -m 0600 %{payload}/agent.conf %{buildroot}/etc/cscanner/agent.conf
 %attr(0755,root,root) /usr/libexec/cscanner/cscanner-agent
 %attr(0644,root,root) %{_unitdir}/cscanner-agent.service
 %config(noreplace) %attr(0600,root,root) /etc/cscanner/agent.conf
+%license /usr/share/licenses/cscanner-agent/LICENSE
 
 # /var/lib/cscanner-agent is created by the unit's StateDirectory= and holds the device
 # identity and the durable queue, so the package does not own or remove it.

@@ -44,6 +44,7 @@
 
     <Feature Id="Agent" Title="CScanner Windows Agent" Level="1">
       <ComponentRef Id="AgentFiles" />
+      <ComponentRef Id="AgentLicense" />
       <ComponentRef Id="AgentStateDir" />
     </Feature>
   </Package>
@@ -80,6 +81,11 @@
                             Stop="both"
                             Remove="uninstall"
                             Wait="yes" />
+          </Component>
+          <!-- The MIT licence requires its notice to travel with every copy of
+               the software, so the installed tree carries it. -->
+          <Component Id="AgentLicense" Guid="3f9b2d51-8c47-4a6e-b0d2-7e51c9a4f8b3">
+            <File Id="LicenseFile" Source="$(var.Stage)\LICENSE" />
           </Component>
         </Directory>
       </Directory>

@@ -371,10 +371,16 @@ There is no MSIX package, deliberately. `desktop6:Service` declares only name, s
 account and arguments, so an MSIX service cannot carry the SCM recovery actions, and an MSIX
 install path is immutable, so the agent's in-place install and retained `.previous` rollback
 cannot work there. Shipping one would ship an agent that cannot self-update (AGENTS.md §2.5);
-an MSIX distribution needs a different update path and an owner decision (§10 item 8).
+an MSIX distribution needs a different update path and an owner decision (§10 item 7).
 
-The package metadata still carries placeholders — the maintainer address and the RPM
-`Unlicensed` field — because `README.md` §7 leaves the licence to the owner.
+The packages carry the MIT licence chosen by the owner, including the notice itself, which
+that licence requires to travel with every copy: the RPM `License:` field and
+`/usr/share/licenses/cscanner-agent/LICENSE`, the `.deb` copyright file, the MSI's installed
+`LICENSE`, and the container image's `org.opencontainers.image.licenses` label plus
+`/licenses/LICENSE`. The maintainer address is still the placeholder
+`maintainers@example.invalid` in `packaging/linux/deb/control`, and the MSI's `Manufacturer`
+is the project name rather than a signed publisher, so both need the owner's real details
+before a public release.
 
 ### Backup and restore (increment 14)
 
@@ -403,7 +409,7 @@ shipped before this increment — the "one version boundary" — and asserts its
 and published policy survive and that the build still writes the same format.
 `TestStoredLogHistoryIsBounded` pins retention: the per-device log history is trimmed to
 `maxLogs`, oldest first, and stays trimmed across a reopen. Neither test performs an upgrade
-between two real builds or restores onto a clean host; §10 item 6 says so.
+between two real builds or restores onto a clean host; §10 item 5 says so.
 
 ## 5. Code conventions
 
@@ -494,14 +500,15 @@ and do not publish a package, binary or image, while one is open.
 
 | # | Blocker | Why it blocks a release |
 | --- | --- | --- |
-| 1 | **No licence** | `README.md` §7 grants no distribution rights until a `LICENSE` file records the owner's choice, so every package, binary and image is undistributable. Owner-only decision. |
-| 2 | **Only the MSI has been built, and nothing installed** | The MSI builds with WiX 5.0.2: `packaging/windows/build-msi.ps1` installs the pinned `WixToolset.Util.wixext/5.0.2` itself, so the host needs only the WiX tool. Its service row and recovery actions were read back out of the built package, and the recovery policy the MSI installs and the unit policy the `.deb`/`.rpm` install are now asserted from the shipped files by `TestShippedWindowsRecoveryPolicy` and `TestShippedLinuxUnitPolicy`, in an ordinary `go test ./...` on any host. All of that is artifact-level: the `.deb`, `.rpm` and container image still need `dpkg-deb`, `rpmbuild` and a container engine, which this host does not have; none of the four has been installed on a clean endpoint or server; and no supervisor has yet been watched retrying a crashed agent. §4 lists the commands and the host each needs. |
-| 3 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. Needs the owner's code-signing certificate and a signing step in §8's release procedure. Owner-only decision. |
-| 4 | **One shared console credential, no per-user accounts or audit trail** | The console and `GET /api/v1/devices` are closed by a single operator token and a non-loopback bind now requires it, so the server can leave loopback. What is still missing is accountability and least privilege: every operator shares the credential, there is no role separation, and no append-only audit records who revoked a device or assigned a job. `ARCHITECTURE.md` §4.4, `SECURITY.md` §3.4. |
-| 5 | **No server-side release approval or rollout** | AGENTS.md §2.5 promises approval gates, channels, canary and staged rollout with progress and failure review. The agent verifies a repository it is pointed at; the server cannot approve, schedule, monitor or report a rollout, so central update orchestration does not exist yet. `AGENT_SPEC.md` §9. |
-| 6 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
-| 7 | **No release tag, changelog or build job** | The tree is now a git repository with one baseline commit, but nothing is tagged, there is no changelog and no build job produces the artifacts, so §8's release procedure still has nothing reproducible to name. |
-| 8 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
+| 1 | **Only the MSI has been built, and nothing installed** | The MSI builds with WiX 5.0.2: `packaging/windows/build-msi.ps1` installs the pinned `WixToolset.Util.wixext/5.0.2` itself, so the host needs only the WiX tool. Its service row and recovery actions were read back out of the built package, and the recovery policy the MSI installs and the unit policy the `.deb`/`.rpm` install are now asserted from the shipped files by `TestShippedWindowsRecoveryPolicy` and `TestShippedLinuxUnitPolicy`, in an ordinary `go test ./...` on any host. All of that is artifact-level: the `.deb`, `.rpm` and container image still need `dpkg-deb`, `rpmbuild` and a container engine, which this host does not have; none of the four has been installed on a clean endpoint or server; and no supervisor has yet been watched retrying a crashed agent. §4 lists the commands and the host each needs. |
+| 2 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. Needs the owner's code-signing certificate and a signing step in §8's release procedure. Owner-only decision. |
+| 3 | **One shared console credential, no per-user accounts or audit trail** | The console and `GET /api/v1/devices` are closed by a single operator token and a non-loopback bind now requires it, so the server can leave loopback. What is still missing is accountability and least privilege: every operator shares the credential, there is no role separation, and no append-only audit records who revoked a device or assigned a job. `ARCHITECTURE.md` §4.4, `SECURITY.md` §3.4. |
+| 4 | **No server-side release approval or rollout** | AGENTS.md §2.5 promises approval gates, channels, canary and staged rollout with progress and failure review. The agent verifies a repository it is pointed at; the server cannot approve, schedule, monitor or report a rollout, so central update orchestration does not exist yet. `AGENT_SPEC.md` §9. |
+| 5 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
+| 6 | **No release tag, changelog or build job** | The tree is a git repository with a baseline commit and later increments, but nothing is
+tagged, there is no changelog and no build job produces the artifacts, so §8's release
+procedure still has nothing reproducible to name. |
+| 7 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision
@@ -533,7 +540,7 @@ endpoint is configured and enrolled, and they carry the supervisor retry policy 
 `DEPLOYMENT.md` §4 specifies. No package has been built here — there is no WiX, `dpkg-deb`,
 `rpmbuild` or container engine on this host — so building and installing each one is the next
 verification step, and §10 tracks it as a release blocker. An MSIX package is deliberately not
-part of increment 13; §10 item 8 gives the two platform reasons.
+part of increment 13; §10 item 7 gives the two platform reasons.
 
 Increment 14 is done: `cscanner-server -backup <archive>` writes the whole data directory —
 `state.json`, the agent CA, the policy signing key and the TLS material — as one
@@ -547,7 +554,7 @@ devices, findings and published policy survive and that the build still writes t
 `TestStoredLogHistoryIsBounded` covers retention, asserting the per-device log history is
 trimmed to its bound, oldest first, and stays trimmed across a reopen. What is not verified is
 the operational path: no restore has been performed on a clean host and no upgrade has been run
-between two real builds (§10 item 6).
+between two real builds (§10 item 5).
 
 Increment 15 is done: one shared operator token (`-admin-token-file`) closes the console and
 `GET /api/v1/devices` and authorises revocation and job assignment. A browser is challenged
@@ -558,7 +565,7 @@ otherwise either the agent API or the fleet view would be open — and passing o
 two files is refused. `TestConsoleAndDevicesRequireOperatorToken` covers the refusals, the
 Basic and bearer successes, the CSP on the authenticated page and the open health endpoint;
 the CLI refusals were run against the built binary. What remains open is per-user
-accountability (§10 item 4).
+accountability (§10 item 3).
 
 The backup/restore review in the same change found two defects, both now covered by tests: a
 backup destination inside the data directory made the walk archive the archive it was writing,

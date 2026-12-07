@@ -49,6 +49,7 @@ install -m 0755 "$payload/cscanner-agent" "$stage/usr/libexec/cscanner/cscanner-
 install -m 0644 "$root/packaging/linux/cscanner-agent.service" \
     "$stage/lib/systemd/system/cscanner-agent.service"
 install -m 0600 "$root/packaging/linux/agent.conf" "$stage/etc/cscanner/agent.conf"
+install -D -m 0644 "$root/LICENSE" "$stage/usr/share/doc/cscanner-agent/copyright"
 
 sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$arch/" \
     "$root/packaging/linux/deb/control" >"$stage/DEBIAN/control"

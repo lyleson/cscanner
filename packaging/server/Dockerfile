@@ -8,11 +8,11 @@
 #
 # The default command deliberately binds 0.0.0.0 with enrollment configured:
 # -enroll-token-file and -admin-token-file make agent sync require mutual TLS and a
-# signed envelope, and without those files the server exits instead of serving an
-# unauthenticated non-loopback listener (cmd/cscanner-server/main.go). The read-only
-# console and GET /api/v1/devices are still unauthenticated (DEVELOPMENT.md section 10),
-# so publish the port to the management network only, or front the console with an
-# authenticating proxy.
+# signed envelope, and close the console and GET /api/v1/devices behind the operator
+# token; without those files the server exits instead of serving an unauthenticated
+# non-loopback listener (cmd/cscanner-server/main.go). The console has one shared
+# credential and no per-user accounts (DEVELOPMENT.md section 10), so publish the port
+# to the management network only.
 # syntax=docker/dockerfile:1
 
 FROM golang:1.22-bookworm AS build
@@ -30,8 +30,10 @@ FROM gcr.io/distroless/static-debian12:nonroot
 ARG VERSION=0.0.0
 LABEL org.opencontainers.image.title="CScanner Server" \
       org.opencontainers.image.description="CScanner management server (pre-alpha)" \
-      org.opencontainers.image.version="${VERSION}"
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.licenses="MIT"
 
+COPY LICENSE /licenses/LICENSE
 COPY --from=build /out/cscanner-server /usr/local/bin/cscanner-server
 # Owned by the distroless nonroot user (65532) so a named volume inherits an owner the
 # server can write. A bind mount has to be chowned to 65532 by the operator.

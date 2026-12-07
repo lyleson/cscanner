@@ -72,6 +72,10 @@ try {
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
     $exe = Join-Path $stage "cscanner-agent.exe"
 
+    # The package installs the licence notice beside the binary, so a distributed
+    # copy carries it as the MIT terms require.
+    Copy-Item (Join-Path $PSScriptRoot "..\..\LICENSE") (Join-Path $stage "LICENSE") -Force
+
     # The MSI fills the File table's Version column from the executable's
     # VERSIONINFO resource, which neither the Go toolchain nor WiX adds on its
     # own. Stamp it from the same version the binary reports, so the two cannot
