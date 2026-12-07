@@ -376,6 +376,35 @@ an MSIX distribution needs a different update path and an owner decision (§10 i
 The package metadata still carries placeholders — the maintainer address and the RPM
 `Unlicensed` field — because `README.md` §7 leaves the licence to the owner.
 
+### Backup and restore (increment 14)
+
+The data directory is one unit — `state.json`, `ca/`, `policy/` and `tls/` — because the CA is
+what enrolled agents authenticate with and the policy key is what they verify documents with.
+The server therefore backs up the directory itself instead of leaving a file list to a shell
+script:
+
+```bash
+go run ./cmd/cscanner-server -data-dir ./cscanner-data -backup ./cscanner-backup.tar.gz
+mv ./cscanner-data ./cscanner-data.failed
+go run ./cmd/cscanner-server -data-dir ./cscanner-data -restore ./cscanner-backup.tar.gz
+```
+
+Both are maintenance commands: they act on the directory and exit without serving. The archive
+is a gzip-compressed tar of regular files and directories only. `-backup` refuses a link or a
+device node in the data directory, since omitting what a link points at is only discovered
+during a restore. `-restore` unpacks into a staging directory and refuses an entry that would
+escape the target, a link, a `schema_version` this build does not support, and a data
+directory that is not absent or empty. [`DEPLOYMENT.md`](DEPLOYMENT.md) §6 is the operator's
+version.
+
+The document's `schema_version` guard is the upgrade boundary. `TestUpgradeFromTheShippedFormat`
+opens `internal/store/testdata/state-v1.json`, a frozen document in the format this project
+shipped before this increment — the "one version boundary" — and asserts its devices, findings
+and published policy survive and that the build still writes the same format.
+`TestStoredLogHistoryIsBounded` pins retention: the per-device log history is trimmed to
+`maxLogs`, oldest first, and stays trimmed across a reopen. Neither test performs an upgrade
+between two real builds or restores onto a clean host; §10 item 6 says so.
+
 ## 5. Code conventions
 
 - `gofmt` clean; errors wrapped with context (`fmt.Errorf("...: %w", err)`); no panics in
@@ -454,7 +483,7 @@ runs, then stop. Do not start a later increment in the same change.
 | 11 | Policy fetch, verification and assignment; job dispatch and results | done |
 | 12 | TUF update client, staged install, health check and rollback | done |
 | 13 | Packaging: MSI for the agent, `.deb`/`.rpm` and a container image for the server | done (MSI builds; `.deb`/`.rpm` and image are recipes only, see §4) |
-| 14 | Backup/restore and upgrade test across one version boundary; retention |
+| 14 | Backup/restore and upgrade test across one version boundary; retention | done |
 
 ### Release blockers
 
@@ -469,8 +498,8 @@ and do not publish a package, binary or image, while one is open.
 | 3 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. Needs the owner's code-signing certificate and a signing step in §8's release procedure. Owner-only decision. |
 | 4 | **No operator authentication** | The console and `GET /api/v1/devices` are unauthenticated, so the server refuses a non-loopback bind. A container deployment has to keep its port on the management network, and no customer-facing console can be offered. `ARCHITECTURE.md` §4.4. |
 | 5 | **No server-side release approval or rollout** | AGENTS.md §2.5 promises approval gates, channels, canary and staged rollout with progress and failure review. The agent verifies a repository it is pointed at; the server cannot approve, schedule, monitor or report a rollout, so central update orchestration does not exist yet. `AGENT_SPEC.md` §9. |
-| 6 | **Backup/restore and upgrade never tested** | Increment 14. Server state is one JSON document, not PostgreSQL, so the database steps in `DEPLOYMENT.md` §2/§6 cannot be followed. |
-| 7 | **No version-control history** | The tree is not a git repository: no tags, changelog or reproducible build provenance, so §8's release procedure has nothing to build on. |
+| 6 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
+| 7 | **No release tag, changelog or build job** | The tree is now a git repository with one baseline commit, but nothing is tagged, there is no changelog and no build job produces the artifacts, so §8's release procedure still has nothing reproducible to name. |
 | 8 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
@@ -503,8 +532,21 @@ endpoint is configured and enrolled, and they carry the supervisor retry policy 
 `DEPLOYMENT.md` §4 specifies. No package has been built here — there is no WiX, `dpkg-deb`,
 `rpmbuild` or container engine on this host — so building and installing each one is the next
 verification step, and §10 tracks it as a release blocker. An MSIX package is deliberately not
-part of increment 13; §10 item 8 gives the two platform reasons. Increment 14 is next:
-backup/restore and an upgrade across one version boundary.
+part of increment 13; §10 item 8 gives the two platform reasons.
+
+Increment 14 is done: `cscanner-server -backup <archive>` writes the whole data directory —
+`state.json`, the agent CA, the policy signing key and the TLS material — as one
+gzip-compressed tar, and `-restore <archive>` unpacks it into a staging directory and replaces
+the data directory only when every member is accepted: no link or device node, no path that
+escapes the target, a `schema_version` this build supports, and a target that is absent or
+empty. Both refuse to run concurrently with each other, and neither touches the store while a
+server is serving from it. `TestUpgradeFromTheShippedFormat` opens a frozen document in the
+pre-increment-14 format — the "one version boundary" the increment names — and asserts the
+devices, findings and published policy survive and that the build still writes the same format;
+`TestStoredLogHistoryIsBounded` covers retention, asserting the per-device log history is
+trimmed to its bound, oldest first, and stays trimmed across a reopen. What is not verified is
+the operational path: no restore has been performed on a clean host and no upgrade has been run
+between two real builds (§10 item 6).
 
 The agent must keep reporting `missing`/`installed` exactly as its update stack reports
 them; assessment stays server-side.

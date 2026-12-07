@@ -174,6 +174,12 @@ Implemented today:
   packages install and enable the service without starting it, because an endpoint is
   unconfigured and unenrolled until the operator says otherwise.
 
+- Backup and restore: `cscanner-server -backup <archive>` archives the whole data directory —
+  the state document, the agent CA, the policy signing key and the TLS material — and
+  `-restore` puts it back into an absent or empty directory, refusing links, entries that
+  escape the target and a `schema_version` the build does not support. Stored history stays
+  bounded per device (log entries, job results, the idempotency ledger).
+
 Not implemented yet, and deliberately not faked: release approval and rollout orchestration
 (the agent verifies a repository it is pointed at, but the server cannot approve, schedule or
 report a rollout), job expiry/cancellation, catalogue import tooling (the catalogue is a JSON

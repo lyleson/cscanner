@@ -24,7 +24,7 @@ corresponding binaries exist; the requirements here are permanent.
 | Component | Requirement |
 | --- | --- |
 | Server host | Linux x64/arm64 (container supported), 2 vCPU, 4 GiB RAM, 20 GiB disk minimum |
-| Database | PostgreSQL 15+ (16 recommended), dedicated database and role |
+| Database | None today: `-data-dir` holds one atomically replaced JSON document (PostgreSQL is the design target for scale, not implemented; see the status note above) |
 | Network | Agents reach the server on one HTTPS port only; agents never accept inbound |
 | TLS | X.509 server certificate from an operator CA or a public CA; private key never in git |
 | Reverse proxy | Optional but recommended (TLS termination, rate limiting, request size limits) |
@@ -283,23 +283,53 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
       spent-token ledger and the agent CA live in `data_dir` and are backed up.
 - [ ] No signing keys, enrollment tokens or agent private keys anywhere in the repository.
 - [ ] Audit log retention ≥ 1 year and shipped to a separate log store where available.
-- [ ] Database backups encrypted, tested for restore.
+- [ ] Data-directory backups encrypted and tested with `-restore` (§6).
 - [ ] Time synchronisation (NTP/chrony) on server and endpoints; skew is reported by agents.
 - [ ] Administrators use individual accounts with MFA at the proxy or identity layer if available.
 - [ ] Console sessions require re-authentication for high-impact actions (release approval, key rotation).
 
 ## 6. Backup and restore
 
-Back up: the PostgreSQL database (logical dump or physical backup) and `data_dir`
-(packages/exports). Do not back up signing keys with the server.
+Back up the **whole data directory** as one unit: `state.json`, the agent CA, the policy
+signing key and the TLS material. The CA is what enrolled agents authenticate against and the
+policy key is what they verify documents with, so a backup of the document alone is not a
+restore path: agents would have to enroll again and policy signatures would change
+(`UPGRADE.md` §7). Release signing keys are offline and are never part of this backup.
+
+The server copies the directory itself, so nothing is left to a shell script's assumptions:
 
 ```bash
-pg_dump --format=custom --file=/backup/cscanner-$(date +%F).dump cscanner
-cscanner-server export-config --config /etc/cscanner/server.toml > /backup/server-config.json
+cscanner-server -data-dir /var/lib/cscanner -backup /backup/cscanner-$(date +%F).tar.gz
 ```
 
-Restore: provision the same server version → restore the dump → restore `data_dir` → verify
-agent certificates and CA material → start the service → check `/healthz` and agent sync.
+- `-backup <archive>` writes a gzip-compressed tar and exits. The document is written to a
+temporary file and renamed into place, so the copy is one the server could have written; the
+archive itself is renamed into place too, so an interrupted backup never replaces a complete
+one.
+- It refuses a data directory that does not exist, contains a symbolic link, or holds
+  anything that is not a regular file or directory. A backup that silently omits what a link
+  points at would only be discovered during a restore.
+- The archive is a server secret: it carries the CA private key and the policy signing key.
+  Store it encrypted and separately from the host.
+
+Restore onto a host running the same or a newer server version:
+
+```bash
+systemctl stop cscanner
+mv /var/lib/cscanner /var/lib/cscanner.failed    # keep the old directory; do not delete it yet
+cscanner-server -data-dir /var/lib/cscanner -restore /backup/cscanner-2026-12-07.tar.gz
+systemctl start cscanner
+```
+
+`-restore <archive>` unpacks into a staging directory beside the target and only moves it into
+place when every member has been accepted: an entry that would escape the target, or that is
+not a regular file or directory, is refused; so is a `state.json` whose `schema_version` this
+build does not support (restore it with the server version that wrote it, after upgrading); and
+the data directory must be absent or empty, so a restore cannot merge two servers' state or
+overwrite a directory that is still in use.
+
+After a restore, verify `/healthz`, the console, and one sync per platform. Enrolled agents
+keep their identity because the CA travelled with the backup.
 
 ## 7. High availability and scale
 

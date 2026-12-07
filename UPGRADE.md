@@ -18,10 +18,18 @@ Compatibility rules referenced here are defined in [`COMPATIBILITY.md`](COMPATIB
 
 1. **Read** the release notes and `COMPATIBILITY.md` for the target version; confirm every
    agent version in production is inside the new support window.
-2. **Back up** the database and `data_dir`; record the current server version.
-3. **Check migration notes**: migrations are forward-only. A downgrade across a migration is
-   not supported; roll back by restoring the backup.
-4. **Stop** the service, replace the binary, run `cscanner-server migrate --config …`, start.
+2. **Back up** the data directory with `cscanner-server -data-dir … -backup …`
+   ([`DEPLOYMENT.md`](DEPLOYMENT.md) §6) and record the current server version
+   (`cscanner-server -version`). The backup must include the CA and policy key, or agents
+   cannot authenticate to the upgraded server.
+3. **Check migration notes**: the document carries a `schema_version` and the server refuses
+   one it does not support instead of guessing at it, so migrations are forward-only. A
+   downgrade across a migration is not supported; roll back by restoring the backup taken in
+   step 2. One version boundary is exercised by
+   `TestUpgradeFromTheShippedFormat` against a frozen document in the shipped format.
+4. **Stop** the service, replace the binary and start it again against the same `-data-dir`.
+   There is no separate migrate step: opening the data directory accepts the supported schema
+   version and refuses a newer one.
 5. **Verify**: `/healthz`, console login, audit log, one agent sync per platform, and that
    no device shows `incompatible_agent`.
 6. **Monitor** ingestion errors and queue depth for the first hour.

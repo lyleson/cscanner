@@ -180,6 +180,13 @@ the other.
   window to one device. Sync dispatches pending work inside its window, the agent runs it at
   most once and queues a result, and the store closes the job only for a result from the device
   it was assigned to. Job state and result are visible in `GET /api/v1/devices`.
+- `backup` (`DEPLOYMENT.md` §6): `-backup <archive>` writes the data directory — the document,
+  the agent CA, the policy signing key and the TLS material — as one gzip-compressed tar, to a
+  temporary file renamed into place, refusing a symbolic link or a non-regular file. `-restore
+  <archive>` unpacks into a staging directory and replaces the data directory only when every
+  member is a regular file or directory inside the target, the document's `schema_version` is
+  supported, and the target is absent or empty. Both exit without serving; the data directory
+  is a single unit because the CA and policy key are what agents authenticate and verify with.
 - `queue` (agent, `AGENT_SPEC.md` §7): one atomically replaced JSON document in the agent
   state directory holding unsynced inventory, patch, finding, job-result and log items in
   production order with stable `item_id`s. Taking a batch does not remove anything; items

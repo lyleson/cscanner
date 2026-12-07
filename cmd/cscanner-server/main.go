@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -45,6 +46,8 @@ func run() error {
 		tlsCert     = flag.String("tls-cert", "", "server certificate in PEM; required with enrollment when not generated for loopback development")
 		tlsKey      = flag.String("tls-key", "", "private key for -tls-cert in PEM")
 		anyIface    = flag.Bool("allow-unauthenticated-nonloopback", false, "allow binding a non-loopback address with no agent authentication")
+		backupPath  = flag.String("backup", "", "write a gzip-compressed archive of the data directory to this file and exit (DEPLOYMENT.md §6)")
+		restorePath = flag.String("restore", "", "replace the data directory with the archive at this path and exit; the data directory must be empty or absent")
 		showVersion = flag.Bool("version", false, "print version and exit")
 		logLevel    = flag.String("log-level", "info", "log level: debug, info, warn, error")
 	)
@@ -64,6 +67,49 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("resolving -data-dir: %w", err)
 	}
+
+	// Backup and restore are maintenance commands: they act on the data
+	// directory and exit. Restore refuses a populated directory rather than
+	// writing underneath a running server, so an operator stops the service and
+	// restores into an empty one (DEPLOYMENT.md §6, UPGRADE.md §2).
+	switch {
+	case *backupPath != "" && *restorePath != "":
+		return errors.New("-backup and -restore cannot be combined")
+	case *backupPath != "":
+		if _, err := os.Stat(dir); err != nil {
+			return fmt.Errorf("backing up %s: %w", dir, err)
+		}
+		data, err := store.Open(dir)
+		if err != nil {
+			return fmt.Errorf("opening store: %w", err)
+		}
+		snap, err := data.Backup(*backupPath)
+		if err != nil {
+			return fmt.Errorf("backing up %s: %w", dir, err)
+		}
+		log.Info("data directory backed up",
+			"data_dir", dir,
+			"archive", *backupPath,
+			"files", snap.Files,
+			"bytes", snap.Bytes,
+			"schema_version", snap.StateVersion,
+		)
+		return nil
+	case *restorePath != "":
+		snap, err := store.Restore(*restorePath, dir)
+		if err != nil {
+			return fmt.Errorf("restoring %s: %w", *restorePath, err)
+		}
+		log.Info("data directory restored",
+			"data_dir", dir,
+			"archive", *restorePath,
+			"files", snap.Files,
+			"bytes", snap.Bytes,
+			"schema_version", snap.StateVersion,
+		)
+		return nil
+	}
+
 	data, err := store.Open(dir)
 	if err != nil {
 		return fmt.Errorf("opening store: %w", err)

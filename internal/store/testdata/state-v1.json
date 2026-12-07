@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "devices": {
+    "0f5f2c1e-5b6a-4d7e-8f00-1234567890ab": {
+      "uuid": "0f5f2c1e-5b6a-4d7e-8f00-1234567890ab",
+      "platform": "windows",
+      "arch": "amd64",
+      "agent_version": "1.2.0",
+      "channel": "stable",
+      "protocol_version": 1,
+      "policy_revision": 4,
+      "first_seen": "2026-11-20T08:00:00Z",
+      "last_seen": "2026-11-24T10:00:00Z",
+      "syncs": 3,
+      "findings": [
+        {
+          "source": "patch",
+          "identifier": "KB5044277",
+          "severity": "critical",
+          "state": "open",
+          "first_seen": "2026-11-20T08:00:00Z",
+          "last_seen": "2026-11-24T10:00:00Z",
+          "evidence": {"superseded_chain": "KB5044277"}
+        }
+      ],
+      "identity": {
+        "fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "serial": "01",
+        "public_key": "-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n",
+        "issued_at": "2026-11-20T08:00:00Z",
+        "expires_at": "2027-11-20T08:00:00Z",
+        "epoch": 1
+      }
+    }
+  },
+  "enrollment_tokens": {
+    "sha256:2222222222222222222222222222222222222222222222222222222222222222": {
+      "device_id": "0f5f2c1e-5b6a-4d7e-8f00-1234567890ab",
+      "used_at": "2026-11-20T08:00:00Z"
+    }
+  },
+  "policy": {
+    "revision": 4,
+    "schema_version": 1,
+    "document": {"schema_version":1,"revision":4,"sync_interval_seconds":600},
+    "signature": "base64:Zml4dHVyZQ==",
+    "published_at": "2026-11-23T12:00:00Z"
+  }
+}

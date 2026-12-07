@@ -42,6 +42,10 @@ const (
 	maxLogs       = 200
 )
 
+// stateFileName is the document's name inside the data directory. Backup and
+// restore locate it by this name, so it is defined once.
+const stateFileName = "state.json"
+
 // Store is the server's persistent state.
 type Store struct {
 	dir string
@@ -188,7 +192,7 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
-func (s *Store) path() string { return filepath.Join(s.dir, "state.json") }
+func (s *Store) path() string { return filepath.Join(s.dir, stateFileName) }
 
 // NewMemory returns a store with no disk backing. It is used by tests and by
 // callers that explicitly do not want persistence.
