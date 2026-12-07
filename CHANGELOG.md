@@ -1,0 +1,49 @@
+# Changelog
+
+CScanner is pre-alpha: no product has a tagged release yet, and `DEVELOPMENT.md` §10 records
+what still blocks one. Entries start at the first commit and are grouped by product; when a
+product is tagged, its entries move under that version.
+
+## Unreleased
+
+### Server
+
+- Protocol v1 with negotiation, structural validation, idempotent ingestion keyed on `item_id`,
+  content-addressed inventory deduplication, finding upsert on `source`+`identifier`,
+  out-of-order patch items resolved in favour of the newest `collected_at`, and one atomic
+  durable write per batch.
+- Patch assessment from an operator-supplied catalogue: supersedence, release baselines,
+  clustered findings, `assessment_incomplete` and `catalogue_gap` instead of a clean verdict.
+- Enrollment: single-use tokens with expiry and a persisted spent-token ledger, a persisted
+  Ed25519 agent CA, a server-issued device id, and revocation that takes effect before any
+  item is applied.
+- Transport: TLS 1.2 minimum, the issued client certificate required on sync, and a signed
+  sync envelope over method, path, time, nonce and body hash with replay and skew refusal.
+- Policy: signed revisions published under a revision that must increase, with the public key
+  pinned at enrollment and every revision verified by the agent.
+- Jobs: operator assignment of `collect` work with a window, dispatch only inside it, and a
+  result accepted only from the device the job belongs to.
+- Read-only console at `/` and `GET /api/v1/devices`, both closed behind a shared operator
+  token (Basic for a browser, bearer for scripts, constant-time comparison); `/healthz` stays
+  open. A non-loopback bind requires enrollment and that token together.
+- Backup and restore of the whole data directory as one archive, refusing links, escaping
+  paths, unsupported schema versions, a populated target, and a destination inside the
+  directory being archived.
+
+### Agent
+
+- Persisted device identity and a durable, bounded local queue that preserves item order,
+  reports pressure, prunes low-value logs first, and never discards findings or patch reports
+  inside the bounds.
+- Windows inventory and Windows Update Agent patch state; Linux distribution, kernel, package
+  and available-upgrade state with a selectable security or all scope.
+- Signed policy verification with the pinned key, keeping the previous revision on any failure.
+- TUF update client: root/timestamp/snapshot/targets verification, root rotation, rollback and
+  downgrade protection, staged install, self-test, automatic rollback and a service restart
+  path that survives the supervisor.
+
+### Packaging
+
+- Windows MSI, Linux `.deb` and `.rpm`, and a distroless server container image, each
+  installing the supervisor retry policy the rollback depends on and carrying the MIT licence
+  notice.

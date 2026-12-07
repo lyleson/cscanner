@@ -34,6 +34,7 @@ echo "shell syntax"
 for script in \
     "$root/packaging/linux/build-deb.sh" \
     "$root/packaging/linux/build-rpm.sh" \
+    "$root/scripts/build-release.sh" \
     "$root/scripts/check-packaging.sh"; do
     if bash -n "$script" 2>/dev/null; then ok "bash -n $(basename "$script")"; else fail "bash -n $script"; fi
 done

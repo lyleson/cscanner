@@ -408,8 +408,12 @@ opens `internal/store/testdata/state-v1.json`, a frozen document in the format t
 shipped before this increment — the "one version boundary" — and asserts its devices, findings
 and published policy survive and that the build still writes the same format.
 `TestStoredLogHistoryIsBounded` pins retention: the per-device log history is trimmed to
-`maxLogs`, oldest first, and stays trimmed across a reopen. Neither test performs an upgrade
-between two real builds or restores onto a clean host; §10 item 5 says so.
+`maxLogs`, oldest first, and stays trimmed across a reopen. A manual check on the development
+host crossed two real builds: the binary built from the previous commit wrote a synced device
+into a data directory, and the current binary opened that directory and served the device with
+its sync count intact; the older binary's `-backup` archive was then restored by the current
+binary into an empty directory and served the same device. No enrolled agent, TLS material or
+clean host was involved, so §10 item 5 keeps the operational path open.
 
 ## 5. Code conventions
 
@@ -455,7 +459,9 @@ Independent tags per product:
 
 Release procedure: version bump → changelog → reproducible build → tests → package → sign
 with the offline release key → publish TUF metadata → record release in the server as
-*unapproved* → operator approves into channels. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
+*unapproved* → operator approves into channels. `VERSION=1.0.0 scripts/build-release.sh` is the
+reproducible-build step: it writes the per-product binaries and `SHA256SUMS` under
+`dist/release/`, and stops there — packaging, signing and publication are separate steps. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
 and [`UPGRADE.md`](UPGRADE.md) §3.
 
 Versioning: SemVer per product. Pre-1.0, minor bumps may change behaviour; protocol and schema
@@ -505,9 +511,10 @@ and do not publish a package, binary or image, while one is open.
 | 3 | **One shared console credential, no per-user accounts or audit trail** | The console and `GET /api/v1/devices` are closed by a single operator token and a non-loopback bind now requires it, so the server can leave loopback. What is still missing is accountability and least privilege: every operator shares the credential, there is no role separation, and no append-only audit records who revoked a device or assigned a job. `ARCHITECTURE.md` §4.4, `SECURITY.md` §3.4. |
 | 4 | **No server-side release approval or rollout** | AGENTS.md §2.5 promises approval gates, channels, canary and staged rollout with progress and failure review. The agent verifies a repository it is pointed at; the server cannot approve, schedule, monitor or report a rollout, so central update orchestration does not exist yet. `AGENT_SPEC.md` §9. |
 | 5 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
-| 6 | **No release tag, changelog or build job** | The tree is a git repository with a baseline commit and later increments, but nothing is
-tagged, there is no changelog and no build job produces the artifacts, so §8's release
-procedure still has nothing reproducible to name. |
+| 6 | **No release tag or CI build job** | `CHANGELOG.md` records every increment and `scripts/build-release.sh` builds the eight static
+binaries and their `SHA256SUMS` reproducibly on any host, but nothing is tagged, no CI job runs
+that script, and packaging and signing are still manual, so §8's release procedure has no
+release to name. |
 | 7 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
@@ -552,9 +559,12 @@ server is serving from it. `TestUpgradeFromTheShippedFormat` opens a frozen docu
 pre-increment-14 format — the "one version boundary" the increment names — and asserts the
 devices, findings and published policy survive and that the build still writes the same format;
 `TestStoredLogHistoryIsBounded` covers retention, asserting the per-device log history is
-trimmed to its bound, oldest first, and stays trimmed across a reopen. What is not verified is
-the operational path: no restore has been performed on a clean host and no upgrade has been run
-between two real builds (§10 item 5).
+trimmed to its bound, oldest first, and stays trimmed across a reopen. The two-build boundary
+was then checked by hand on the development host: the previous commit's binary wrote a synced
+device, the current binary served it, and the older build's backup restored by the current one
+served the same device. What is still not verified is the operational path: no restore onto a
+clean host with enrolled agents and TLS material, and no released (rather than dev-stamped)
+builds (§10 item 5).
 
 Increment 15 is done: one shared operator token (`-admin-token-file`) closes the console and
 `GET /api/v1/devices` and authorises revocation and job assignment. A browser is challenged

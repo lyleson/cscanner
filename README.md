@@ -102,7 +102,7 @@ cscanner/
   examples/                 # runnable example data (patch catalogue)
   assets/                   # logo and branding vectors
   ARCHITECTURE.md SECURITY.md THREAT_MODEL.md DEVELOPMENT.md
-  DEPLOYMENT.md UPGRADE.md AGENT_SPEC.md COMPATIBILITY.md
+  DEPLOYMENT.md UPGRADE.md AGENT_SPEC.md COMPATIBILITY.md CHANGELOG.md
 ```
 
 ## 5. Getting started
