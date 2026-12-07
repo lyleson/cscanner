@@ -1,0 +1,979 @@
+// Package store implements the management server's persistent data store.
+//
+// The first implementation is a single JSON document on disk, written
+// atomically. It is deliberately small: one process, one file, no dependencies,
+// so a self-hosted deployment is a binary plus a data directory. The exported
+// surface (Apply, EnrollDevice, Identity, Revoke, Devices, Totals) is the
+// boundary a future database-backed implementation must keep, and the on-disk
+// format carries a schema version so it can be migrated rather than guessed at.
+//
+// What it stores is exactly what agents report: devices, the latest inventory
+// snapshot, the latest patch state and current findings. Catalogue semantics
+// (supersedence, expected builds, severity) stay server-side and are applied on
+// read (ARCHITECTURE.md §6.1), so nothing here reinterprets agent data.
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"cscanner/internal/protocol"
+	"cscanner/internal/protocol/v1"
+)
+
+// schemaVersion is the on-disk state format. Bump it when the document shape
+// changes and add a migration; never change the meaning of an existing field.
+const schemaVersion = 1
+
+// maxSeenItems bounds the per-device idempotency ledger. A device that reports
+// more distinct item ids than this between restarts loses the oldest entries,
+// which only means a very late replay is applied twice instead of deduplicated.
+const maxSeenItems = 5000
+
+// maxJobResults and maxLogs bound the per-device history kept on disk.
+const (
+	maxJobResults = 100
+	maxLogs       = 200
+)
+
+// Store is the server's persistent state.
+type Store struct {
+	dir string
+	now func() time.Time
+
+	mu    sync.Mutex
+	state state
+}
+
+type state struct {
+	SchemaVersion int                `json:"schema_version"`
+	Devices       map[string]*Device `json:"devices"`
+	// EnrollmentTokens is the ledger of consumed enrollment tokens keyed by
+	// their hash, so a single-use token stays single-use across restarts.
+	EnrollmentTokens map[string]TokenUse `json:"enrollment_tokens,omitempty"`
+	// Policy is the current published policy revision, served to every agent
+	// and never mutated in place (AGENT_SPEC.md §8).
+	Policy *PolicyDoc `json:"policy,omitempty"`
+	// Jobs is the work assigned to devices, keyed by job id.
+	Jobs map[string]*Job `json:"jobs,omitempty"`
+}
+
+// TokenUse records which device an enrollment token was spent on.
+type TokenUse struct {
+	DeviceID string    `json:"device_id"`
+	UsedAt   time.Time `json:"used_at"`
+}
+
+// Identity is the device identity the server issued at enrollment. It is the
+// server's record, not the agent's claim: the certificate it describes is bound
+// to a device id the server chose (AGENT_SPEC.md §4.2).
+type Identity struct {
+	Fingerprint string `json:"fingerprint"`
+	Serial      string `json:"serial"`
+	// PublicKey is the PEM PKIX key from the enrollment certificate request.
+	// It verifies the signed request envelope; the private half never reaches
+	// the server.
+	PublicKey     string     `json:"public_key,omitempty"`
+	IssuedAt      time.Time  `json:"issued_at"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	Epoch         int        `json:"epoch"`
+	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
+	RevokedReason string     `json:"revoked_reason,omitempty"`
+}
+
+// Revoked reports whether an operator has ended this identity.
+func (i Identity) Revoked() bool { return i.RevokedAt != nil }
+
+// Device is one enrolled-by-use endpoint record.
+type Device struct {
+	UUID            string `json:"uuid"`
+	Platform        string `json:"platform"`
+	Arch            string `json:"arch"`
+	AgentVersion    string `json:"agent_version"`
+	Channel         string `json:"channel"`
+	ProtocolVersion int    `json:"protocol_version"`
+	// PolicyRevision is the revision the agent last reported holding, so the
+	// server can show policy drift instead of assuming a push succeeded.
+	PolicyRevision int64     `json:"policy_revision"`
+	FirstSeen      time.Time `json:"first_seen"`
+	LastSeen       time.Time `json:"last_seen"`
+	Syncs          int       `json:"syncs"`
+
+	// Queue is the agent's last reported local queue state. Storage pressure on
+	// an endpoint is operator-visible, not only a line in the agent's log
+	// (AGENT_SPEC.md §7.2).
+	Queue *v1.QueueState `json:"queue,omitempty"`
+
+	Inventory *v1.InventoryItem `json:"inventory,omitempty"`
+	Patch     *v1.PatchState    `json:"patch,omitempty"`
+	Findings  []Finding         `json:"findings,omitempty"`
+	// Assessment holds the server-derived patch findings. They live apart from
+	// the agent's Findings because they are replaced as a set by each complete
+	// assessment, whereas agent findings are upserted (ARCHITECTURE.md §6.1.4).
+	Assessment []Finding      `json:"assessment,omitempty"`
+	JobResult  []v1.JobResult `json:"job_results,omitempty"`
+	Logs       []v1.LogEntry  `json:"logs,omitempty"`
+
+	// Identity is absent until the device enrolls.
+	Identity *Identity `json:"identity,omitempty"`
+
+	// Seen is the idempotency ledger: item ids already applied, with the time
+	// they were applied.
+	Seen map[string]time.Time `json:"seen,omitempty"`
+}
+
+// Finding is a stored finding. The key is source+identifier, so repeated
+// syncs update one record instead of appending duplicates.
+type Finding struct {
+	Source     v1.Source         `json:"source"`
+	Identifier string            `json:"identifier"`
+	Severity   v1.Severity       `json:"severity"`
+	State      v1.FindingState   `json:"state"`
+	FirstSeen  time.Time         `json:"first_seen"`
+	LastSeen   time.Time         `json:"last_seen"`
+	Evidence   map[string]string `json:"evidence,omitempty"`
+}
+
+// Open opens (and creates if needed) the store in dir.
+func Open(dir string) (*Store, error) {
+	if dir == "" {
+		return nil, errors.New("store directory is required")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("creating store directory: %w", err)
+	}
+	s := &Store{
+		dir: dir,
+		now: time.Now,
+		state: state{
+			SchemaVersion:    schemaVersion,
+			Devices:          map[string]*Device{},
+			EnrollmentTokens: map[string]TokenUse{},
+			Jobs:             map[string]*Job{},
+		},
+	}
+	path := s.path()
+	raw, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return s, nil
+	case err != nil:
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	if len(raw) == 0 {
+		return s, nil
+	}
+	if err := json.Unmarshal(raw, &s.state); err != nil {
+		return nil, fmt.Errorf("decoding %s: %w", path, err)
+	}
+	if s.state.SchemaVersion != schemaVersion {
+		return nil, fmt.Errorf("%s has schema version %d, this build supports %d",
+			path, s.state.SchemaVersion, schemaVersion)
+	}
+	if s.state.Devices == nil {
+		s.state.Devices = map[string]*Device{}
+	}
+	if s.state.EnrollmentTokens == nil {
+		s.state.EnrollmentTokens = map[string]TokenUse{}
+	}
+	if s.state.Jobs == nil {
+		s.state.Jobs = map[string]*Job{}
+	}
+	return s, nil
+}
+
+func (s *Store) path() string { return filepath.Join(s.dir, "state.json") }
+
+// NewMemory returns a store with no disk backing. It is used by tests and by
+// callers that explicitly do not want persistence.
+func NewMemory() *Store {
+	return &Store{
+		now: time.Now,
+		state: state{
+			SchemaVersion:    schemaVersion,
+			Devices:          map[string]*Device{},
+			EnrollmentTokens: map[string]TokenUse{},
+			Jobs:             map[string]*Job{},
+		},
+	}
+}
+
+// PolicyDoc is the published policy revision: the exact document bytes the
+// server signed and serves, so an agent can verify them without a JSON round
+// trip. Revision must increase, which is the downgrade protection AGENT_SPEC.md
+// §8 requires.
+type PolicyDoc struct {
+	Revision      int64           `json:"revision"`
+	SchemaVersion int             `json:"schema_version"`
+	Document      json.RawMessage `json:"document"`
+	Signature     string          `json:"signature"`
+	PublishedAt   time.Time       `json:"published_at"`
+}
+
+// ErrPolicyRollback is returned when a policy revision is not newer than the
+// one already published. A rollback is refused on the server as well as on the
+// agent: accepting it would let a restored data directory downgrade policy.
+var ErrPolicyRollback = errors.New("policy revision must increase")
+
+// PublishPolicy records a new current policy revision. It is the only way a
+// policy becomes served, and it refuses to replace one with the same or a lower
+// revision.
+func (s *Store) PublishPolicy(p PolicyDoc, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if p.Revision < 1 {
+		return fmt.Errorf("policy revision %d is not valid", p.Revision)
+	}
+	if len(p.Document) == 0 || p.Signature == "" {
+		return errors.New("a published policy needs its signed document and signature")
+	}
+	if s.state.Policy != nil && p.Revision <= s.state.Policy.Revision {
+		return fmt.Errorf("%w: revision %d is not newer than the published %d",
+			ErrPolicyRollback, p.Revision, s.state.Policy.Revision)
+	}
+
+	p.PublishedAt = at.UTC()
+	previous := s.state.Policy
+	s.state.Policy = &p
+	if s.dir == "" {
+		return nil
+	}
+	if err := s.persist(); err != nil {
+		s.state.Policy = previous
+		return err
+	}
+	return nil
+}
+
+// Policy returns the current published policy revision.
+func (s *Store) Policy() (PolicyDoc, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Policy == nil {
+		return PolicyDoc{}, false
+	}
+	p := *s.state.Policy
+	p.Document = append(json.RawMessage(nil), s.state.Policy.Document...)
+	return p, true
+}
+
+// JobState is the lifecycle state of an assigned job.
+type JobState string
+
+// JobState values. A result moves a job to its terminal state; there is no
+// partial state, so an operator never reads a half-applied outcome.
+const (
+	JobPending   JobState = "pending"
+	JobSucceeded JobState = "succeeded"
+	JobFailed    JobState = "failed"
+	JobCancelled JobState = "cancelled"
+)
+
+// Job is one unit of work assigned to a device.
+type Job struct {
+	ID          string        `json:"id"`
+	DeviceID    string        `json:"device_id"`
+	Kind        string        `json:"kind"`
+	Profile     string        `json:"profile,omitempty"`
+	NotBefore   time.Time     `json:"not_before"`
+	NotAfter    time.Time     `json:"not_after"`
+	Deadline    time.Time     `json:"deadline"`
+	State       JobState      `json:"state"`
+	CreatedAt   time.Time     `json:"created_at"`
+	CompletedAt *time.Time    `json:"completed_at,omitempty"`
+	Result      *v1.JobResult `json:"result,omitempty"`
+}
+
+// CreateJob records work for an enrolled device. Unknown devices are refused:
+// a job that no agent can ever see would only look like a stuck queue.
+func (s *Store) CreateJob(j Job) (Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if j.ID == "" || j.DeviceID == "" || j.Kind == "" {
+		return Job{}, errors.New("a job needs an id, a device and a kind")
+	}
+	if _, ok := s.state.Devices[j.DeviceID]; !ok {
+		return Job{}, fmt.Errorf("%w: %s", ErrUnknownDevice, j.DeviceID)
+	}
+	if _, dup := s.state.Jobs[j.ID]; dup {
+		return Job{}, fmt.Errorf("job %s already exists", j.ID)
+	}
+	if j.State == "" {
+		j.State = JobPending
+	}
+	stored := j
+	s.state.Jobs[j.ID] = &stored
+	if s.dir == "" {
+		return stored, nil
+	}
+	if err := s.persist(); err != nil {
+		delete(s.state.Jobs, j.ID)
+		return Job{}, err
+	}
+	return stored, nil
+}
+
+// DueJobs returns the work a device may execute now: pending, inside its
+// window and before its deadline. It only reads, so a sync still costs the one
+// durable write its batch needs.
+func (s *Store) DueJobs(deviceID string, now time.Time) []v1.Job {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make([]v1.Job, 0, len(s.state.Jobs))
+	for _, job := range s.state.Jobs {
+		if job.DeviceID != deviceID || job.State != JobPending {
+			continue
+		}
+		if now.Before(job.NotBefore) {
+			continue
+		}
+		if !job.NotAfter.IsZero() && now.After(job.NotAfter) {
+			continue
+		}
+		if !job.Deadline.IsZero() && now.After(job.Deadline) {
+			continue
+		}
+		out = append(out, v1.Job{
+			ID:        job.ID,
+			Kind:      job.Kind,
+			Profile:   job.Profile,
+			NotBefore: job.NotBefore,
+			NotAfter:  job.NotAfter,
+			Deadline:  job.Deadline,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].NotBefore.Equal(out[j].NotBefore) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].NotBefore.Before(out[j].NotBefore)
+	})
+	return out
+}
+
+// Assessor derives a device's server-side patch findings from its merged patch
+// state. It reports false when no complete assessment could be made, which
+// leaves the previous findings in place (ARCHITECTURE.md §6.1.4).
+type Assessor func(*v1.PatchState) ([]v1.Finding, bool)
+
+// Apply merges one validated sync batch into the store and returns the item ids
+// it accepted and the ones it rejected with a reason. It is idempotent on
+// item_id: replaying a batch is accepted again but changes nothing. A job result
+// is accepted only for a job this store assigned to this device, so a result
+// cannot close another device's work or invent an outcome.
+//
+// A batch is applied as a unit: either every item is merged, the device's
+// assessment is recomputed and the document is persisted, or the store is left
+// untouched and the error is returned. Assessment happens inside that single
+// write, so one sync costs one durable write and a device's findings can never
+// be persisted without the patch state they were derived from.
+func (s *Store) Apply(req *v1.SyncRequest, received time.Time, assess Assessor) ([]string, []v1.RejectedItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// Snapshot only the device this batch touches: a sync changes nothing else,
+	// so a failed write restores one record instead of the whole fleet.
+	uuid := req.Agent.UUID
+	var previous *Device
+	if s.dir != "" {
+		if existing := s.state.Devices[uuid]; existing != nil {
+			var err error
+			if previous, err = cloneDevice(existing); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+
+	dev := s.device(uuid)
+	dev.Platform = req.Agent.Platform
+	dev.Arch = req.Agent.Arch
+	dev.AgentVersion = req.Agent.Version
+	dev.Channel = req.Agent.Channel
+	dev.ProtocolVersion = req.Protocol
+	dev.PolicyRevision = req.Agent.PolicyRevision
+	if req.Queue.Pressure != "" || req.Queue.Depth > 0 {
+		queue := req.Queue
+		dev.Queue = &queue
+	}
+	if dev.FirstSeen.IsZero() {
+		dev.FirstSeen = received
+	}
+	dev.LastSeen = received
+	dev.Syncs++
+	if dev.Seen == nil {
+		dev.Seen = map[string]time.Time{}
+	}
+
+	accepted := make([]string, 0, req.TotalItems())
+	rejected := make([]v1.RejectedItem, 0)
+	apply := func(id string, fn func()) {
+		if _, dup := dev.Seen[id]; dup {
+			accepted = append(accepted, id)
+			return
+		}
+		fn()
+		dev.Seen[id] = received
+		accepted = append(accepted, id)
+	}
+
+	for i := range req.Inventory {
+		item := req.Inventory[i]
+		apply(item.ItemID, func() {
+			// Content-addressed: an unchanged snapshot keeps its position and
+			// collection time instead of being rewritten every cycle.
+			if dev.Inventory != nil && dev.Inventory.ContentHash == item.ContentHash {
+				return
+			}
+			copied := item
+			dev.Inventory = &copied
+		})
+	}
+
+	for i := range req.Findings {
+		f := req.Findings[i]
+		apply(f.ItemID, func() {
+			dev.upsertFinding(f, received)
+		})
+	}
+
+	for i := range req.Patch {
+		p := req.Patch[i]
+		apply(p.ItemID, func() {
+			// A later collection always supersedes an earlier one; an
+			// out-of-order older item never overwrites newer state.
+			if dev.Patch != nil && p.CollectedAt.Before(dev.Patch.CollectedAt) {
+				return
+			}
+			copied := p
+			dev.Patch = &copied
+		})
+	}
+
+	for i := range req.JobResults {
+		res := req.JobResults[i]
+		if _, dup := dev.Seen[res.ItemID]; dup {
+			accepted = append(accepted, res.ItemID)
+			continue
+		}
+		job := s.state.Jobs[res.JobID]
+		switch {
+		case job == nil || job.DeviceID != uuid:
+			rejected = append(rejected, v1.RejectedItem{
+				ItemID: res.ItemID, Code: protocol.CodeUnknownJob,
+				Message: "no job with that id is assigned to this device",
+			})
+			continue
+		case job.State != JobPending:
+			rejected = append(rejected, v1.RejectedItem{
+				ItemID: res.ItemID, Code: protocol.CodeJobAlreadyCompleted,
+				Message: fmt.Sprintf("job %s is already %s", job.ID, job.State),
+			})
+			continue
+		}
+		completed := received
+		stored := res
+		job.State = JobState(res.State)
+		job.CompletedAt = &completed
+		job.Result = &stored
+		dev.JobResult = append(dev.JobResult, res)
+		if len(dev.JobResult) > maxJobResults {
+			dev.JobResult = dev.JobResult[len(dev.JobResult)-maxJobResults:]
+		}
+		dev.Seen[res.ItemID] = received
+		accepted = append(accepted, res.ItemID)
+	}
+
+	for i := range req.Logs {
+		l := req.Logs[i]
+		apply(l.ItemID, func() {
+			dev.Logs = append(dev.Logs, l)
+			if len(dev.Logs) > maxLogs {
+				dev.Logs = dev.Logs[len(dev.Logs)-maxLogs:]
+			}
+		})
+	}
+
+	dev.pruneSeen(received)
+
+	if assess != nil && dev.Patch != nil {
+		if findings, ok := assess(dev.Patch); ok {
+			dev.replaceAssessment(findings)
+		}
+	}
+
+	if s.dir == "" {
+		return accepted, rejected, nil
+	}
+	if err := s.persist(); err != nil {
+		if previous != nil {
+			s.state.Devices[uuid] = previous
+		} else {
+			delete(s.state.Devices, uuid)
+		}
+		return nil, nil, err
+	}
+	return accepted, rejected, nil
+}
+
+// cloneDevice deep-copies one device record so a failed write can put the
+// previous version back.
+func cloneDevice(d *Device) (*Device, error) {
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return nil, fmt.Errorf("snapshotting device: %w", err)
+	}
+	var out Device
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("restoring device snapshot: %w", err)
+	}
+	return &out, nil
+}
+
+// persist writes the document atomically: a complete temporary file is renamed
+// over the real one, so a crash leaves either the old state or the new state.
+func (s *Store) persist() error {
+	raw, err := json.MarshalIndent(s.state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encoding state: %w", err)
+	}
+	tmp, err := os.CreateTemp(s.dir, "state-*.json")
+	if err != nil {
+		return fmt.Errorf("creating temporary state file: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) // no-op after a successful rename
+
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return fmt.Errorf("securing temporary state file: %w", err)
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		return fmt.Errorf("writing state: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("syncing state: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("closing state file: %w", err)
+	}
+	if err := os.Rename(tmpName, s.path()); err != nil {
+		return fmt.Errorf("replacing state file: %w", err)
+	}
+	return nil
+}
+
+// replaceAssessment swaps the device's server-side patch findings. Findings
+// that are no longer reported are gone, because a complete assessment that does
+// not name them says they no longer apply. first_seen is carried over so age and
+// triage state survive a catalogue refresh (ARCHITECTURE.md §6.1.5).
+//
+// The caller only runs this for a complete assessment: an incomplete one must
+// leave the previous findings in place (§6.1.4).
+func (d *Device) replaceAssessment(findings []v1.Finding) {
+	previous := make(map[string]Finding, len(d.Assessment))
+	for _, f := range d.Assessment {
+		previous[f.key()] = f
+	}
+	next := make([]Finding, 0, len(findings))
+	for _, f := range findings {
+		stored := Finding{
+			Source:     f.Source,
+			Identifier: f.Identifier,
+			Severity:   f.Severity,
+			State:      f.State,
+			FirstSeen:  f.ObservedAt,
+			LastSeen:   f.ObservedAt,
+			Evidence:   f.Evidence,
+		}
+		if old, ok := previous[stored.key()]; ok && !old.FirstSeen.IsZero() {
+			stored.FirstSeen = old.FirstSeen
+		}
+		next = append(next, stored)
+	}
+	d.Assessment = next
+}
+
+// key is the deduplication key for a stored finding.
+func (f Finding) key() string { return string(f.Source) + "\x00" + f.Identifier }
+
+// ErrTokenUsed is returned when an enrollment token has already enrolled a
+// device. Tokens are single-use (AGENT_SPEC.md §4.2).
+var ErrTokenUsed = errors.New("enrollment token has already been used")
+
+// ErrUnknownDevice is returned when an operation names a device that never
+// enrolled.
+var ErrUnknownDevice = errors.New("device is not enrolled")
+
+// Enrollment is one accepted enrollment: the identity the server issued, the
+// token that authorised it and the agent that presented it.
+type Enrollment struct {
+	DeviceID  string
+	TokenHash string
+	Agent     v1.AgentInfo
+	Identity  Identity
+}
+
+// EnrollDevice records a newly issued identity and spends the enrollment token
+// in one durable write, so a token cannot enroll two devices even if the
+// process dies between the two facts.
+func (s *Store) EnrollDevice(e Enrollment, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.state.EnrollmentTokens == nil {
+		s.state.EnrollmentTokens = map[string]TokenUse{}
+	}
+	if use, used := s.state.EnrollmentTokens[e.TokenHash]; used {
+		return fmt.Errorf("%w (already used by device %s at %s)",
+			ErrTokenUsed, use.DeviceID, use.UsedAt.Format(time.RFC3339))
+	}
+
+	var previous *Device
+	if s.dir != "" {
+		if existing := s.state.Devices[e.DeviceID]; existing != nil {
+			var err error
+			if previous, err = cloneDevice(existing); err != nil {
+				return err
+			}
+		}
+	}
+
+	dev := s.device(e.DeviceID)
+	dev.Platform = e.Agent.Platform
+	dev.Arch = e.Agent.Arch
+	dev.AgentVersion = e.Agent.Version
+	dev.Channel = e.Agent.Channel
+
+	identity := e.Identity
+	identity.Epoch = 1
+	if dev.Identity != nil {
+		identity.Epoch = dev.Identity.Epoch + 1
+	}
+	dev.Identity = &identity
+	s.state.EnrollmentTokens[e.TokenHash] = TokenUse{DeviceID: e.DeviceID, UsedAt: at}
+
+	if s.dir == "" {
+		return nil
+	}
+	if err := s.persist(); err != nil {
+		if previous != nil {
+			s.state.Devices[e.DeviceID] = previous
+		} else {
+			delete(s.state.Devices, e.DeviceID)
+		}
+		delete(s.state.EnrollmentTokens, e.TokenHash)
+		return err
+	}
+	return nil
+}
+
+// Identity returns the identity the server issued to a device.
+func (s *Store) Identity(deviceID string) (Identity, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dev, ok := s.state.Devices[deviceID]
+	if !ok || dev.Identity == nil {
+		return Identity{}, false
+	}
+	return *dev.Identity, true
+}
+
+// Revoke ends a device's identity. The certificate stays on record, so the
+// revocation is visible and auditable instead of the device simply vanishing.
+func (s *Store) Revoke(deviceID, reason string, at time.Time) (time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	dev, ok := s.state.Devices[deviceID]
+	if !ok || dev.Identity == nil {
+		return time.Time{}, fmt.Errorf("%w: %s", ErrUnknownDevice, deviceID)
+	}
+	if dev.Identity.RevokedAt != nil {
+		return *dev.Identity.RevokedAt, nil
+	}
+
+	stamp := at.UTC()
+	dev.Identity.RevokedAt = &stamp
+	dev.Identity.RevokedReason = reason
+	if s.dir == "" {
+		return stamp, nil
+	}
+	if err := s.persist(); err != nil {
+		dev.Identity.RevokedAt = nil
+		dev.Identity.RevokedReason = ""
+		return time.Time{}, err
+	}
+	return stamp, nil
+}
+
+func (s *Store) device(uuid string) *Device {
+	dev, ok := s.state.Devices[uuid]
+	if !ok {
+		dev = &Device{UUID: uuid}
+		s.state.Devices[uuid] = dev
+	}
+	return dev
+}
+
+func (d *Device) upsertFinding(f v1.Finding, at time.Time) {
+	for i := range d.Findings {
+		existing := &d.Findings[i]
+		if existing.Source != f.Source || existing.Identifier != f.Identifier {
+			continue
+		}
+		existing.Severity = f.Severity
+		existing.State = f.State
+		existing.LastSeen = f.ObservedAt
+		if existing.FirstSeen.IsZero() {
+			existing.FirstSeen = f.ObservedAt
+		}
+		if len(f.Evidence) > 0 {
+			existing.Evidence = f.Evidence
+		}
+		return
+	}
+	d.Findings = append(d.Findings, Finding{
+		Source:     f.Source,
+		Identifier: f.Identifier,
+		Severity:   f.Severity,
+		State:      f.State,
+		FirstSeen:  f.ObservedAt,
+		LastSeen:   f.ObservedAt,
+		Evidence:   f.Evidence,
+	})
+}
+
+// openFindings counts findings the platform reports as unresolved, from both
+// the agent's own findings and the server's patch assessment.
+func (d *Device) openFindings() int {
+	n := 0
+	for _, f := range d.Findings {
+		if f.State == v1.FindingOpen {
+			n++
+		}
+	}
+	for _, f := range d.Assessment {
+		if f.State == v1.FindingOpen {
+			n++
+		}
+	}
+	return n
+}
+
+// pruneSeen keeps the idempotency ledger bounded, dropping the oldest entries
+// first. The ledger is an optimisation; losing an entry cannot corrupt state.
+func (d *Device) pruneSeen(now time.Time) {
+	if len(d.Seen) <= maxSeenItems {
+		return
+	}
+	ids := make([]string, 0, len(d.Seen))
+	for id := range d.Seen {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return d.Seen[ids[i]].Before(d.Seen[ids[j]]) })
+	for _, id := range ids[:len(ids)-maxSeenItems] {
+		delete(d.Seen, id)
+	}
+}
+
+// DeviceSummary is the read model used by the API and the console.
+type DeviceSummary struct {
+	UUID            string         `json:"uuid"`
+	Platform        string         `json:"platform"`
+	Arch            string         `json:"arch"`
+	AgentVersion    string         `json:"agent_version"`
+	Channel         string         `json:"channel"`
+	ProtocolVersion int            `json:"protocol_version"`
+	PolicyRevision  int64          `json:"policy_revision"`
+	Jobs            []JobView      `json:"jobs,omitempty"`
+	FirstSeen       time.Time      `json:"first_seen"`
+	LastSeen        time.Time      `json:"last_seen"`
+	Syncs           int            `json:"syncs"`
+	OS              *v1.OSInfo     `json:"os,omitempty"`
+	SoftwareCount   int            `json:"software_count"`
+	InventoryAt     *time.Time     `json:"inventory_at,omitempty"`
+	Patch           *PatchSummary  `json:"patch,omitempty"`
+	Queue           *v1.QueueState `json:"queue,omitempty"`
+	Findings        []Finding      `json:"findings,omitempty"`
+	OpenFindings    int            `json:"open_findings"`
+	Identity        *IdentityView  `json:"identity,omitempty"`
+
+	// Reported is the raw patch item, for the server's own assessment. It is
+	// never serialised: the API exposes the verdict, not the raw report.
+	Reported *v1.PatchState `json:"-"`
+}
+
+// IdentityView is the enrollment state reduced to what an operator needs first.
+type IdentityView struct {
+	Serial        string     `json:"serial"`
+	IssuedAt      time.Time  `json:"issued_at"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	Epoch         int        `json:"epoch"`
+	Revoked       bool       `json:"revoked"`
+	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
+	RevokedReason string     `json:"revoked_reason,omitempty"`
+}
+
+// JobView is an assigned job reduced to its lifecycle for the fleet view.
+type JobView struct {
+	ID          string            `json:"id"`
+	Kind        string            `json:"kind"`
+	Profile     string            `json:"profile,omitempty"`
+	State       JobState          `json:"state"`
+	NotBefore   time.Time         `json:"not_before"`
+	NotAfter    time.Time         `json:"not_after"`
+	Deadline    time.Time         `json:"deadline"`
+	CreatedAt   time.Time         `json:"created_at"`
+	CompletedAt *time.Time        `json:"completed_at,omitempty"`
+	ResultState v1.JobResultState `json:"result_state,omitempty"`
+	ResultCode  string            `json:"result_code,omitempty"`
+	ResultText  string            `json:"result_message,omitempty"`
+}
+
+// PatchSummary is the patch state reduced to what an operator needs first.
+type PatchSummary struct {
+	Kind               v1.PatchKind `json:"kind"`
+	CollectedAt        time.Time    `json:"collected_at"`
+	Installed          int          `json:"installed"`
+	InstalledTruncated bool         `json:"installed_truncated"`
+	Missing            int          `json:"missing"`
+	PendingReboot      bool         `json:"pending_reboot"`
+	Complete           bool         `json:"complete"`
+	IncompleteReasons  []string     `json:"incomplete_reasons,omitempty"`
+}
+
+// Devices returns every device, newest sync first.
+func (s *Store) Devices() []DeviceSummary {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make([]DeviceSummary, 0, len(s.state.Devices))
+	for _, d := range s.state.Devices {
+		findings := make([]Finding, 0, len(d.Findings)+len(d.Assessment))
+		findings = append(findings, d.Findings...)
+		findings = append(findings, d.Assessment...)
+		sum := DeviceSummary{
+			UUID:            d.UUID,
+			Platform:        d.Platform,
+			Arch:            d.Arch,
+			AgentVersion:    d.AgentVersion,
+			Channel:         d.Channel,
+			ProtocolVersion: d.ProtocolVersion,
+			PolicyRevision:  d.PolicyRevision,
+			FirstSeen:       d.FirstSeen,
+			LastSeen:        d.LastSeen,
+			Syncs:           d.Syncs,
+			Findings:        findings,
+			OpenFindings:    d.openFindings(),
+		}
+		if inv := d.Inventory; inv != nil {
+			sum.OS = inv.OS
+			sum.SoftwareCount = len(inv.Software)
+			at := inv.CollectedAt
+			sum.InventoryAt = &at
+		}
+		if d.Queue != nil {
+			queue := *d.Queue
+			sum.Queue = &queue
+		}
+		for _, job := range s.state.Jobs {
+			if job.DeviceID != d.UUID {
+				continue
+			}
+			view := JobView{
+				ID: job.ID, Kind: job.Kind, Profile: job.Profile, State: job.State,
+				NotBefore: job.NotBefore, NotAfter: job.NotAfter, Deadline: job.Deadline,
+				CreatedAt: job.CreatedAt, CompletedAt: job.CompletedAt,
+			}
+			if job.Result != nil {
+				view.ResultState = job.Result.State
+				view.ResultCode = job.Result.Code
+				view.ResultText = job.Result.Message
+			}
+			sum.Jobs = append(sum.Jobs, view)
+		}
+		sort.Slice(sum.Jobs, func(i, j int) bool {
+			if sum.Jobs[i].CreatedAt.Equal(sum.Jobs[j].CreatedAt) {
+				return sum.Jobs[i].ID < sum.Jobs[j].ID
+			}
+			return sum.Jobs[i].CreatedAt.Before(sum.Jobs[j].CreatedAt)
+		})
+		if ident := d.Identity; ident != nil {
+			view := &IdentityView{
+				Serial:        ident.Serial,
+				IssuedAt:      ident.IssuedAt,
+				ExpiresAt:     ident.ExpiresAt,
+				Epoch:         ident.Epoch,
+				Revoked:       ident.Revoked(),
+				RevokedReason: ident.RevokedReason,
+			}
+			view.RevokedAt = ident.RevokedAt
+			sum.Identity = view
+		}
+		if p := d.Patch; p != nil {
+			reported := *p
+			sum.Reported = &reported
+			sum.Patch = &PatchSummary{
+				Kind:               p.Kind,
+				CollectedAt:        p.CollectedAt,
+				Installed:          len(p.Installed),
+				InstalledTruncated: p.InstalledTruncated,
+				Missing:            len(p.Missing),
+				PendingReboot:      p.PendingReboot,
+				Complete:           p.Complete,
+				IncompleteReasons:  p.IncompleteReasons,
+			}
+		}
+		out = append(out, sum)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].LastSeen.Equal(out[j].LastSeen) {
+			return out[i].UUID < out[j].UUID
+		}
+		return out[i].LastSeen.After(out[j].LastSeen)
+	})
+	return out
+}
+
+// Totals is the fleet-wide summary shown in the console header.
+type Totals struct {
+	Devices           int `json:"devices"`
+	OpenFindings      int `json:"open_findings"`
+	MissingPatches    int `json:"missing_patches"`
+	IncompletePatches int `json:"incomplete_assessments"`
+	PendingReboot     int `json:"pending_reboot"`
+}
+
+// Totals computes the fleet-wide counts. It reads the device records directly
+// rather than building and sorting every summary.
+func (s *Store) Totals() Totals {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var out Totals
+	for _, d := range s.state.Devices {
+		out.Devices++
+		out.OpenFindings += d.openFindings()
+		if p := d.Patch; p != nil {
+			out.MissingPatches += len(p.Missing)
+			if !p.Complete {
+				out.IncompletePatches++
+			}
+			if p.PendingReboot {
+				out.PendingReboot++
+			}
+		}
+	}
+	return out
+}

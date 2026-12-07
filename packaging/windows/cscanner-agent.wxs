@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  CScanner Windows agent installer (DEVELOPMENT.md section 4, increment 13).
+
+  The package installs the agent and registers the SCM service it runs under, with the
+  recovery actions DEPLOYMENT.md section 4 requires: three restarts two minutes apart
+  (restart/120000/restart/120000/restart/120000, reset 86400). The spacing is not
+  cosmetic - the agent rolls a bad install back when a retried process finds its
+  five-minute restart window used up, so a retry has to happen after five minutes for
+  the rollback to happen at all.
+
+  Site-specific flags are installer properties, because the agent is configured with
+  flags and has no configuration file:
+    SERVERURL  required, the management server base URL
+    CHANNEL    release channel, default "stable"
+    AGENTARGS  extra flags appended verbatim, for example
+               "-update-url https://updates.example.internal/cscanner
+                -tuf-root C:\ProgramData\CScanner\Agent\tuf-root.json -update-install"
+
+  The enrollment token is deliberately not a property: it is single-use, would be
+  written into the service's ImagePath where any user can read it with `sc qc`, and is
+  needed only once. Enroll before starting the service (DEPLOYMENT.md section 4).
+
+  Build with packaging/windows/build-msi.ps1, which passes Version and Stage.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+  <Package Name="CScanner Windows Agent"
+           Manufacturer="CScanner"
+           Version="$(var.Version)"
+           UpgradeCode="8a5f3c1e-6b2d-4e77-9c0a-2f4b7d9e1a33"
+           Scope="perMachine">
+
+    <Property Id="SERVERURL" Secure="yes" />
+    <Property Id="CHANNEL" Value="stable" Secure="yes" />
+    <Property Id="AGENTARGS" Secure="yes" />
+
+    <Launch Condition="SERVERURL"
+            Message="Set SERVERURL to the management server base URL, for example: msiexec /i cscanner-agent.msi SERVERURL=https://cscanner.example.internal" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of the CScanner Agent is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Feature Id="Agent" Title="CScanner Windows Agent" Level="1">
+      <ComponentRef Id="AgentFiles" />
+      <ComponentRef Id="AgentStateDir" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="CScannerFolder" Name="CScanner">
+        <Directory Id="AgentFolder" Name="Agent">
+          <Component Id="AgentFiles" Guid="5d2c7a44-1f8e-4b3a-9e21-0c6f7b8d4a10">
+            <File Id="AgentExe" Source="$(var.Stage)\cscanner-agent.exe" KeyPath="yes" />
+            <ServiceInstall Id="AgentServiceInstall"
+                            Name="cscanner-agent"
+                            DisplayName="CScanner Agent"
+                            Description="Collects inventory and patch state and syncs it to the CScanner management server."
+                            Type="ownProcess"
+                            Start="auto"
+                            ErrorControl="normal"
+                            Account="LocalSystem"
+                            Arguments="-service &quot;cscanner-agent&quot; -state-dir &quot;[CommonAppDataFolder]CScanner\Agent&quot; -server &quot;[SERVERURL]&quot; -channel &quot;[CHANNEL]&quot; [AGENTARGS]">
+              <!-- Same recovery actions `sc failure` registers (DEPLOYMENT.md section 4).
+                   RestartServiceDelayInSeconds applies to every restart action, and
+                   ResetPeriodInDays="1" is reset= 86400. -->
+              <util:ServiceConfig FirstFailureActionType="restart"
+                                  SecondFailureActionType="restart"
+                                  ThirdFailureActionType="restart"
+                                  RestartServiceDelayInSeconds="120"
+                                  ResetPeriodInDays="1" />
+            </ServiceInstall>
+            <!-- Installed, not started: the endpoint has no device identity until it is
+                 enrolled, and an agent that starts first only collects transport errors.
+                 Stop and remove the service with the package. -->
+            <ServiceControl Id="AgentServiceControl"
+                            Name="cscanner-agent"
+                            Stop="both"
+                            Remove="uninstall"
+                            Wait="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="CScannerDataFolder" Name="CScanner">
+        <Directory Id="AgentDataFolder" Name="Agent">
+          <!-- The state directory holds the device identity and the durable queue. It
+               is created here and deliberately left in place on uninstall: queued
+               findings are never discarded silently (AGENTS.md section 2.3). -->
+          <Component Id="AgentStateDir" Guid="c1b0e9a2-7d35-4f68-b4e0-9a8c2d5f7e61">
+            <CreateFolder />
+            <RegistryValue Root="HKLM"
+                           Key="Software\CScanner\Agent"
+                           Name="StateDir"
+                           Type="string"
+                           Value="[AgentDataFolder]"
+                           KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+  </Fragment>
+</Wix>

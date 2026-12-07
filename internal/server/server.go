@@ -1,0 +1,323 @@
+// Package server implements the CScanner management server's HTTP surface.
+//
+// This is the skeleton described in ARCHITECTURE.md §4: health reporting,
+// request logging, protocol-version negotiation, a versioned route table,
+// enrollment, idempotent ingestion, the read-only fleet view, policy
+// publication and job assignment. Update orchestration (TUF, ARCHITECTURE.md §8)
+// is not implemented; endpoints are added to the route table as their behaviour
+// lands.
+package server
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"cscanner/internal/buildinfo"
+	"cscanner/internal/enroll"
+	"cscanner/internal/patch"
+	"cscanner/internal/protocol"
+	"cscanner/internal/protocol/v1"
+	"cscanner/internal/store"
+)
+
+// Config configures a Server. Addr plus defaults is a local, unauthenticated
+// development server; a deployment configures Enrollment and TLS.
+type Config struct {
+	Addr      string
+	Data      *store.Store
+	Catalogue *patch.Catalogue
+	Logger    *slog.Logger
+	// TLSCertFile and TLSKeyFile are the server's certificate and key. They are
+	// required with Enrollment, because an agent certificate is only useful if
+	// the transport that carries it is itself authenticated. Without
+	// Enrollment they are optional (HTTPS still works if supplied).
+	TLSCertFile string
+	TLSKeyFile  string
+	// Enrollment enables token-authorised enrollment, mutual TLS with the
+	// issued certificate and signed sync envelopes. nil means agents are
+	// trusted by network position alone, which is why cmd/cscanner-server
+	// refuses a non-loopback bind in that mode.
+	Enrollment *Enrollment
+	// PolicyPublicKey is the PEM public half of the policy signing key. It is
+	// returned at enrollment so the agent can pin it and verify every policy
+	// revision; empty means policy is published unsigned, and an agent then
+	// refuses to apply it.
+	PolicyPublicKey string
+}
+
+// Enrollment is the enrollment authority: the single-use tokens that may enroll
+// a device, the CA that signs its identity certificate, and the operator token
+// that may revoke it.
+type Enrollment struct {
+	Tokens    *enroll.TokenSet
+	Authority *enroll.Authority
+	// AdminToken authorises revocation. Revocation must be possible whenever
+	// enrollment is enabled, so it is required rather than optional.
+	AdminToken string
+}
+
+// Server is the management server.
+type Server struct {
+	log       *slog.Logger
+	http      *http.Server
+	data      *store.Store
+	catalogue *patch.Catalogue
+	enroll    *Enrollment
+	policyKey string
+	replay    *replayCache
+}
+
+// New builds a server. It does not start listening. A nil data store means
+// in-memory, which is what tests use; production passes the store opened by
+// cmd/cscanner-server. A nil catalogue means no patch data has been imported, so
+// devices are assessed as a catalogue gap rather than as clean.
+func New(cfg Config) (*Server, error) {
+	log := cfg.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	data := cfg.Data
+	if data == nil {
+		data = store.NewMemory()
+	}
+	catalogue := cfg.Catalogue
+	if catalogue == nil {
+		catalogue = patch.Empty()
+	}
+	if e := cfg.Enrollment; e != nil {
+		if e.Tokens == nil || e.Authority == nil {
+			return nil, errors.New("enrollment requires a token set and a certificate authority")
+		}
+		if len(e.AdminToken) < 16 {
+			return nil, errors.New("enrollment requires an admin token of at least 16 characters, so a device can be revoked")
+		}
+	}
+	if (cfg.TLSCertFile == "") != (cfg.TLSKeyFile == "") {
+		return nil, errors.New("TLS needs both a certificate and a key")
+	}
+	if cfg.Enrollment != nil && cfg.TLSCertFile == "" {
+		return nil, errors.New("enrollment requires TLS: the issued certificate is only enforced when the transport presents it")
+	}
+	tlsConfig, err := serverTLSConfig(cfg, cfg.Enrollment)
+	if err != nil {
+		return nil, err
+	}
+
+	s := &Server{
+		log:       log,
+		data:      data,
+		catalogue: catalogue,
+		enroll:    cfg.Enrollment,
+		policyKey: cfg.PolicyPublicKey,
+		replay:    newReplayCache(),
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	// {$} matches only the exact root, so a request for another path (including
+	// GET /api/v1/sync) is not swallowed by the console route and still gets its
+	// own 404 or 405.
+	mux.HandleFunc("GET /{$}", s.handleConsole)
+	mux.HandleFunc("GET /api/v1/devices", s.handleDevices)
+	mux.HandleFunc("POST "+v1.PathEnroll, s.handleEnroll)
+	mux.HandleFunc("POST "+v1.PathRevoke, s.handleRevoke)
+	mux.HandleFunc("POST "+v1.PathSync, s.handleSync)
+	mux.HandleFunc("GET "+v1.PathPolicyPrefix+"{revision}", s.handlePolicy)
+	mux.HandleFunc("POST "+v1.PathJobs, s.handleAssignJob)
+
+	s.http = &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           s.withRequestID(s.logRequests(mux)),
+		TLSConfig:         tlsConfig,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	return s, nil
+}
+
+// serverTLSConfig loads the server's certificate and, when enrollment is on,
+// requires a client certificate signed by the agent CA. VerifyClientCertIfGiven
+// is deliberate: the enrollment endpoint is authenticated by its one-time token
+// and cannot present a certificate the server has not issued yet, while sync
+// requires one (see authenticate).
+func serverTLSConfig(cfg Config, enrollment *Enrollment) (*tls.Config, error) {
+	if cfg.TLSCertFile == "" {
+		return nil, nil
+	}
+	pair, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("loading the server TLS certificate: %w", err)
+	}
+	out := &tls.Config{
+		Certificates: []tls.Certificate{pair},
+		MinVersion:   tls.VersionTLS12,
+	}
+	if enrollment != nil {
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(enrollment.Authority.CACertificatePEM()) {
+			return nil, errors.New("the agent CA certificate does not parse")
+		}
+		out.ClientCAs = pool
+		out.ClientAuth = tls.VerifyClientCertIfGiven
+	}
+	return out, nil
+}
+
+// Handler exposes the composed handler, which tests drive with httptest.
+func (s *Server) Handler() http.Handler { return s.http.Handler }
+
+// TLS reports whether the server terminates TLS on its listener.
+func (s *Server) TLS() bool { return s.http.TLSConfig != nil }
+
+// ListenAndServe blocks until the server stops. A graceful shutdown returns
+// nil rather than http.ErrServerClosed.
+func (s *Server) ListenAndServe() error {
+	var err error
+	if s.http.TLSConfig != nil {
+		err = s.http.ListenAndServeTLS("", "")
+	} else {
+		err = s.http.ListenAndServe()
+	}
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+// Shutdown stops accepting connections and waits for in-flight requests.
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.http.Shutdown(ctx)
+}
+
+// assess derives the device's patch findings from its merged report and the
+// current catalogue. It reports false when the assessment is incomplete, so the
+// store keeps the previous findings (ARCHITECTURE.md §6.1.4). It runs inside the
+// ingestion write, so a sync costs one durable write, not two.
+func (s *Server) assess(state *v1.PatchState) ([]v1.Finding, bool) {
+	verdict := s.catalogue.Assess(state, time.Now().UTC())
+	if verdict == nil || !verdict.Complete {
+		return nil, false
+	}
+	return verdict.Findings, true
+}
+
+// deviceView is a stored device plus the verdict computed from the current
+// catalogue, so refreshing the catalogue updates the console without rewriting
+// device data.
+type deviceView struct {
+	store.DeviceSummary
+	Verdict *patch.Verdict `json:"verdict,omitempty"`
+}
+
+func (s *Server) deviceViews() []deviceView {
+	now := time.Now().UTC()
+	devices := s.data.Devices()
+	out := make([]deviceView, 0, len(devices))
+	for _, d := range devices {
+		out = append(out, deviceView{
+			DeviceSummary: d,
+			Verdict:       s.catalogue.Assess(d.Reported, now),
+		})
+	}
+	return out
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":         "ok",
+		"server_version": buildinfo.Version,
+		"protocols":      protocol.Supported(),
+		"enrollment":     s.enroll != nil,
+		"time":           time.Now().UTC(),
+	})
+}
+
+// handleSync accepts a batch of queued agent results.
+//
+// Protocol negotiation, structural validation, idempotent ingestion and the
+// documented response body are implemented. Duplicate item ids are accepted
+// again without being applied twice (AGENT_SPEC.md §7.1), and a batch is
+// persisted as a unit, so a failed write fails the request rather than leaving
+// a partial batch behind.
+//
+// The response also carries the current policy revision and the jobs due to this
+// device (AGENT_SPEC.md §6.2, §8). Update directives are not implemented. When
+// enrollment is configured the request must
+// arrive over mutual TLS with the issued certificate and carry a signed envelope
+// (ARCHITECTURE.md §4.4, AGENT_SPEC.md §5); without enrollment the server keeps
+// its documented local mode, where agents are trusted by network position.
+func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
+	var req v1.SyncRequest
+	body, err := decodeJSONBody(w, r, &req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, err.Error())
+		return
+	}
+	// Identity is checked before any data is accepted, so an unenrolled or
+	// revoked device cannot pollute the fleet or re-establish itself by syncing.
+	if code, message := s.authenticate(r, req.Agent.UUID, body); code != "" {
+		s.log.Warn("sync refused", "agent_uuid", req.Agent.UUID, "code", code)
+		writeError(w, envelopeStatus(code), code, message)
+		return
+	}
+	if !protocol.Supports(req.Protocol) {
+		writeIncompatible(w, req.Protocol)
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, err.Error())
+		return
+	}
+
+	accepted, rejected, err := s.data.Apply(&req, time.Now().UTC(), s.assess)
+	if err != nil {
+		s.log.Error("sync ingestion failed",
+			"agent_uuid", req.Agent.UUID,
+			"items", req.TotalItems(),
+			"error", err,
+		)
+		writeError(w, http.StatusInternalServerError, protocol.CodeInternalError,
+			"the batch could not be persisted; retry it")
+		return
+	}
+
+	s.log.Info("sync ingested",
+		"agent_uuid", req.Agent.UUID,
+		"agent_version", req.Agent.Version,
+		"platform", req.Agent.Platform,
+		"arch", req.Agent.Arch,
+		"items", len(accepted),
+		"rejected", len(rejected),
+		"policy_revision", req.Agent.PolicyRevision,
+		"queue_depth", req.Queue.Depth,
+	)
+
+	now := time.Now().UTC()
+	resp := v1.SyncResponse{
+		Protocol:   protocol.Current,
+		ServerTime: now,
+		Accepted:   accepted,
+		Rejected:   rejected,
+		Sync:       v1.SyncLimits{MaxBatchItems: v1.MaxItemsPerSync},
+	}
+	if p, ok := s.data.Policy(); ok {
+		resp.Policy = &v1.PolicyRef{
+			Revision:      p.Revision,
+			SchemaVersion: p.SchemaVersion,
+			Signature:     p.Signature,
+		}
+	}
+	// Dispatch only work that is due now; a job outside its window stays pending
+	// and is offered on a later sync.
+	resp.Jobs = s.data.DueJobs(req.Agent.UUID, now)
+	writeJSON(w, http.StatusOK, resp)
+}

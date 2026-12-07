@@ -1,0 +1,170 @@
+# CScanner Security Policy and Security Design
+
+This document is normative. Security requirements here may not be weakened without explicit
+owner approval (see [`AGENTS.md`](AGENTS.md)).
+
+---
+
+## 1. Reporting a vulnerability
+
+**Do not open a public issue, pull request or discussion for a suspected vulnerability.**
+
+Report privately through the repository's private security advisory channel (for example
+GitHub Security Advisories → *Report a vulnerability*). The project owner must configure and
+publish a dedicated security contact address before the first public release; until an
+address is published, the private advisory channel is the only supported route.
+
+Include: affected component and version, platform, reproduction steps or proof of concept,
+impact, and whether the issue is already public.
+
+**Response targets (best effort for a small project):**
+
+| Stage | Target |
+| --- | --- |
+| Acknowledgement | 5 business days |
+| Initial triage and severity | 10 business days |
+| Fix or mitigation plan for high/critical | 30 days |
+| Coordinated disclosure | by agreement, default 90 days |
+
+Credit is given unless the reporter asks otherwise. Do not test against systems you do not
+own or have written permission to test.
+
+## 2. Supported versions
+
+Only the latest patch release of each supported minor line receives security fixes; agent
+lines are supported per [`COMPATIBILITY.md`](COMPATIBILITY.md). This table is updated at each
+release:
+
+| Product | Supported |
+| --- | --- |
+| CScanner Server | latest minor (pre-1.0: latest release only) |
+| CScanner Windows Agent | latest minor of each supported protocol line |
+| CScanner Linux Agent | latest minor of each supported protocol line |
+
+## 3. Security-critical controls
+
+These are permanent requirements from the project's architectural mandates.
+
+### 3.1 Update integrity (highest priority)
+
+- Updates use TUF with signed metadata, signed packages, hash verification, trusted root
+  metadata, offline root keys, key rotation, revocation, metadata expiry, rollback
+  protection, downgrade protection, compatibility/platform/architecture checks and audit
+  logging.
+- The management server MUST NOT hold signing keys and MUST NOT be able to mint trust. A
+  compromised server must not become a trusted source of arbitrary executable code.
+- Production signing keys live on an offline/isolated signing workstation or HSM, separate
+  from application credentials and infrastructure credentials.
+- Root metadata is threshold-signed; root key rotation is planned and rehearsed
+  (see [`UPGRADE.md`](UPGRADE.md) §5).
+
+### 3.2 Agent autonomy and least authority
+
+- The server has no remote-execution channel to endpoints. Agents poll; they do not accept
+  inbound connections.
+- Policy can configure behaviour but cannot cause arbitrary command execution or code loading.
+- Unsigned modules and independently downloaded executable plugins are prohibited. Modules
+  are compiled into the signed agent binary in the initial release.
+- Agent private keys are held in OS-protected storage and never leave the endpoint.
+
+### 3.3 Data protection in transit and at rest
+
+- Mutual TLS between agent and server; server-validated certificates; no skip-verify option
+  in production builds. Implemented: the server requires the certificate issued at enrollment
+  for every sync, and takes the device id from that certificate rather than the request body.
+- Replay-resistant signed request envelopes for mutations. Implemented for
+  `POST /api/v1/sync`: an Ed25519 signature over method, path, timestamp, nonce and body
+  hash, with a five-minute freshness window and a per-process nonce cache.
+- Server secrets (DB credentials, session keys, TLS keys, policy signing key) come from the
+  environment or a secret store, never from committed files.
+- Passwords are hashed with Argon2id (or the platform's current best practice) and never
+  logged. Session tokens are opaque, rotated, and stored only where required.
+
+### 3.4 Authorization
+
+- Role-based access control with per-object checks; every endpoint enforces authorization
+  server-side regardless of what the UI shows.
+- Agent identity is used only for agent-scoped routes; an agent cannot read other devices'
+  data, policy, or releases beyond its channel.
+- Enrollment is token-authorised, single-use and expiring, and the server issues the device
+  id: an agent cannot assert an identity it was not given. Revocation is an operator-token
+  action, and a revoked device's sync is refused before any data is applied. The issued
+  certificate is enforced on the transport (`THREAT_MODEL.md` §3, TB6). What is not
+  implemented yet: operator authentication on the read-only console, role separation, and an
+  append-only audit log.
+- All security-relevant actions are written to an append-only audit log.
+
+### 3.5 Input handling
+
+- Strict schema validation of every agent payload, with size and rate limits.
+- No string interpolation into SQL; parameterised queries only.
+- No `eval`, no template execution of user-supplied content, no execution of agent-supplied
+  paths or commands.
+- Console output is escaped; uploaded/imported data is treated as data.
+
+## 4. Key management
+
+| Key | Purpose | Storage | Rotation |
+| --- | --- | --- | --- |
+| TUF root | Trust anchor | Offline, threshold (e.g. 2-of-3) | Annual or on suspicion |
+| TUF targets | Authorises release packages | Offline | Per release cycle or on suspicion |
+| TUF snapshot | Pins metadata set | Isolated release infra | Quarterly/on incident |
+| TUF timestamp | Freshness | Online release infra | Daily/weekly re-sign |
+| Agent release signing | Detached signature on package | Offline | Per release cycle |
+| Server policy signing | Signs policy documents | Server host, separate file/HSM | Quarterly |
+| Server CA / mTLS | Agent certificate issuance | Server host | Documented CA rotation |
+| Agent identity | Mutual TLS, request signing | Endpoint OS keystore | On re-enrollment |
+
+Rules:
+
+- Signing keys never appear in git, container images, CI logs or chat.
+- Online keys (timestamp, snapshot) are limited in authority so their compromise causes only
+  a freshness failure, not the ability to ship code.
+- Compromise of any key triggers the revocation procedure in `SECURITY.md` §5 and an incident
+  note in the release documentation.
+
+## 5. Key revocation and incident response
+
+1. **Contain:** remove affected release from channels, pause rollouts, revoke compromised
+   credentials/certificates.
+2. **Revoke:** publish new root/targets metadata removing the compromised key, bump versions,
+   re-sign snapshot/timestamp.
+3. **Re-issue:** regenerate affected keys on the offline signer; record new key ids.
+4. **Notify:** security advisory with affected versions, detection guidance and required
+   operator action.
+5. **Verify:** confirm agents reject metadata signed only by revoked keys; confirm rollback
+   protection still functions.
+6. **Learn:** update `THREAT_MODEL.md` and this document.
+
+## 6. Secure development requirements
+
+- Security review is required for anything touching: authentication, authorization, TLS,
+  signing/verification, update installation, privilege handling, local IPC, file paths, and
+  deserialisation.
+- New dependencies require justification, licence check and an update path; prefer the
+  standard library.
+- CI must run: static analysis (`go vet`, a linter/strict compiler settings), dependency
+  vulnerability scanning, unit tests, and a build that produces reproducible artifacts.
+- Release builds are reproducible; artifacts are published with checksums and signatures.
+- No test may weaken a security assertion to pass. Failing security tests block release.
+
+## 7. Operator hardening baseline
+
+Detailed in [`DEPLOYMENT.md`](DEPLOYMENT.md). Minimum expectations:
+
+- Server exposed only over TLS, on a management network, behind a reverse proxy with
+  authentication limits and rate limiting.
+- Database not exposed to endpoints; least-privilege database role.
+- Agent state directories readable only by administrators/root.
+- Backups encrypted; signing keys never included in backups of the server.
+- Audit log retention configured and monitored.
+
+## 8. Known accepted risks (initial release)
+
+Tracked and reviewed in [`THREAT_MODEL.md`](THREAT_MODEL.md) §6. Notable accepted risks:
+
+- An agent runs with administrator/root privilege, so local administrator compromise of an
+  endpoint implies compromise of that agent's local state (not of signing keys).
+- Local assessment depends on delivered content; an agent that has never synced has limited
+  vulnerability coverage (it still records inventory and patch state).
+- Single-node deployments have no built-in high availability.

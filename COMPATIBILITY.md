@@ -1,0 +1,158 @@
+# CScanner Compatibility Matrix
+
+Normative. The server and the endpoint agents are released independently; this matrix defines
+what interoperates, and the policy for changing it. Update this file in the same change as
+any release that alters a version relationship.
+
+---
+
+## 1. Version axes
+
+| Axis | Where it appears | Current |
+| --- | --- | --- |
+| Management server version | `cscanner-server --version`, release tag `server-vX.Y.Z` | `1.0.0` (target) |
+| Windows agent version | Agent binary, API payload, tag `win-agent-vX.Y.Z` | `1.2.0` (target) |
+| Linux agent version | Agent binary, API payload, tag `linux-agent-vX.Y.Z` | `1.1.0` (target) |
+| Agent protocol version | URL prefix `/api/vN`, payload field `protocol` | `1` |
+| Policy schema version | Policy document field `schema_version` | `1` |
+| Update metadata version | TUF metadata `spec_version` / metadata versions | TUF 1.0.x |
+| Inventory/report schema version | `content_hash` payload `schema_version` | `1` |
+| Patch state schema version | `patch[]` item fields (`installed`, `complete`, …) | `1` (additive fields only; §4.1) |
+| Patch catalogue version | Server `patch_entry` / `os_release_baseline` data | `1` |
+
+Server, Windows agent and Linux agent versions are independent. Protocol, policy schema,
+inventory schema and update metadata versions are the *contract* between them.
+
+## 2. Server ↔ agent support matrix
+
+| Server | Protocol | Windows agent | Linux agent | Status |
+| --- | --- | --- | --- | --- |
+| 1.0.x | 1 | 1.0.x – 1.2.x | 1.0.x – 1.1.x | Supported |
+| 1.1.x | 1 | 1.0.x – 1.3.x | 1.0.x – 1.2.x | Supported |
+| 2.0.x | 1, 2 | 1.2.x – 2.x | 1.1.x – 2.x | Planned; requires protocol 2 support |
+
+Rules enforced by the server:
+
+- A request with a supported `protocol` and a recognised agent build is accepted.
+- A request outside the window receives `409 incompatible_agent` with the reason, the
+  supported protocol list, and the action required (see `AGENT_SPEC.md` §6.3). The server
+  never silently accepts an unknown agent or silently drops its data.
+- A new server release MUST NOT break agents inside its documented window; removals follow
+  the deprecation policy in §5.
+
+## 3. Agent ↔ update metadata compatibility
+
+Every agent target declares its constraints in the `custom` object of its `targets.json`
+entry, and the agent refuses a package that does not satisfy them:
+
+| Field in the target `custom` | Meaning |
+| --- | --- |
+| `version` | Version being installed; used for downgrade protection |
+| `protocol` | Agent protocol version the package speaks (exact match) |
+| `os` | `windows` \| `linux` |
+| `arch` | `amd64` \| `arm64` |
+| `recovery` | Optional: an operator-authorised downgrade for endpoint recovery |
+
+The target path names the platform (`agent/<os>-<arch>`), so an agent never considers another
+platform's package, and a repository with no entry for this platform stages nothing rather
+than failing repeatedly. Not yet read by the agent: `product`, `channel`, protocol ranges,
+`min_server`, `min_os` and `min_updater_version` are reserved for the release-approval work.
+Publishing one today would not restrict eligibility, so release tooling must not rely on them
+until this table says the agent reads them.
+
+## 4. Policy and schema versions
+
+| Policy schema | Supported by server | Supported by agents |
+| --- | --- | --- |
+| 1 | 1.0.x, 1.1.x | 1.0.x+ |
+
+- The server refuses to publish a policy whose schema an agent in the target group cannot
+  read, and explains which agents block it.
+- Policy documents are closed: an unknown field is refused, not ignored, because applying part
+  of a document the agent does not fully understand could silently weaken posture. An unknown
+  schema version is rejected the same way (fail closed, previous revision stays active). Sync
+  batches remain forward-compatible in the other direction: a server tolerates fields a newer
+  agent adds, and an agent ignores fields it does not know.
+
+### 4.1 Patch assessment schema
+
+The patch assessment model is defined in [`ARCHITECTURE.md`](ARCHITECTURE.md) §6.1 and
+[`AGENT_SPEC.md`](AGENT_SPEC.md) §6.4. It extends the report schema with **optional, additive**
+fields, so the protocol version stays `1` and no support window changes:
+
+| Addition | Compatibility rule |
+| --- | --- |
+| `PatchState.kind`, `products`, `installed`, `installed_truncated`, `complete`, `incomplete_reasons` | Optional. An agent that omits them is still accepted. |
+| `OSInfo.release`, `OSInfo.revision` | Optional. `build` is the build number; an agent still sending the combined `build.revision` form is parsed leniently, not rejected. |
+| `patch_entry`, `os_release_baseline` (server data) | Never on the wire. Changing them needs neither a protocol change nor an agent release. |
+
+Rules:
+
+- An agent that omits `installed` has an **unknown** installed set. The server MUST NOT read
+  omission as an empty set, MUST NOT resolve supersedence for that device, and MUST NOT
+  report it as fully patched; its patch assessment is recorded as capability-limited.
+- An agent that omits `complete` has an unknown assessment outcome, and the server MUST NOT
+  record it as a clean result.
+- Adding a further optional field to patch state is additive. Changing the meaning of an
+  existing field, or making a new one required, needs a patch state schema version bump and a
+  new row in §2 before any server relies on it.
+- Catalogue and baseline changes (new vendor data, revised build floors, end-of-support dates)
+  are data updates, not schema changes. Each assessment records the `catalogue_version` used,
+  so a revised verdict on unchanged device data is explained as catalogue-driven rather than
+  appearing as a device change. Every generated patch finding carries it as
+  `evidence.catalogue_version`, alongside the verdict-level `catalogue_version`.
+
+### 4.2 Enrollment schema
+
+Enrollment and device revocation were added within protocol `1`; the endpoints are additive
+and no support window changes.
+
+| Addition | Compatibility rule |
+| --- | --- |
+| `POST /api/v1/enroll` (`token`, `agent`, `csr`) | New endpoint. It is additive: a server with enrollment disabled answers `501 not_implemented`, and an enrolled agent's sync batch keeps exactly the §4 shape. |
+| `device_id`, `certificate`, `ca`, `expires_at` in the enrollment response | The server issues the device id; a request's `agent.uuid` is informational and never an identity claim. |
+| `POST /api/v1/admin/revoke` | Operator surface, bearer-token authenticated. Never called by an agent. |
+| `policy_key` in the enrollment response | Optional additive field: the PEM public half of the policy signing key the agent pins. A server that omits it publishes no verifiable policy, and an agent then refuses all policy revisions. |
+| `GET /api/v1/policy/{revision}` and the sync response's `policy` reference | Additive. Only the current revision is served; an agent that asks for another revision gets `404 policy_not_found` and fetches the one its sync response named. The document is served in the canonical (compact) form the signature covers. |
+| `POST /api/v1/admin/jobs` and the sync response's `jobs` list | Additive operator surface. The only kind is `collect`. Results travel in the existing `job_results` batch field; no new request shape. |
+| Error codes `policy_not_found`, `policy_unverifiable`, `unknown_job`, `job_already_completed` | Stable v1 vocabulary; never renamed or repurposed. |
+| Mutual TLS with the issued certificate, and `X-CScanner-Device`/`-Timestamp`/`-Nonce`/`-Signature` headers on `/api/v1/sync` | Added within protocol `1` when enrollment is enabled. The sync body is unchanged; the envelope signs the bytes already sent. |
+| Error codes `enroll_token_invalid`, `enroll_csr_invalid`, `device_not_enrolled`, `device_revoked`, `client_certificate_required`, `device_mismatch`, `signature_invalid`, `replay_detected`, `unauthorized`, `unknown_device` | Stable v1 vocabulary; an existing code is never renamed or repurposed. |
+
+Rules:
+
+- Enabling enrollment changes authorisation, not the wire format: an unenrolled or revoked
+  device is refused before any item is applied, so its batch is never partially ingested.
+- An enrolled agent's `agent.uuid` is the id the server issued. A device id supplied in a
+  request body is never accepted as an identity claim.
+- The agent CA and its certificates delegate client-authentication authority only. No
+  signing, server-authentication or code-execution authority is delegated, so enrollment
+  does not move the update trust boundary (`THREAT_MODEL.md` §3, TB3).
+- An agent that predates enrollment keeps working against the server only while enrollment is
+  disabled; with it enabled the agent is answered `401 client_certificate_required` until it
+  enrolls, and needs a token and a release that speaks this endpoint.
+- Enabling enrollment makes transport authentication mandatory: a sync must present a
+  certificate the agent CA issued and a signature from the key in its enrollment request. A
+  server with enrollment disabled keeps accepting unsigned syncs; that is the documented
+  local development mode, not a supported deployment.
+
+## 5. Deprecation and migration policy
+
+1. A version axis is never removed in a patch release.
+2. Deprecation is announced at least **two minor releases** and **180 days** before removal,
+   whichever is longer.
+3. During deprecation the server keeps accepting the version, warns in the console and API
+   (`notices`), and reports affected devices.
+4. At removal, the server returns a structured incompatibility with migration instructions,
+   and `UPGRADE.md` documents the path.
+5. An agent MUST remain able to update itself across a removed protocol if a compatible
+   target exists; the update target's `min_agent_protocol` / `min_updater_version` decide
+   this, so protocol jumps are always achievable through staged agent releases.
+
+## 6. Maintaining this document
+
+- Any change to a protocol, schema, target metadata field or support window requires an
+  update here in the same commit.
+- Each release adds a row for the new version and marks the oldest row's end-of-support date.
+- Feature flags that vary by agent version are listed in the release notes and referenced
+  from the row that introduced them.

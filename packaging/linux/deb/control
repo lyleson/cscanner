@@ -1,0 +1,12 @@
+Package: cscanner-agent
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: CScanner maintainers <maintainers@example.invalid>
+Section: admin
+Priority: optional
+Depends: systemd
+Description: CScanner endpoint agent
+ Collects inventory and patch state on this endpoint, keeps the results in a durable
+ local queue while the server is unreachable, and syncs them to a CScanner management
+ server over mutual TLS. Installs the cscanner-agent systemd unit and its default
+ configuration at /etc/cscanner/agent.conf.

@@ -1,0 +1,37 @@
+# CScanner Linux agent unit, installed by the .deb and .rpm packages
+# (DEVELOPMENT.md section 4, increment 13).
+#
+# Restart=on-failure is the supervisor retry policy: a build that starts and then dies
+# is started again, and the retry that runs after the agent's five-minute restart
+# window has expired is the one that rolls the install back. The limit is therefore
+# disabled rather than tight: with RestartSec=5 a bounded burst of three retries would
+# end long before the window expires, and the endpoint would be left down with the bad
+# build still installed. A build that cannot run at all keeps retrying, stays visible as
+# `activating (auto-restart)` with a rising restart counter, and is recovered with the
+# retained <binary>.previous (DEPLOYMENT.md section 4).
+#
+# Site-specific flags belong in /etc/cscanner/agent.conf, so this file is the same on
+# every host and an upgrade never needs to merge local edits.
+[Unit]
+Description=CScanner Agent
+Documentation=file:/usr/share/doc/cscanner-agent/
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/cscanner/agent.conf
+ExecStart=/usr/libexec/cscanner/cscanner-agent -service cscanner-agent -state-dir /var/lib/cscanner-agent $CSCANNER_AGENT_ARGS
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+StateDirectory=cscanner-agent
+StateDirectoryMode=0750
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

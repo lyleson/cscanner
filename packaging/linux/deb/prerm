@@ -1,0 +1,18 @@
+#!/bin/sh
+# Installed as the package's prerm (DEVELOPMENT.md section 4).
+#
+# An upgrade leaves the service running: the new binary replaces the file at the live
+# path and the agent restarts itself when it installs an update. Only a removal stops
+# and disables it.
+set -e
+
+if [ -d /run/systemd/system ] && [ "$1" != "upgrade" ]; then
+    systemctl stop cscanner-agent.service >/dev/null 2>&1 || true
+    if command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper disable cscanner-agent.service >/dev/null || true
+    else
+        systemctl disable cscanner-agent.service >/dev/null 2>&1 || true
+    fi
+fi
+
+exit 0

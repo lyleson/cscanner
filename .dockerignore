@@ -1,0 +1,16 @@
+# Build context for packaging/server/Dockerfile: only go.mod, cmd/ and internal/ are
+# copied by it, so everything else stays out of the context.
+.toolchain/
+.git/
+dist/
+bin/
+build/
+data/
+cscanner-data/
+cscanner-agent-state/
+*.msi
+*.deb
+*.rpm
+*.exe
+*.key
+*.pem

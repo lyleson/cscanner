@@ -1,0 +1,98 @@
+{
+  "catalogue_version": "example-2026.11",
+  "entries": [
+    {
+      "id": "KB5062553",
+      "kind": "kb",
+      "classification": "Security Updates",
+      "severity": "high",
+      "cves": ["CVE-2026-2101"],
+      "released_at": "2026-07-08T00:00:00Z"
+    },
+    {
+      "id": "KB5063878",
+      "kind": "kb",
+      "classification": "Security Updates",
+      "severity": "high",
+      "cves": ["CVE-2026-3124"],
+      "released_at": "2026-08-12T00:00:00Z",
+      "supersedes": ["KB5062553"]
+    },
+    {
+      "id": "KB5064081",
+      "kind": "kb",
+      "classification": "Critical Updates",
+      "severity": "critical",
+      "cves": ["CVE-2026-3301"],
+      "released_at": "2026-09-09T00:00:00Z",
+      "supersedes": ["KB5063878"]
+    },
+    {
+      "id": "KB5065789",
+      "kind": "kb",
+      "classification": "Security Updates",
+      "released_at": "2026-10-14T00:00:00Z",
+      "supersedes": ["KB5064081"]
+    },
+    {
+      "id": "KB5066835",
+      "kind": "kb",
+      "classification": "Security Updates",
+      "severity": "high",
+      "cves": ["CVE-2026-3888"],
+      "released_at": "2026-11-11T00:00:00Z",
+      "supersedes": ["KB5065789"]
+    },
+    {
+      "id": "KB5049621",
+      "kind": "kb",
+      "products": ["Windows 10 Pro 22H2"],
+      "classification": "Security Updates",
+      "severity": "high",
+      "cves": ["CVE-2024-49039"],
+      "released_at": "2024-11-12T00:00:00Z"
+    },
+    {
+      "id": "dotnet-6.0.36",
+      "kind": "package",
+      "classification": "Security Updates",
+      "severity": "medium",
+      "cves": ["CVE-2026-2123"],
+      "released_at": "2026-11-11T00:00:00Z"
+    }
+  ],
+  "baselines": [
+    {
+      "os_product": "Windows 10",
+      "os_release": "22H2",
+      "minimum_build": 19045,
+      "minimum_revision": 6456,
+      "cycle_at": "2026-11-01T00:00:00Z",
+      "support_end": "2028-10-14T00:00:00Z",
+      "track": "SAC"
+    },
+    {
+      "os_product": "Windows 11",
+      "os_release": "23H2",
+      "minimum_build": 22631,
+      "minimum_revision": 6199,
+      "cycle_at": "2026-11-01T00:00:00Z",
+      "track": "SAC"
+    },
+    {
+      "os_product": "Windows 11",
+      "os_release": "24H2",
+      "minimum_build": 26100,
+      "minimum_revision": 4541,
+      "cycle_at": "2026-11-01T00:00:00Z",
+      "track": "SAC"
+    },
+    {
+      "os_release": "26H2",
+      "minimum_build": 26301,
+      "minimum_revision": 0,
+      "cycle_at": "2026-11-01T00:00:00Z",
+      "track": "SAC"
+    }
+  ]
+}

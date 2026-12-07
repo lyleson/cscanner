@@ -1,0 +1,146 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"cscanner/internal/enroll"
+	"cscanner/internal/protocol"
+	"cscanner/internal/protocol/v1"
+	"cscanner/internal/store"
+)
+
+// handlePolicy serves the current policy revision and the signature that binds
+// it (AGENT_SPEC.md §8). Only the current revision is retained, so asking for an
+// older one is a 404 rather than a stale document: the agent then fetches the
+// revision its sync response named.
+//
+// The fetch is authenticated exactly like a sync: over mutual TLS with the
+// issued certificate and a signed envelope over method, path, time, nonce and
+// the empty body. Without enrollment the server is in its documented local mode
+// and the policy is readable by any host that can reach it, like the rest of the
+// API in that mode.
+func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
+	if code, message := s.authenticate(r, r.Header.Get(v1.HeaderDevice), nil); code != "" {
+		s.log.Warn("policy fetch refused", "code", code)
+		writeError(w, envelopeStatus(code), code, message)
+		return
+	}
+	revision, err := strconv.ParseInt(r.PathValue("revision"), 10, 64)
+	if err != nil || revision < 1 {
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, "revision must be a positive integer")
+		return
+	}
+	p, ok := s.data.Policy()
+	if !ok || p.Revision != revision {
+		writeError(w, http.StatusNotFound, protocol.CodePolicyNotFound,
+			"this server does not hold that policy revision")
+		return
+	}
+	writeJSON(w, http.StatusOK, v1.PolicyResponse{
+		Protocol:      protocol.Current,
+		Revision:      p.Revision,
+		SchemaVersion: p.SchemaVersion,
+		Document:      p.Document,
+		Signature:     p.Signature,
+	})
+}
+
+// handleAssignJob assigns one unit of work to one enrolled device. It takes an
+// operator token, never an agent certificate: work assignment is an
+// administrative action. The default window starts now, lasts an hour and has
+// its deadline at the end of the window; an explicit window must be ordered.
+func (s *Server) handleAssignJob(w http.ResponseWriter, r *http.Request) {
+	if s.enroll == nil {
+		writeError(w, http.StatusNotImplemented, protocol.CodeNotImplemented,
+			"job assignment needs enrollment: without it there is no device to assign work to")
+		return
+	}
+	if !s.authorizedOperator(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, protocol.CodeUnauthorized,
+			"an operator token is required in the Authorization header")
+		return
+	}
+
+	var req v1.JobAssignRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, err.Error())
+		return
+	}
+	deviceID := strings.TrimSpace(req.DeviceID)
+	if deviceID == "" {
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, "device_id is required")
+		return
+	}
+	kind := strings.TrimSpace(req.Kind)
+	if kind == "" {
+		kind = v1.JobKindCollect
+	}
+	if kind != v1.JobKindCollect {
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid,
+			"only the collect job kind is implemented; refusing to assign work this agent cannot run")
+		return
+	}
+
+	now := time.Now().UTC()
+	spec := v1.Job{Kind: kind, Profile: strings.TrimSpace(req.Profile), NotBefore: now}
+	spec.NotAfter = now.Add(time.Hour)
+	if req.NotBefore != nil {
+		spec.NotBefore = req.NotBefore.UTC()
+	}
+	if req.NotAfter != nil {
+		spec.NotAfter = req.NotAfter.UTC()
+	}
+	spec.Deadline = spec.NotAfter
+	if req.Deadline != nil {
+		spec.Deadline = req.Deadline.UTC()
+	}
+	if spec.NotAfter.Before(spec.NotBefore) || spec.Deadline.Before(spec.NotAfter) {
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid,
+			"the window must satisfy not_before <= not_after <= deadline")
+		return
+	}
+
+	id, err := enroll.DeviceID()
+	if err != nil {
+		s.log.Error("generating job id", "error", err)
+		writeError(w, http.StatusInternalServerError, protocol.CodeInternalError,
+			"the job id could not be generated; retry")
+		return
+	}
+	spec.ID = id
+	if _, err := s.data.CreateJob(store.Job{
+		ID:        id,
+		DeviceID:  deviceID,
+		Kind:      spec.Kind,
+		Profile:   spec.Profile,
+		NotBefore: spec.NotBefore,
+		NotAfter:  spec.NotAfter,
+		Deadline:  spec.Deadline,
+		State:     store.JobPending,
+		CreatedAt: now,
+	}); err != nil {
+		if errors.Is(err, store.ErrUnknownDevice) {
+			writeError(w, http.StatusNotFound, protocol.CodeUnknownDevice, "no enrolled device has that id")
+			return
+		}
+		s.log.Error("recording job", "device_id", deviceID, "error", err)
+		writeError(w, http.StatusInternalServerError, protocol.CodeInternalError,
+			"the job could not be recorded; retry")
+		return
+	}
+
+	s.log.Info("job assigned",
+		"job_id", id,
+		"device_id", deviceID,
+		"kind", kind,
+		"not_before", spec.NotBefore,
+		"not_after", spec.NotAfter,
+		"request_id", w.Header().Get("X-Request-Id"),
+	)
+	writeJSON(w, http.StatusCreated, v1.JobAssignResponse{Protocol: protocol.Current, Job: spec})
+}

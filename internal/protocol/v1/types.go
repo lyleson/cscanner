@@ -1,0 +1,429 @@
+// Package v1 defines the CScanner agent protocol version 1 wire types.
+//
+// It is the single source of truth for the JSON contract described in
+// AGENT_SPEC.md §6: the server and the agents both marshal and unmarshal these
+// types, so a change here changes the contract for every supported agent.
+// Breaking changes require a new subpackage (v2) and a new URL prefix.
+//
+// Types for endpoints that are not implemented yet (heartbeat, update channel)
+// are intentionally absent; they are added with their handlers so the wire
+// contract never drifts from running code.
+package v1
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Version is the protocol version this package implements.
+const Version = 1
+
+// PathSync is the sync endpoint.
+const PathSync = "/api/v1/sync"
+
+// PathEnroll is the enrollment endpoint (AGENT_SPEC.md §4.2, §6.5).
+const PathEnroll = "/api/v1/enroll"
+
+// PathRevoke is the operator endpoint that revokes a device identity. It takes
+// an operator token, never an agent certificate.
+const PathRevoke = "/api/v1/admin/revoke"
+
+// PathPolicyPrefix prefixes the policy fetch endpoint: GET /api/v1/policy/{revision}.
+const PathPolicyPrefix = "/api/v1/policy/"
+
+// PathJobs is the operator endpoint that assigns work to a device.
+const PathJobs = "/api/v1/admin/jobs"
+
+// MaxItemsPerSync is the default number of item-bearing records an agent may
+// submit in one sync batch (AGENT_SPEC.md §5, response limits §6.2).
+const MaxItemsPerSync = 500
+
+// MaxBatchBytes is the default request body ceiling for a sync batch.
+const MaxBatchBytes = 8 << 20
+
+// Severity is the finding severity vocabulary.
+type Severity string
+
+// Severity values.
+const (
+	SeverityCritical Severity = "critical"
+	SeverityHigh     Severity = "high"
+	SeverityMedium   Severity = "medium"
+	SeverityLow      Severity = "low"
+	SeverityInfo     Severity = "info"
+)
+
+// Valid reports whether s is a known severity.
+func (s Severity) Valid() bool {
+	switch s {
+	case SeverityCritical, SeverityHigh, SeverityMedium, SeverityLow, SeverityInfo:
+		return true
+	}
+	return false
+}
+
+// Source is the finding source module.
+type Source string
+
+// Source values.
+const (
+	SourceVuln   Source = "vuln"
+	SourcePatch  Source = "patch"
+	SourceConfig Source = "config"
+)
+
+// Valid reports whether s is a known source.
+func (s Source) Valid() bool {
+	switch s {
+	case SourceVuln, SourcePatch, SourceConfig:
+		return true
+	}
+	return false
+}
+
+// FindingState is the triage state of a finding on the endpoint.
+type FindingState string
+
+// FindingState values.
+const (
+	FindingOpen      FindingState = "open"
+	FindingResolved  FindingState = "resolved"
+	FindingException FindingState = "exception"
+)
+
+// Valid reports whether s is a known finding state.
+func (s FindingState) Valid() bool {
+	switch s {
+	case FindingOpen, FindingResolved, FindingException:
+		return true
+	}
+	return false
+}
+
+// JobResultState is the terminal state of a job execution.
+type JobResultState string
+
+// JobResultState values.
+const (
+	JobSucceeded JobResultState = "succeeded"
+	JobFailed    JobResultState = "failed"
+	JobCancelled JobResultState = "cancelled"
+)
+
+// Valid reports whether s is a known job result state.
+func (s JobResultState) Valid() bool {
+	switch s {
+	case JobSucceeded, JobFailed, JobCancelled:
+		return true
+	}
+	return false
+}
+
+// Pressure describes local queue pressure (AGENT_SPEC.md §7.2).
+type Pressure string
+
+// Pressure values.
+const (
+	PressureNormal   Pressure = "normal"
+	PressureSoft     Pressure = "soft"
+	PressureOverHard Pressure = "pressure"
+)
+
+// AgentInfo identifies the agent build making a request.
+type AgentInfo struct {
+	UUID           string `json:"uuid"`
+	Version        string `json:"version"`
+	Platform       string `json:"platform"`
+	Arch           string `json:"arch"`
+	PolicyRevision int64  `json:"policy_revision"`
+	Channel        string `json:"channel"`
+}
+
+// QueueState reports local queue depth and pressure so the server can see
+// offline backlogs (AGENT_SPEC.md §7.2).
+type QueueState struct {
+	Depth    int        `json:"depth"`
+	OldestAt *time.Time `json:"oldest_at,omitempty"`
+	Pressure Pressure   `json:"pressure"`
+}
+
+// OSInfo describes the operating system of the endpoint.
+//
+// Release and Revision are optional and were added within protocol 1
+// (COMPATIBILITY.md §4.1): a server that does not know them ignores them, and
+// their absence means the value is unknown rather than empty.
+type OSInfo struct {
+	Name     string `json:"name"`
+	Release  string `json:"release,omitempty"`
+	Build    string `json:"build"`
+	Revision string `json:"revision,omitempty"`
+}
+
+// PatchKind is the identifier namespace of the identifiers in a PatchState.
+type PatchKind string
+
+// PatchKind values. An omitted kind means PatchKindKB (AGENT_SPEC.md §6.4).
+const (
+	PatchKindKB      PatchKind = "kb"
+	PatchKindPackage PatchKind = "package"
+)
+
+// Valid reports whether k is a known patch kind.
+func (k PatchKind) Valid() bool {
+	switch k {
+	case PatchKindKB, PatchKindPackage:
+		return true
+	}
+	return false
+}
+
+// SoftwareItem is one installed software entry in an inventory snapshot.
+type SoftwareItem struct {
+	Name      string `json:"name"`
+	Version   string `json:"version"`
+	Publisher string `json:"publisher,omitempty"`
+	PURL      string `json:"purl,omitempty"`
+}
+
+// InventoryItem is one content-addressed inventory snapshot.
+type InventoryItem struct {
+	ItemID      string         `json:"item_id"`
+	CollectedAt time.Time      `json:"collected_at"`
+	ContentHash string         `json:"content_hash"`
+	OS          *OSInfo        `json:"os,omitempty"`
+	Software    []SoftwareItem `json:"software,omitempty"`
+}
+
+// Finding is one vulnerability, patch or configuration finding.
+type Finding struct {
+	ItemID     string            `json:"item_id"`
+	Source     Source            `json:"source"`
+	Identifier string            `json:"identifier"`
+	Severity   Severity          `json:"severity"`
+	ObservedAt time.Time         `json:"observed_at"`
+	State      FindingState      `json:"state"`
+	Evidence   map[string]string `json:"evidence,omitempty"`
+}
+
+// PatchState records missing and installed patch information for one device.
+//
+// The fields below the four original ones are optional and were added within
+// protocol 1 (COMPATIBILITY.md §4.1); older agents omit them and their absence
+// means "unknown", never "none". Complete defaults to false when omitted, so an
+// old agent's state is treated as an unverified assessment rather than a clean
+// one. The agent reports its update stack's verdict; supersedence and severity
+// are applied server-side (ARCHITECTURE.md §6.1).
+type PatchState struct {
+	ItemID             string    `json:"item_id"`
+	Kind               PatchKind `json:"kind,omitempty"`
+	CollectedAt        time.Time `json:"collected_at"`
+	OS                 *OSInfo   `json:"os,omitempty"`
+	Products           []string  `json:"products,omitempty"`
+	Installed          []string  `json:"installed,omitempty"`
+	InstalledTruncated bool      `json:"installed_truncated,omitempty"`
+	Missing            []string  `json:"missing,omitempty"`
+	PendingReboot      bool      `json:"pending_reboot"`
+	Complete           bool      `json:"complete,omitempty"`
+	IncompleteReasons  []string  `json:"incomplete_reasons,omitempty"`
+}
+
+// JobResult reports the outcome of a server-assigned job.
+type JobResult struct {
+	ItemID     string         `json:"item_id"`
+	JobID      string         `json:"job_id"`
+	State      JobResultState `json:"state"`
+	StartedAt  time.Time      `json:"started_at"`
+	FinishedAt time.Time      `json:"finished_at"`
+	Code       string         `json:"code,omitempty"`
+	Message    string         `json:"message,omitempty"`
+}
+
+// LogEntry is a local log record forwarded to the server.
+type LogEntry struct {
+	ItemID  string    `json:"item_id"`
+	Level   string    `json:"level"`
+	Module  string    `json:"module"`
+	At      time.Time `json:"at"`
+	Message string    `json:"message"`
+}
+
+// UpdateState reports the agent's update subsystem state.
+type UpdateState struct {
+	Installed     string     `json:"installed"`
+	LastAttempt   *time.Time `json:"last_attempt,omitempty"`
+	LastResult    string     `json:"last_result,omitempty"`
+	RollbackCount int        `json:"rollback_count"`
+}
+
+// EnrollRequest is the body of POST /api/v1/enroll (AGENT_SPEC.md §6.5).
+//
+// The agent proposes its local uuid for diagnostics only: the server issues the
+// device id and returns it, so an agent can never choose the identity other
+// devices and findings are attributed to. CSR is a PEM PKCS#10 request; the
+// private key never leaves the endpoint.
+type EnrollRequest struct {
+	Protocol int       `json:"protocol"`
+	Token    string    `json:"token"`
+	Agent    AgentInfo `json:"agent"`
+	CSR      string    `json:"csr"`
+}
+
+// EnrollResponse is the body returned by POST /api/v1/enroll.
+type EnrollResponse struct {
+	Protocol    int        `json:"protocol"`
+	ServerTime  time.Time  `json:"server_time"`
+	DeviceID    string     `json:"device_id"`
+	Certificate string     `json:"certificate"`
+	CA          string     `json:"ca"`
+	ExpiresAt   time.Time  `json:"expires_at"`
+	Sync        SyncLimits `json:"sync"`
+	// PolicyKey is the PEM public half of the server's policy signing key, which
+	// the agent pins and uses to verify every policy revision (AGENT_SPEC.md
+	// §8). It is additive within protocol 1: a server that does not sign policy
+	// omits it, and the agent then refuses to apply policy at all rather than
+	// trusting an unverifiable document.
+	PolicyKey string `json:"policy_key,omitempty"`
+}
+
+// RevokeRequest is the body of POST /api/v1/admin/revoke.
+type RevokeRequest struct {
+	DeviceID string `json:"device_id"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// RevokeResponse confirms a revocation.
+type RevokeResponse struct {
+	Protocol  int       `json:"protocol"`
+	DeviceID  string    `json:"device_id"`
+	RevokedAt time.Time `json:"revoked_at"`
+}
+
+// SyncRequest is the body of POST /api/v1/sync (AGENT_SPEC.md §6.1).
+type SyncRequest struct {
+	Protocol    int             `json:"protocol"`
+	Agent       AgentInfo       `json:"agent"`
+	SentAt      time.Time       `json:"sent_at"`
+	Queue       QueueState      `json:"queue"`
+	Inventory   []InventoryItem `json:"inventory,omitempty"`
+	Findings    []Finding       `json:"findings,omitempty"`
+	Patch       []PatchState    `json:"patch,omitempty"`
+	JobResults  []JobResult     `json:"job_results,omitempty"`
+	Logs        []LogEntry      `json:"logs,omitempty"`
+	UpdateState *UpdateState    `json:"update_state,omitempty"`
+}
+
+// RejectedItem explains why the server refused a queued item. The agent keeps
+// rejected items and retries with backoff (AGENT_SPEC.md §7.1).
+type RejectedItem struct {
+	ItemID  string `json:"item_id"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// PolicyRef points at a policy revision the agent should fetch.
+type PolicyRef struct {
+	Revision      int64  `json:"revision"`
+	SchemaVersion int    `json:"schema_version"`
+	Signature     string `json:"signature"`
+}
+
+// JobKindCollect makes the agent collect inventory and patch state now. It is
+// the only job kind this build assigns; a job kind an agent does not implement
+// is never guessed at.
+const JobKindCollect = "collect"
+
+// Job is server-assigned work with an optional execution window.
+type Job struct {
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	Profile   string    `json:"profile,omitempty"`
+	NotBefore time.Time `json:"not_before"`
+	NotAfter  time.Time `json:"not_after"`
+	Deadline  time.Time `json:"deadline"`
+}
+
+// PolicyResponse is the body of GET /api/v1/policy/{revision} (AGENT_SPEC.md
+// §8). Signature is the base64 Ed25519 signature over the canonical (compact)
+// form of Document, made with the key whose public half the agent pinned at
+// enrollment; the receiver verifies that form, so a JSON encoder that re-indents
+// the document cannot invalidate the signature.
+type PolicyResponse struct {
+	Protocol      int             `json:"protocol"`
+	Revision      int64           `json:"revision"`
+	SchemaVersion int             `json:"schema_version"`
+	Document      json.RawMessage `json:"document"`
+	Signature     string          `json:"signature"`
+}
+
+// JobAssignRequest is the body of POST /api/v1/admin/jobs. It takes an operator
+// token: assigning work is an administrative action. Omitted window fields take
+// server defaults (not_before now, not_after one hour later, deadline at
+// not_after).
+type JobAssignRequest struct {
+	DeviceID  string     `json:"device_id"`
+	Kind      string     `json:"kind"`
+	Profile   string     `json:"profile,omitempty"`
+	NotBefore *time.Time `json:"not_before,omitempty"`
+	NotAfter  *time.Time `json:"not_after,omitempty"`
+	Deadline  *time.Time `json:"deadline,omitempty"`
+}
+
+// JobAssignResponse confirms one assigned job.
+type JobAssignResponse struct {
+	Protocol int `json:"protocol"`
+	Job      Job `json:"job"`
+}
+
+// UpdateDirective is the approved release pointer for the agent's channel. It
+// is a pointer, not a trust decision: the package is only accepted after TUF
+// verification (ARCHITECTURE.md §8).
+type UpdateDirective struct {
+	Channel         string    `json:"channel"`
+	Release         string    `json:"release"`
+	MetadataVersion int64     `json:"metadata_version"`
+	NotBefore       time.Time `json:"not_before"`
+}
+
+// SyncLimits tells the agent how to pace the next sync.
+type SyncLimits struct {
+	NextAfterSeconds int `json:"next_after_seconds"`
+	MaxBatchItems    int `json:"max_batch_items"`
+}
+
+// Notice is a non-fatal server message, for example a deprecation warning.
+type Notice struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// SyncResponse is the body returned by POST /api/v1/sync (AGENT_SPEC.md §6.2).
+type SyncResponse struct {
+	Protocol   int              `json:"protocol"`
+	ServerTime time.Time        `json:"server_time"`
+	Accepted   []string         `json:"accepted"`
+	Rejected   []RejectedItem   `json:"rejected,omitempty"`
+	Policy     *PolicyRef       `json:"policy,omitempty"`
+	Jobs       []Job            `json:"jobs,omitempty"`
+	Update     *UpdateDirective `json:"update,omitempty"`
+	Sync       SyncLimits       `json:"sync"`
+	Notices    []Notice         `json:"notices,omitempty"`
+}
+
+// ErrorResponse is the generic error body for protocol v1.
+type ErrorResponse struct {
+	Protocol int    `json:"protocol"`
+	Error    string `json:"error"`
+	Message  string `json:"message,omitempty"`
+}
+
+// IncompatibleAgentError is returned with HTTP 409 when the agent's protocol
+// version is outside the server's support window (AGENT_SPEC.md §6.3). The
+// server must never silently accept or ignore an unknown agent.
+type IncompatibleAgentError struct {
+	Protocol      int    `json:"protocol"`
+	Error         string `json:"error"`
+	Reason        string `json:"reason"`
+	AgentProtocol int    `json:"agent_protocol"`
+	Supported     []int  `json:"supported"`
+	Action        string `json:"action"`
+}

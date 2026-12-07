@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="CScanner logo">
+  <title>CScanner</title>
+  <!-- Shield outline: the product is a security platform. -->
+  <path d="M256 32 448 104v160c0 108-78 190-192 216C142 454 64 372 64 264V104L256 32z"
+        fill="none" stroke="currentColor" stroke-width="28" stroke-linejoin="round"/>
+  <!-- Magnifier: scanning / discovery. -->
+  <circle cx="238" cy="244" r="66" fill="none" stroke="currentColor" stroke-width="28"/>
+  <path d="M290 296l64 64" fill="none" stroke="currentColor" stroke-width="28" stroke-linecap="round"/>
+</svg>

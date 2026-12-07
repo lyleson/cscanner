@@ -1,0 +1,45 @@
+# Secrets and credentials — never commit
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+!assets/**
+!**/testdata/**/*-test.key
+
+# Signing material and local TUF repositories
+keys/
+tuf-repo/
+*.tuf-root.json.private
+
+# Local toolchain installed for development (not part of the project)
+.toolchain/
+# WiX extension cache a project-local `wix extension add` would create
+.wix/
+
+# Build output and local state
+# Windows version resource, regenerated per build by scripts/gen-versioninfo
+cmd/*/versioninfo_windows_*.syso
+/bin/
+/dist/
+/build/
+*.exe
+*.msi
+*.deb
+*.rpm
+node_modules/
+web/dist/
+data/
+cscanner-data/
+cscanner-agent-state/
+state.json
+*.db
+*.db-wal
+*.db-shm
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

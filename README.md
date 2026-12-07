@@ -1,0 +1,259 @@
+# CScanner
+
+**Open-source Vulnerability Management Platform.**
+
+CScanner is an independent, self-hosted security platform for discovering, assessing and
+remediating vulnerabilities and missing patches across Windows and Linux endpoints. It is
+designed to run entirely inside the operator's own infrastructure, with no dependency on a
+hosted service.
+
+> **Status: pre-alpha.**
+> The architectural source of truth and a working Go server/agent pair are in place: protocol
+> v1 wire types, durable ingestion, Windows and Linux collection, patch assessment, the durable
+> local agent queue, token-based enrollment with a server-issued device identity, and transport
+> authentication (mutual TLS with signed sync envelopes), signed policy delivery, job
+> dispatch and TUF-verified agent self-update with staged install and rollback, and packages
+> that install the service definitions and their supervisor retry policy (Windows MSI, Linux
+> `.deb`/`.rpm`, server container image). Server-side release approval and rollout, operator
+> authentication and the project licence are still missing: [`DEVELOPMENT.md`](DEVELOPMENT.md)
+> §10 lists every release blocker. The documents below are normative: implementation work must
+> comply with them. See [`AGENTS.md`](AGENTS.md) for the change-control rules that protect them.
+
+---
+
+## 1. What CScanner is
+
+CScanner is composed of two independently released products:
+
+| Product | Role | Release identity |
+| --- | --- | --- |
+| **CScanner Server** | Management server, web console, API, update distribution | `server v1.0.0` |
+| **CScanner Windows Agent** | Endpoint service for Windows | `win-agent v1.2.0` |
+| **CScanner Linux Agent** | Endpoint service for Linux | `linux-agent v1.1.0` |
+
+The example versions above are independent on purpose: an agent release does not force a
+server release, and a server release does not force an agent release. The server supports
+multiple compatible agent versions simultaneously and never forces a whole environment to
+upgrade at once.
+
+## 2. Non-negotiable design principles
+
+These principles are permanent. They may not be removed, weakened or replaced without the
+explicit approval of the project owner (see [`AGENTS.md`](AGENTS.md)).
+
+1. **Offline-first agents.** An agent keeps collecting inventory, running permitted local
+   assessments, recording findings and patch state, and queueing results when it cannot
+   reach the server. It never silently discards security findings because local storage is
+   full.
+2. **Independent server and agent versioning.** Separate release cycles, an explicit
+   compatibility matrix, and documented migration and deprecation policy. Older supported
+   agents keep working.
+3. **Cryptographically secure updates.** Software updates are distributed through a
+   TUF-based trusted update architecture with signed metadata, offline root keys, key
+   rotation and revocation, expiry, rollback and downgrade protection, and platform and
+   architecture checks. A compromised management server must not become a trusted source of
+   arbitrary code.
+4. **Automatic, recoverable agent updates.** Central updates with scheduling, maintenance
+   windows, release channels, approval gates, canary and staged rollouts, health checks,
+   previous-version retention and automatic rollback where technically possible.
+5. **Modular agent architecture.** Independently identifiable functional modules inside one
+   signed, self-updating service. No independently downloadable executable plugins in the
+   initial release, and never unsigned modules or arbitrary code execution.
+6. **Reproducible, simple branding.** The name is always `CScanner`, and the logo is simple
+   enough to be redrawn as a standalone vector.
+
+## 3. Documentation index
+
+| Document | Purpose |
+| --- | --- |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Components, trust boundaries, data flows, storage, update architecture |
+| [`AGENT_SPEC.md`](AGENT_SPEC.md) | Normative agent specification: identity, protocol, offline sync, updates, modules |
+| [`SECURITY.md`](SECURITY.md) | Vulnerability reporting, security design requirements, key management |
+| [`THREAT_MODEL.md`](THREAT_MODEL.md) | Adversaries, assets, attack paths and mitigations |
+| [`COMPATIBILITY.md`](COMPATIBILITY.md) | Server/agent/protocol/policy/update-metadata compatibility matrix |
+| [`DEVELOPMENT.md`](DEVELOPMENT.md) | Toolchain, repository layout, build, test and review conventions |
+| [`DEPLOYMENT.md`](DEPLOYMENT.md) | Installation, configuration, hardening, backup and restore |
+| [`UPGRADE.md`](UPGRADE.md) | Server upgrades, agent rollouts, rollback, key rotation, deprecation |
+| [`AGENTS.md`](AGENTS.md) | Permanent project decisions and instructions for development agents |
+
+## 4. Planned repository layout
+
+The layout below is normative for `DEVELOPMENT.md`; directories appear as the corresponding
+work is implemented.
+
+```
+cscanner/
+  cmd/
+    cscanner-server/          # management server entrypoint
+    cscanner-cli/             # operator CLI
+    cscanner-agent/           # agent entrypoint (Windows and Linux builds)
+  internal/
+    server/                   # API, policy, inventory, findings, scheduling
+    agent/                    # agent core, modules, queue, sync
+    protocol/                 # versioned wire types (protocol v1)
+    patch/                    # patch catalogue and server-side assessment
+    enroll/                   # enrollment tokens, agent CA, certificate issuance
+    store/                    # persistent server state
+    policy/                   # policy schema and evaluation
+    updater/                  # TUF client, installer, rollback
+  web/                        # management console
+  docs/                       # long-form operator and design notes
+    deploy/                   # service units, container and Compose examples
+  examples/                 # runnable example data (patch catalogue)
+  assets/                   # logo and branding vectors
+  ARCHITECTURE.md SECURITY.md THREAT_MODEL.md DEVELOPMENT.md
+  DEPLOYMENT.md UPGRADE.md AGENT_SPEC.md COMPATIBILITY.md
+```
+
+## 5. Getting started
+
+The server and agent build, run and talk to each other. Windows and Linux agents collect
+real inventory and patch state from the endpoint, and the server stores it and serves
+a read-only console at `/`.
+
+Implemented today:
+
+- `POST /api/v1/sync`: protocol negotiation, structural validation, idempotent
+  ingestion keyed on `item_id`, durable state, and the documented response body. The
+  device's patch assessment is recomputed and stored in the same durable write as the
+  batch, so one sync costs one write.
+- Enrollment: `POST /api/v1/enroll` spends a single-use token and returns a device id the
+  server chose plus a client certificate signed by the server's agent CA;
+  `POST /api/v1/admin/revoke` ends an identity with the operator token. With enrollment
+  configured the server serves TLS, requires that certificate on every sync and verifies a
+  per-request signature, so an unenrolled, revoked or impersonating device is refused before
+  any item is applied.
+- `GET /healthz`, `GET /api/v1/devices` (JSON) and `GET /` (read-only HTML console).
+- Agent: persisted identity, Windows inventory (OS build identity plus installed
+  software) and patch state (Windows Update Agent search for applicable-and-missing
+  updates, the servicing stack's installed-update list, pending reboot). A failed
+  search is reported as an incomplete assessment, never as a clean one. The installed
+  list is bounded by install recency, so a truncated report keeps the newest updates.
+- Linux agent: distribution identity from `/etc/os-release` and the kernel release, installed
+  packages from `dpkg-query` or `rpm`, and the available upgrades the update stack reports for
+  the security scope (`apt-get -s upgrade` or `dnf updateinfo list --security`); `-patch-scope
+  all` widens that to every upgrade. Patch items use `kind: package`, a failed or locked query
+  is reported as incomplete with a reason code, never as clean, and the installed list sets
+  `installed_truncated` when it reaches its bound.
+- Agent queue: collected results are written to a durable local queue before they are sent
+  and removed only once the server accepts them, so a restart, a crash or a long outage loses
+  nothing. Batches keep production order, retries reuse the item ids, rejected items stay
+  with the reason logged, and a pressure policy prunes low-value logs at the soft limit and
+  sheds unsynced inventory only past the hard limit — findings and patch reports are never
+  dropped — reporting `queue.pressure` to the server.
+- Policy and jobs: the server publishes a signed policy revision (`-policy <file>`, with a
+  revision that must increase), the sync response names it, and the agent fetches it, verifies
+  it against the key pinned at enrollment, then applies it — or keeps the previous revision and
+  reports the refusal. Operators assign `collect` work with `POST /api/v1/admin/jobs`; the agent
+  runs each job at most once, returns the result through the same durable queue, and completed
+  jobs appear in `GET /api/v1/devices`. Both surfaces are API-only for now: the console does
+  not render them.
+- Agent updates: with `-update-url` and `-tuf-root` the agent verifies the repository's
+  `root`, `timestamp`, `snapshot` and `targets` metadata — signatures, expiry, rollback and
+  downgrade protection, hash and length — and stages this platform's target. `-update-install`
+  replaces the binary, runs `-selftest`, and restores the retained previous version when that
+  check fails; identity and configuration are not touched. `-service <name>` also restarts the
+  agent's service — a systemd unit on Linux, an SCM service the agent runs under on Windows — and
+  the restarted build must complete a sync within five minutes: if it fails its self-test, is
+  refused as incompatible or never syncs, the retained version is restored and restarted and the
+  version and hash that failed is refused from then on (an unreachable server does not trigger a
+  rollback). The server is not in the update
+  trust path: it neither signs nor approves what the repository publishes yet.
+- Server assessment: an optional patch catalogue (`-catalogue <file>`) resolves
+  supersedence, collapses each superseded cluster into the single update that resolves
+  it, applies severity with a classification floor, and checks the per-release expected
+  build and end-of-support dates. Findings use stable identifiers and are shown in the
+  console and `GET /api/v1/devices`; each one records the `catalogue_version` that judged
+  it, so a changed verdict on unchanged device data is explained. An incomplete report
+  leaves the previous findings in place, and a device with no catalogue baseline is
+  reported as `catalogue_gap`, never as patched.
+
+- Packaging: `packaging/` builds the Windows agent MSI (the service plus its SCM failure
+  actions), the Linux agent `.deb` and `.rpm` (the systemd unit with `Restart=on-failure`) and
+  the server container image, stamping the release version into each binary. The agent
+  packages install and enable the service without starting it, because an endpoint is
+  unconfigured and unenrolled until the operator says otherwise.
+
+Not implemented yet, and deliberately not faked: release approval and rollout orchestration
+(the agent verifies a repository it is pointed at, but the server cannot approve, schedule or
+report a rollout), job expiry/cancellation, catalogue import tooling (the catalogue is a JSON
+file the operator maintains), operator authentication for the read-only console, and MSIX
+packaging (an MSIX service cannot carry the SCM recovery actions and its immutable install
+path defeats in-place update — see [`DEVELOPMENT.md`](DEVELOPMENT.md) §10). CScanner assesses
+and coordinates; the agent updates only its own verified binary.
+
+```bash
+go build ./...
+go vet ./...
+go test ./...
+
+# management server without enrollment: local development only
+go run ./cmd/cscanner-server -addr 127.0.0.1:8443 -data-dir ./cscanner-data
+
+# with enrollment the server serves TLS and requires the issued certificate on sync.
+# Without -tls-cert/-tls-key it generates a self-signed development certificate once under
+# <data-dir>/tls; a dev-build agent accepts it with -insecure-dev-tls.
+printf '{"tokens":[{"token":"dev-enrollment-token-0001","expires_at":"2027-06-01T00:00:00Z"}]}' > tokens.json
+printf 'dev-operator-token-0001' > admin-token
+go run ./cmd/cscanner-server -addr 127.0.0.1:8443 -data-dir ./cscanner-data \
+  -enroll-token-file ./tokens.json -admin-token-file ./admin-token
+
+# one collection, enrollment and sync
+go run ./cmd/cscanner-agent -server https://127.0.0.1:8443 -insecure-dev-tls \
+  -state-dir ./cscanner-agent-state -enroll-token dev-enrollment-token-0001 -once
+```
+
+The server refuses to bind a non-loopback address unless
+`-allow-unauthenticated-nonloopback` is passed, because the read-only console and
+`GET /api/v1/devices` still have no operator authentication. Agent sync itself requires
+mutual TLS and a signed envelope when enrollment is configured. Do not expose the console
+regardless; see [`SECURITY.md`](SECURITY.md) §3.
+
+A patch catalogue is optional: pass `-catalogue <file>` to load one. Its shape is the
+`patch_entry` and `os_release_baseline` entities of [`ARCHITECTURE.md`](ARCHITECTURE.md)
+§6.1, as JSON; [`examples/catalogue.json`](examples/catalogue.json) is a working example you
+can assess against before replacing it with vendor data. Without one, every device reports
+`catalogue_gap` rather than a verdict.
+
+Enrollment is opt-in and takes two files: `-enroll-token-file` (the single-use tokens, see
+[`AGENT_SPEC.md`](AGENT_SPEC.md) §6.5) and `-admin-token-file` (the operator token that
+revokes a device). Both are required together, because an identity that cannot be revoked is
+not an identity. The agent passes `-enroll-token` once; it stores the issued identity at
+`0600` in `-state-dir` and reuses it from then on.
+
+Policy is optional and requires enrollment: pass `-policy <file>` to publish a revision. Its
+`revision` must be greater than the last published one, it is signed with the Ed25519 key under
+`<data-dir>/policy`, and it is served at `GET /api/v1/policy/{revision}` over the same
+authenticated transport as sync. The agent pinned that key at enrollment, verifies every
+revision, and refuses one it cannot verify or that moves backwards. The accepted fields are
+listed in [`AGENT_SPEC.md`](AGENT_SPEC.md) §8; unknown fields are refused. Assigning a job with
+`POST /api/v1/admin/jobs` also requires enrollment, because it addresses a device identity.
+
+Release builds are produced per product with `-ldflags "-X cscanner/internal/buildinfo.Version=<version>"`
+and `CGO_ENABLED=0 GOOS=<windows|linux> GOARCH=<amd64|arm64>`; see
+[`DEVELOPMENT.md`](DEVELOPMENT.md) §4 and §8.
+
+Before writing code, read:
+
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`AGENT_SPEC.md`](AGENT_SPEC.md) for the
+  intended system and the wire contract.
+- [`DEVELOPMENT.md`](DEVELOPMENT.md) for the toolchain and conventions that new code
+  must follow.
+- [`AGENTS.md`](AGENTS.md) before changing anything; it defines which decisions are fixed
+  and what documentation must be updated alongside code.
+
+## 6. Security
+
+Do not open public issues for security defects. Use the private reporting channel described
+in [`SECURITY.md`](SECURITY.md). Production signing keys, enrollment secrets and agent
+private keys must never be committed to this repository.
+
+## 7. License and branding
+
+Licensing is an open owner decision and must be recorded in a `LICENSE` file before the
+first public release; until then this repository grants no distribution rights beyond what
+the owner states elsewhere.
+
+The name **CScanner** and the vector mark in `assets/logo.svg` are the project's identity
+and must be used consistently in documentation, configuration, package metadata and
+release artifacts.

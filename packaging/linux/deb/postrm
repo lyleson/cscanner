@@ -1,0 +1,20 @@
+#!/bin/sh
+# Installed as the package's postrm (DEVELOPMENT.md section 4).
+#
+# /var/lib/cscanner-agent is deliberately not removed: it holds the device identity and
+# the durable queue, and queued findings are never discarded silently (AGENTS.md
+# section 2.3). Removing the package leaves it behind so an operator can export or
+# reinstall over it; a purge says so instead of deleting it quietly.
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null 2>&1 || true
+    systemctl reset-failed cscanner-agent.service >/dev/null 2>&1 || true
+fi
+
+if [ "$1" = "purge" ] && [ -d /var/lib/cscanner-agent ]; then
+    echo "cscanner-agent: kept /var/lib/cscanner-agent (device identity and queued findings)."
+    echo "cscanner-agent: remove it with: rm -rf /var/lib/cscanner-agent /etc/cscanner/agent.conf"
+fi
+
+exit 0

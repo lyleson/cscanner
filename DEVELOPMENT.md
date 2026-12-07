@@ -1,0 +1,510 @@
+# Development
+
+Conventions for working on CScanner. Read [`AGENTS.md`](AGENTS.md) first: several
+architectural decisions are fixed and must not be changed incidentally.
+
+---
+
+## 1. Toolchain
+
+| Tool | Version | Used for |
+| --- | --- | --- |
+| Go | 1.22+ | Server, CLI, agents, updater |
+| Node.js | 20 LTS+ | Management console build |
+| PostgreSQL | 15+ | Server database (local dev via container) |
+| Git | current | Version control |
+| `golangci-lint` | current | Static analysis (or `go vet` minimum) |
+
+Cross-compilation targets: `windows/amd64`, `windows/arm64`, `linux/amd64`, `linux/arm64`.
+
+Agent and server builds are **CGO-free** so that agents are static binaries.
+
+If `go` is not installed on a development machine, a project-local toolchain may live in
+`.toolchain/go` (gitignored); add `.toolchain/go/bin` to `PATH` for build commands.
+
+## 2. Repository layout
+
+See [`README.md`](README.md) §4. Rules:
+
+- `internal/` holds implementation; nothing outside the repository imports it.
+- `internal/protocol` is the single source of truth for wire types; it must never import
+  server or agent code.
+- `cmd/*` contains only wiring: flags, configuration, lifecycle.
+- One package, one responsibility. A package that needs both server and agent behaviour is a
+  design smell.
+
+## 3. Local development
+
+```bash
+# server: state lives in ./cscanner-data/state.json, console at http://127.0.0.1:8443/
+# add -catalogue ./examples/catalogue.json to run a real patch assessment
+go run ./cmd/cscanner-server --addr 127.0.0.1:8443 --data-dir ./cscanner-data
+
+# agent: one collection and sync, loopback test mode (Windows or Linux)
+go run ./cmd/cscanner-agent --server http://127.0.0.1:8443 --insecure-dev-tls \
+  --state-dir ./cscanner-agent-state --once
+
+# enrollment is opt-in; both files are required together (one-time token, operator token)
+echo '{"tokens":[{"token":"local-dev-token-0123456789","label":"dev","expires_at":"2027-01-01T00:00:00Z"}]}' > ./enroll-tokens.json
+echo 'local-dev-operator-token-0123456789' > ./admin-token
+go run ./cmd/cscanner-server --addr 127.0.0.1:8443 --data-dir ./cscanner-data \
+  --enroll-token-file ./enroll-tokens.json --admin-token-file ./admin-token
+go run ./cmd/cscanner-agent --server http://127.0.0.1:8443 --insecure-dev-tls \
+  --state-dir ./cscanner-agent-state --enroll-token local-dev-token-0123456789 --once
+```
+
+The server store is currently a single JSON document written atomically
+(`internal/store`). It is intentionally not a database: one process, one file, no
+dependencies. A shared-database implementation must keep the `store` interface and
+the `schema_version` guard, so nothing above `internal/store` may assume single-node
+state before that lands.
+
+- `--insecure-dev-tls` exists only in development builds and must be compiled out or refused
+  in release builds.
+- Development mode never signs releases; it uses a throwaway local TUF repository generated
+  by `tools/tuf-dev/` with clearly non-production keys committed as **test fixtures only**.
+- Never point a development agent at a production update origin.
+
+## 4. Build and test
+
+```bash
+go build ./...
+go vet ./...
+golangci-lint run ./...
+go test ./...
+go test -race ./internal/...
+
+# cross builds
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/cscanner-agent
+GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/cscanner-agent
+```
+
+Test expectations:
+
+- Unit tests for parsing, validation, policy evaluation, TUF verification, scheduling,
+  retention/eviction, and idempotency.
+- Integration tests for enrollment, sync (including duplicate and out-of-order batches),
+  incompatible-agent rejection, and policy rejection.
+- Update tests must include: expired metadata, rollback attempt, downgrade attempt, hash
+  mismatch, wrong architecture, tampered signature, failed health check → rollback.
+- Tests must not require internet access. Fixtures use committed test keys only.
+- Never weaken an assertion or skip a security test to make a build pass.
+
+### Windows service end-to-end test
+
+The SCM path — service dispatch, ordered status reporting and the detached
+`-restart-service` helper — can be exercised against a real service on a Windows host.
+From an **elevated** PowerShell window:
+
+```powershell
+scripts\windows-service-e2e.ps1
+```
+
+The harness builds the agent five times (the 1.0.0 service build, a 2.0.0 target, a 3.0.0 build
+whose post-restart self-test fails, a 4.0.0 build that proves itself, and a 5.0.0 build that is
+killed) plus a small generated build that cannot run at all, registers a throwaway service, starts
+and stops it, installs the 2.0.0 build and lets `Installer.Restart` spawn the detached helper that
+stops and starts the service, issues a stop shortly after each of ten starts, installs the failing
+3.0.0 build and watches the restarted service roll itself back, installs the build that cannot run
+and recovers from the dead service, registers the SCM recovery actions, installs 5.0.0, kills it
+and watches the SCM restart it into the agent's window-expiry rollback, then points the service at
+local sync and update origins and watches 4.0.0 clear its restart record. It prints every SCM state
+it observes. Phases 1-7 need no management server or update origin: the service points at an
+unreachable server, which is a transport failure and therefore never triggers a rollback; phase 8
+serves both from the test process on loopback. The service is
+deleted again when the harness finishes. It is skipped unless `CSCANNER_E2E=1`, so an ordinary
+`go test ./...` never creates a service. The runner finds `go` itself (`.toolchain\go\bin\go.exe`
+when present, otherwise `go` from `PATH`) and passes it on as `CSCANNER_E2E_GO`; use `-GoExe` to
+point it at another toolchain.
+
+#### The installer and helper are the test binary
+
+The agent builds are only the images the service starts from. The install and the restart are
+performed by the test executable: `TestMain` in `internal/update/e2e_windows_test.go` intercepts
+`-restart-service <name> -state-dir <dir>` before the `testing` package parses its flags and calls
+`update.RestartService`. That is what makes the real path runnable without an installed agent —
+`Installer.Restart` spawns a detached copy of `os.Executable()`, which here is a copy of the test
+binary, and that copy performs the SCM stop/wait/start exactly as the agent would. Success is
+proved by the update audit log (`service_restarted` from the helper, then `restarted` when the
+service's new process runs) and by `update/restart.json`, not by the harness reporting its own work.
+
+#### What to expect when the SCM refuses a stop during startup
+
+Phase 3 races ten starts with a stop. It calls `StartServiceW` in a goroutine and stops the service
+through `ControlService` as soon as the SCM reports `START_PENDING`: `StartServiceW` only returns
+once the service has connected, which is the end of the start window, and an `sc.exe` process starts
+too slowly to land inside it. It prints the state the SCM reported when the stop was issued, what the stop
+answered, and every state it observed. If no stop is issued while the SCM reports `START_PENDING`
+the harness fails, because it would no longer be testing a stop during startup. The SCM only accepts controls a service advertises, and `winsvc`
+advertises stop and shutdown from its `START_PENDING` report; before that report arrives the SCM
+answers **1052** (`ERROR_INVALID_SERVICE_CONTROL`), which the harness retries. There are two normal
+outcomes:
+
+- the SCM accepts the control, and the sequence runs `START_PENDING`
+  → `STOP_PENDING` → `STOPPED`, or `START_PENDING` → `STOPPED` when the start ends before the
+  pending state would be reported;
+- the SCM **refuses** it with **1052** before the service advertises its controls, **1061** (“The
+  service cannot accept control messages at this time”) or **1053** (“did not respond … in a timely
+  fashion”) before the agent reports running, or **1062** because the queued start has not reached
+  the service. The harness retries every 1 ms and prints the refusal in the outcome, then
+  `accepted on a retry`.
+
+Neither is a failure, and both are interesting: a stop accepted during startup can end the start
+early, so a `START_PENDING -> STOPPED` jump is normal, while the observed sequence must never show
+`RUNNING` after `STOP_PENDING` — the agent reports forward only and drops a status the SCM has
+already moved past. A refusal the SCM repeats for every retry fails the harness, and a wrong report
+order would make the phase-4 start time out. States that exist for less than one ~20 ms poll can be
+missing from the printed sequence; the audit log dumped at the end is the complete record of what
+the agent and the helper did.
+
+#### The rollback runs inside the restarted service (phase 5)
+
+A build that fails its own self-test at install time never reaches its restart: the install's health
+check restores the retained binary before anything else happens. The post-restart rollback is the
+other case — a build that passes at install time and cannot pass once it is the running service —
+and it can only be observed from inside that service, where the failed build is a running image
+that Windows allows to be renamed but not deleted. Phase 5 installs a healthy 3.0.0 build, then
+damages `policy.json` in the state directory before asking for the restart. The agent tolerates the
+damaged policy (it warns and runs without one) while `-selftest` refuses it, which is the branch a
+build that cannot pass its self-test takes, so the failure is produced without a broken binary or
+any production-only switch. The restarted 3.0.0 process refuses itself, restores 2.0.0 through
+`RollbackRestart`, records the refused version and hash in the update state and restarts the
+service through a second detached helper (this time the agent binary itself, not the test binary).
+The phase passes only when all of that is visible: `rolled_back_after_restart` naming 3.0.0 in the
+audit log, `service_restarted` from the second helper, 2.0.0 at the live path with the failed bytes
+at `cscanner-agent.exe.failed`, no retained `.previous` and no `restart.json`, `failed_version`/
+`failed_sha256` in `update/state.json`, and the service `RUNNING` on 2.0.0 after a settle so a
+reinstall of the refused build would be caught. The damage is left in place: the restored build
+ignores it the same way, and phase 6 removes it before installing a build that must pass its own
+self-test.
+
+#### A build that cannot run at all (phase 6)
+
+Phases 2-5 all end with a process that runs. This one is the failure where the service never comes
+back: the installed build answers the install-time `-selftest` and then exits immediately when the
+service starts it. The real agent cannot be put in that state from outside - either it passes its
+self-test and runs, or it refuses the self-test at install time and is restored before any restart
+- so the phase generates a small build of its own in a temporary module and compiles it with the
+harness's toolchain: it returns from `-selftest` and exits 1 at every other startup. The install is
+accepted, exactly as a verified build broken in production would be, and the restart is what goes
+wrong: the helper stops the service, the SCM starts the new image, the process exits before it can
+connect, and `StartServiceW` answers 1053, which the helper records as `restart_helper_failed` with
+the SCM's message.
+
+Nothing rolls that install back, because the only code that could is the build that will not start,
+so the phase asserts what has to hold instead: the service stays `STOPPED`, no `restarted` record
+was written, nothing claims `restart_verified`, `restart.json` still names 3.5.0, and the retained
+2.0.0 is still at `cscanner-agent.exe.previous`. It then performs the documented operator recovery
+- restoring the retained binary by hand and starting the service - and requires the stale record to
+be dropped as `restart_superseded`, because the restored build hashes differently from the record
+and must not take itself for the install, along with 2.0.0 running again. On Linux the same failure
+has no helper to record it: `systemctl restart` runs in the process the stop then kills, so the
+unit's failed state is what systemd reports. Linux phase 5 is the same scenario: the unit is
+rewritten with `StartLimitIntervalSec=10`/`StartLimitBurst=3`, `Restart=on-failure` retries the
+dead build three times, systemd gives up with the unit `failed` and a non-zero `Result` (both are
+printed), and the operator recovery is the retained binary renamed back plus `systemctl reset-failed`
+before the start - a unit that used up its start limit refuses to start otherwise.
+
+#### The service manager retries a crashed build (phase 7)
+
+Phase 6's dead build needs an operator because nothing can make bytes that do not run, run. The
+other failure is a build that starts and then dies: the process is gone, so the only actor left is
+the supervisor. Phase 7 does not restate the recovery policy: it parses
+`packaging/windows/cscanner-agent.wxs`, refuses a policy that is not three `restart` actions or
+whose last action would fire inside the agent's five-minute restart window, registers exactly
+those actions on the throwaway service through `ChangeServiceConfig2`, and reads them back with
+`QueryServiceConfig2`, so the SCM is proved to hold the packaged delay and reset period rather
+than whatever the harness passed. It then installs a healthy 5.0.0 build, lets the helper start
+it and waits for its `restarted` audit record. The service still
+points at the unreachable origin, so nothing clears the record and only the five-minute window can
+end it; crash-looping through that window is what production would do, so the recorded start is
+moved back an hour (`e2eAgeRestart`), so the phase waits out the package's real retry delay —
+two minutes by default — instead of five. The
+recovery actions are registered here rather than at `sc create` so phase 6 observes the dead
+build's failure exactly once. The phase then kills the service process with `taskkill /F /FI
+"SERVICES eq <name>"` and asks for nothing: the SCM sees the service fail, the recovery action
+starts the same image again, and that process finds the window used up and rolls the install back.
+The phase passes only when the service is `RUNNING` on the restored 2.0.0 after the kill,
+`rolled_back_after_restart` names 5.0.0, no retained `.previous` is left, and exactly one
+`restarted` record was written for 5.0.0 - a retried process that earned a fresh window would
+defeat the whole mechanism. There is no `sc start` in the phase, so the recovery action is the only
+thing that could have brought the service back.
+
+#### The restarted build proves itself with a real sync (phase 8)
+
+Phase 8 is the other outcome of a restart: the build completes a sync and its record is cleared
+instead of being rolled back. The harness serves both origins from the test process on loopback.
+The management endpoint is the real `internal/server` in its documented local mode (no
+enrollment, agents trusted by network position, which is why it is reachable only on loopback),
+behind `httptest`'s TLS certificate; that certificate is written to a PEM bundle and passed to
+the agent as `-server-ca`, so the transport is verified rather than skipped. The update origin is
+a dev-signed TUF repository built by `newRepo`, the same keys and metadata code the unit tests
+use, publishing the exact bytes of the installed 4.0.0 build: the agent verifies root, timestamp,
+snapshot and targets over loopback, sees the target is already live and records it rather than
+installing another build behind the test's back.
+
+Phase 5 left the stored policy damaged; phase 7 removes it before its own install, so 4.0.0 can
+pass `-selftest` at install time. Phase 8 installs 4.0.0, reconfigures the service's `binPath`
+with `sc config` and restarts through the detached helper. The phase passes only when the audit log has
+`restart_verified` naming 4.0.0, `restart.json` is gone, the service is `RUNNING` on 4.0.0, and
+`update/state.json` records 4.0.0 with the hash of the live binary and non-zero root, timestamp,
+snapshot and targets versions - the update client writes those only after verifying the signed
+metadata, so they are the evidence that the repository was actually fetched and trusted.
+
+### Linux systemd end-to-end test
+
+The systemd path — the unit's own lifecycle and the agent restarting it after an install and a
+rollback — can be exercised against a real unit on a Linux host. From a shell with root:
+
+```bash
+sudo scripts/linux-service-e2e.sh
+```
+
+The harness needs root because it writes a runtime unit to `/run/systemd/system`, starts, stops and
+removes it, and reloads systemd; it also needs systemd as init, so it does not run in a container
+that boots without systemd. It builds the agent five times (the 1.0.0 unit build, a 2.0.0 target,
+a 2.5.0 build that is killed, a 3.0.0 build whose post-restart self-test fails, and a 4.0.0 build
+that proves itself) plus the generated build that cannot run at all, installs a `Type=simple` unit
+whose `ExecStart` is the live binary and whose retry policy is the packaged one, read from
+`packaging/linux/cscanner-agent.service` rather than restated, and runs six phases: start/stop/start the unit; install 2.0.0 and
+let `Installer.Restart` run `systemctl restart`; kill 2.5.0 and watch `Restart=on-failure` retry it
+into the agent's window-expiry rollback; install the failing 3.0.0 and watch the restarted service
+roll itself back; rewrite the unit with a start limit, install the build that cannot run, watch the
+unit fail and recover it the way an operator would; then point the unit at local sync and update
+origins and watch 4.0.0 clear its restart record. It prints every unit state it observes. Phases
+1-5 point the unit at an unreachable server, which is a transport failure and therefore never
+triggers a rollback; phase 6 serves both origins from the test process on loopback. The unit is
+stopped, reset and removed, and systemd reloaded, when the harness finishes; that cleanup is
+registered before the unit is written, so a load that fails still removes it. It is skipped unless
+`CSCANNER_E2E=1`, so an ordinary `go test ./...` never installs a unit. As with the Windows
+runner, `GO_EXE` (or `.toolchain/go/bin/go`) selects the toolchain and `CSCANNER_E2E_GO` passes it
+to the builds.
+
+#### There is no detached helper on Linux
+
+`restart_linux.go` runs `systemctl restart <unit>` in the agent's own process. Stopping the unit
+ends that process, but systemd has already queued the restart job in the manager before the stop
+kills the service's control group, which includes the `systemctl` child, so the job still starts
+the new build. Phase 4 is what proves that ordering: the failing build restores the retained 2.0.0
+and asks for the restart while it is the running image, and the phase passes only when the unit is
+running the restored binary's inode afterwards. A restart request that died with the agent's
+control group and took the start with it would leave the failed process running, and the phase
+would fail. Because the restart is synchronous there is no `service_restarted` audit event (that
+event is the Windows helper's), so the Linux harness proves the replacement through the unit's
+`MainPID` and `/proc/<pid>/exe` being the installed file, plus the restarted build's own
+`restarted` audit record.
+
+Phases 2-6 assert the same installed state as the Windows harness: the staged version at the live
+path and the retained `.previous`; the `restart.json` record naming the installed hash; then the
+rollback's `.failed` bytes, `rolled_back_after_restart` naming 3.0.0, no retained `.previous` and
+no `restart.json`, and `failed_version`/`failed_sha256` in `update/state.json`; and finally
+`restart_verified` naming 4.0.0 with non-zero TUF role versions and the live hash recorded as
+installed. Phase 3 is the Linux retry phase and asserts the same chain as the Windows phase 7: the
+unit reaches the `activating/auto-restart` state only a supervisor's own retry produces, the
+crashed 2.5.0 is rolled back, and only its first process wrote a `restarted` record. The temporary
+directory and the unit are removed with the test.
+
+An unprivileged checkout can still check the harness without running it: `GOOS=linux go vet
+./internal/update` and `GOOS=linux go test -c ./internal/update` compile it, which is all a
+non-Linux host can do. The harness is a no-op for `go test ./...` on every platform unless
+`CSCANNER_E2E=1` is set, and running it needs root and systemd.
+
+### Packaging (increment 13)
+
+`packaging/` builds the release artifacts. Each one stamps the version into
+`internal/buildinfo` and installs the service definition with the supervisor policy in
+[`DEPLOYMENT.md`](DEPLOYMENT.md) §4.
+
+| Product | Command | Needs |
+| --- | --- | --- |
+| Windows agent (MSI) | `packaging/windows/build-msi.ps1 -Version 1.2.0` | WiX 5: `dotnet tool install --global wix --version 5.*` (the script adds the pinned `WixToolset.Util.wixext/5.0.2` extension itself, because the unversioned one resolves to a newer major that WiX 5 rejects) |
+| Linux agent (`.deb`) | `VERSION=1.1.0 packaging/linux/build-deb.sh` | `dpkg-deb` |
+| Linux agent (`.rpm`) | `VERSION=1.1.0 ARCH=x86_64 packaging/linux/build-rpm.sh` | `rpmbuild`, `systemd-rpm-macros` |
+| Server image | `docker build -f packaging/server/Dockerfile --build-arg VERSION=1.0.0 -t cscanner-server:1.0.0 .` | Docker or Podman |
+
+Neither the Go toolchain nor WiX can add a Windows version resource, and the MSI takes the `File`
+table's `Version` column from it, so `internal/versioninfo` writes the resource as the COFF object
+Go's linker links (a `.syso` in the package directory) and `scripts/gen-versioninfo` generates it
+for the version being built. `build-msi.ps1` runs that step with the same `-Version` it passes to
+`-ldflags`, so `cscanner-agent.exe` reports `1.2.0` and the package lists it as `1.2.0.0`. The
+`.syso` is a build artifact: it is ignored by source control, regenerated on every build, and
+linked only by `windows/amd64` builds. Any other Windows binary is stamped the same way, with its
+own name:
+
+```
+go run ./scripts/gen-versioninfo -version 1.2.0 -name cscanner-server \
+    -description "CScanner Server" -o cmd/cscanner-server/versioninfo_windows_amd64.syso
+```
+
+`scripts/check-packaging.sh` is the check that runs anywhere: shell syntax, that each
+package installs and enables the service without starting it, and XML well-formedness of
+the WiX source. The policy values are deliberately not linted there as well:
+`TestShippedWindowsRecoveryPolicy` and `TestShippedLinuxUnitPolicy` read them out of the
+same two files in an ordinary `go test`, so the grep would only be a second copy of the
+same assertion. The script is a lint, not a package build; building and installing each
+package on its own platform is part of the release checklist, and §10 records that none
+of it has happened yet.
+
+Two rules the packages encode, which a change must preserve:
+
+- **Install the service, do not start it.** An endpoint has no device identity until it is
+  enrolled and no server URL until `SERVERURL=` (MSI) or `/etc/cscanner/agent.conf` (deb/rpm)
+  says so, so starting the service at install time only produces connection errors. Both
+  packages enable it and leave the start to the operator.
+- **The retry policy has to reach the agent's five-minute restart window.** A crashed build is
+  rolled back by the retry that finds the window its first process recorded already used up,
+  so the retries must continue past five minutes: the unit runs `Restart=on-failure` with
+  `RestartSec=5` and `StartLimitIntervalSec=0`, and the MSI registers `restart/120000` three
+  times. A tighter policy — three quick retries, or the SCM's usual
+  `restart/5000/restart/5000/none/0` — gives up long before the rollback can run.
+
+The policy values are not restated in the harnesses: `TestShippedWindowsRecoveryPolicy` and
+`TestShippedLinuxUnitPolicy` parse the installer and the unit in an ordinary `go test`, and the
+end-to-end phases register and wait out exactly what they parse. Both live in
+`internal/update/shipped_policy_test.go`, which carries no build tag: the two artifacts are plain
+files, so one `go test ./...` checks the Windows installer source on Linux and the Linux unit on
+Windows, instead of each policy being checked only on the host that would run its harness. Changing
+the recovery delay or the unit's `Restart=` therefore fails a test, on any OS, before it can drift
+away from the rollback it exists for.
+
+There is no MSIX package, deliberately. `desktop6:Service` declares only name, startup type,
+account and arguments, so an MSIX service cannot carry the SCM recovery actions, and an MSIX
+install path is immutable, so the agent's in-place install and retained `.previous` rollback
+cannot work there. Shipping one would ship an agent that cannot self-update (AGENTS.md §2.5);
+an MSIX distribution needs a different update path and an owner decision (§10 item 8).
+
+The package metadata still carries placeholders — the maintainer address and the RPM
+`Unlicensed` field — because `README.md` §7 leaves the licence to the owner.
+
+## 5. Code conventions
+
+- `gofmt` clean; errors wrapped with context (`fmt.Errorf("...: %w", err)`); no panics in
+  services; no `log.Fatal` outside `main`.
+- Structured logging (`log/slog`) with stable field names: `device_id`, `agent_uuid`,
+  `module`, `job_id`, `request_id`, `item_id`.
+- Contexts are passed through; every network and database call takes a `context.Context`.
+- All input validated at the boundary; internal code may assume validated types.
+- Timestamps are UTC (`time.Time`), never local strings.
+- Secrets never in logs, errors, tests or fixtures (except dedicated test-only keys, clearly
+  marked non-production).
+- Public functions have doc comments; exported wire types document their version.
+
+## 6. Branching and commits
+
+- `main` is always buildable and releasable.
+- Work happens on short-lived branches: `feat/…`, `fix/…`, `docs/…`, `chore/…`.
+- Commit messages: imperative subject ≤72 chars, body explaining *why*, referencing the issue.
+- A commit that changes a version relationship, protocol, schema or trust boundary must also
+  update the relevant document (`COMPATIBILITY.md`, `AGENT_SPEC.md`, `ARCHITECTURE.md`,
+  `THREAT_MODEL.md`).
+
+## 7. Definition of done
+
+- Builds for all four target platforms; tests pass with `-race` where applicable.
+- Static analysis clean.
+- Security review completed for changes touching auth, TLS, signing, update install,
+  privilege, IPC, or deserialisation.
+- Documentation updated, including compatibility rows for releases.
+- Audit events added for any new security-relevant action.
+- No new dependency without justification and licence review.
+
+## 8. Releases
+
+Independent tags per product:
+
+| Product | Tag | Artifacts |
+| --- | --- | --- |
+| Server | `server-vX.Y.Z` | Static binary, container image, checksums, signature |
+| Windows agent | `win-agent-vX.Y.Z` | MSI/signed binary, checksums, detached signature |
+| Linux agent | `linux-agent-vX.Y.Z` | `.deb`/`.rpm`/tarball, checksums, detached signature |
+
+Release procedure: version bump → changelog → reproducible build → tests → package → sign
+with the offline release key → publish TUF metadata → record release in the server as
+*unapproved* → operator approves into channels. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
+and [`UPGRADE.md`](UPGRADE.md) §3.
+
+Versioning: SemVer per product. Pre-1.0, minor bumps may change behaviour; protocol and schema
+versions still follow the deprecation policy in `COMPATIBILITY.md`.
+
+## 9. Documentation duties
+
+The documents in `README.md` §3 are the project's permanent source of truth. Behaviour that
+contradicts them is a bug. When a decision must change, get owner approval, then update the
+document in the same change as the code.
+
+## 10. Roadmap and current status
+
+This is the working instruction for continuing the project: take the first unfinished
+increment, finish it end to end (code, tests, docs in the same change), keep
+[`ARCHITECTURE.md`](ARCHITECTURE.md) §4.4 and [`README.md`](README.md) §5 truthful about what
+runs, then stop. Do not start a later increment in the same change.
+
+| # | Increment | Status |
+| --- | --- | --- |
+| 1 | Patch-assessment design: supersedence, baselines, `PatchState` fields | done |
+| 2 | Protocol v1 patch/inventory fields and validation | done |
+| 3 | Server store: durable, atomically written, idempotent ingestion | done |
+| 4 | Read-only console and `GET /api/v1/devices` | done |
+| 5 | Windows inventory, WUA patch state, persisted agent identity | done |
+| 6 | Patch catalogue: `patch_entry`, `os_release_baseline`, supersedence resolution, finding emission, `assessment_incomplete`/`catalogue_gap` notices | done |
+| 7 | Agent enrollment: token exchange, persisted certificate, server-side device identity, revocation | done |
+| 8 | Transport security: TLS, then mutual TLS and request signing | done |
+| 9 | Durable local agent queue with pressure policy, retry and ordering guarantees | done |
+| 10 | Linux inventory and patch state (`apt`/`dnf` security scope) | done |
+| 11 | Policy fetch, verification and assignment; job dispatch and results | done |
+| 12 | TUF update client, staged install, health check and rollback | done |
+| 13 | Packaging: MSI for the agent, `.deb`/`.rpm` and a container image for the server | done (MSI builds; `.deb`/`.rpm` and image are recipes only, see §4) |
+| 14 | Backup/restore and upgrade test across one version boundary; retention |
+
+### Release blockers
+
+These are the reasons CScanner is a pre-alpha engine rather than a shippable product. None is
+closed by a later increment without being named here; do not describe CScanner as shippable,
+and do not publish a package, binary or image, while one is open.
+
+| # | Blocker | Why it blocks a release |
+| --- | --- | --- |
+| 1 | **No licence** | `README.md` §7 grants no distribution rights until a `LICENSE` file records the owner's choice, so every package, binary and image is undistributable. Owner-only decision. |
+| 2 | **Only the MSI has been built, and nothing installed** | The MSI builds with WiX 5.0.2: `packaging/windows/build-msi.ps1` installs the pinned `WixToolset.Util.wixext/5.0.2` itself, so the host needs only the WiX tool. Its service row and recovery actions were read back out of the built package, and the recovery policy the MSI installs and the unit policy the `.deb`/`.rpm` install are now asserted from the shipped files by `TestShippedWindowsRecoveryPolicy` and `TestShippedLinuxUnitPolicy`, in an ordinary `go test ./...` on any host. All of that is artifact-level: the `.deb`, `.rpm` and container image still need `dpkg-deb`, `rpmbuild` and a container engine, which this host does not have; none of the four has been installed on a clean endpoint or server; and no supervisor has yet been watched retrying a crashed agent. §4 lists the commands and the host each needs. |
+| 3 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. Needs the owner's code-signing certificate and a signing step in §8's release procedure. Owner-only decision. |
+| 4 | **No operator authentication** | The console and `GET /api/v1/devices` are unauthenticated, so the server refuses a non-loopback bind. A container deployment has to keep its port on the management network, and no customer-facing console can be offered. `ARCHITECTURE.md` §4.4. |
+| 5 | **No server-side release approval or rollout** | AGENTS.md §2.5 promises approval gates, channels, canary and staged rollout with progress and failure review. The agent verifies a repository it is pointed at; the server cannot approve, schedule, monitor or report a rollout, so central update orchestration does not exist yet. `AGENT_SPEC.md` §9. |
+| 6 | **Backup/restore and upgrade never tested** | Increment 14. Server state is one JSON document, not PostgreSQL, so the database steps in `DEPLOYMENT.md` §2/§6 cannot be followed. |
+| 7 | **No version-control history** | The tree is not a git repository: no tags, changelog or reproducible build provenance, so §8's release procedure has nothing to build on. |
+| 8 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
+
+Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
+must increase), enrollment pins the policy public key, and the agent verifies each revision
+against that key before applying it, keeping the previous one and reporting any refusal. An
+operator-token endpoint assigns `collect` jobs with a window, sync dispatches the pending ones,
+and the agent runs each job once, returning a result through the queue that the store accepts
+only for the device the job belongs to.
+
+Increment 12 is done: with `-update-url` and `-tuf-root` the agent verifies TUF
+`root`/`timestamp`/`snapshot`/`targets` metadata (signatures, expiry, rollback and downgrade
+protection, hash and length), follows root rotations and persists verified versions. A
+verified target is staged; `-update-install` replaces the binary, runs `-selftest`, and
+restores the retained previous version when the check fails, with an interrupted install
+recovered on the next start and every attempt audited locally and queued for the server. With
+`-service <name>` an install also restarts the service: `systemctl restart` on Linux, and on
+Windows the agent runs under the SCM through a service wrapper while a detached copy of the
+binary stops and restarts the service, because the SCM ends the agent's process to stop it. The
+restarted build must complete a sync within five minutes: a build that fails its self-test, is
+refused as incompatible or never syncs is rolled back, restarted into the retained version, and
+its version and hash are refused from then on so the endpoint cannot loop through the same
+build. The remaining rollout work (server-side release approval, scheduling) is listed as not
+implemented in [`AGENT_SPEC.md`](AGENT_SPEC.md) §9.
+
+Increment 13 is done, as far as this checkout can take it: `packaging/` builds the Windows
+agent MSI (service plus SCM recovery actions), the Linux agent `.deb` and `.rpm` (systemd unit
+with `Restart=on-failure`), and the server container image, each stamping the release version
+into the binary. The packages install and enable the service without starting it before the
+endpoint is configured and enrolled, and they carry the supervisor retry policy that
+`DEPLOYMENT.md` §4 specifies. No package has been built here — there is no WiX, `dpkg-deb`,
+`rpmbuild` or container engine on this host — so building and installing each one is the next
+verification step, and §10 tracks it as a release blocker. An MSIX package is deliberately not
+part of increment 13; §10 item 8 gives the two platform reasons. Increment 14 is next:
+backup/restore and an upgrade across one version boundary.
+
+The agent must keep reporting `missing`/`installed` exactly as its update stack reports
+them; assessment stays server-side.

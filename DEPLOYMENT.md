@@ -1,0 +1,331 @@
+# Deployment
+
+Deployment guide for a self-hosted CScanner installation. Commands are normative once the
+corresponding binaries exist; the requirements here are permanent.
+
+> **Status of this guide.** It describes the target deployment. The current build takes
+> flags only and keeps its state in `--data-dir` (`state.json`, single node). The patch
+> catalogue is a JSON file passed with `--catalogue` (entities in
+> [`ARCHITECTURE.md`](ARCHITECTURE.md) §6.1); without one, devices report `catalogue_gap`.
+> PostgreSQL, `migrate`, `bootstrap-admin` and the TOML configuration file described below are
+> **not implemented yet**, so §1–§2 cannot be followed literally and the process is
+> configured with flags. TLS and agent authentication **are** implemented: with
+> `-enroll-token-file` and `-admin-token-file` the server serves TLS, requires the issued
+> client certificate on every sync and verifies a signed request envelope. Pass `-tls-cert`
+> and `-tls-key`; otherwise a self-signed development certificate is generated once under
+> `<data-dir>/tls`. Without enrollment the server is a local development tool that refuses a
+> non-loopback bind. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §4.4 for the implemented
+> surface.
+
+---
+
+## 1. Support matrix
+
+| Component | Requirement |
+| --- | --- |
+| Server host | Linux x64/arm64 (container supported), 2 vCPU, 4 GiB RAM, 20 GiB disk minimum |
+| Database | PostgreSQL 15+ (16 recommended), dedicated database and role |
+| Network | Agents reach the server on one HTTPS port only; agents never accept inbound |
+| TLS | X.509 server certificate from an operator CA or a public CA; private key never in git |
+| Reverse proxy | Optional but recommended (TLS termination, rate limiting, request size limits) |
+| Update origin | Static HTTPS origin for TUF metadata and packages, or offline media |
+| Signing | Separate offline workstation/HSM; not part of the deployment |
+
+Sizing: assume ~10–40 KiB of storage per device per day of findings/inventory churn; plan
+database growth and retention accordingly.
+
+## 2. Single-node installation
+
+1. **Create the database.**
+
+   ```sql
+   CREATE ROLE cscanner LOGIN PASSWORD '<strong-secret>';
+   CREATE DATABASE cscanner OWNER cscanner;
+   ```
+
+2. **Install the server binary** to `/usr/local/bin/cscanner-server` (mode `0755`, root-owned)
+   or run the container image.
+
+3. **Create the configuration** at `/etc/cscanner/server.toml` (mode `0640`, owned by the
+   service user):
+
+   ```toml
+   listen = "127.0.0.1:8443"
+   external_url = "https://cscanner.example.internal"
+   database_url = "postgres://cscanner@localhost:5432/cscanner?sslmode=require"
+   tls_cert = "/etc/cscanner/tls/server.crt"
+   tls_key  = "/etc/cscanner/tls/server.key"
+   ca_cert  = "/etc/cscanner/tls/agent-ca.crt"
+   agent_ca_key = "/etc/cscanner/tls/agent-ca.key"   # protect as a secret
+   policy_signing_key = "/etc/cscanner/keys/policy-signing.key"
+   update_origin = "https://updates.example.internal/cscanner/"
+   data_dir = "/var/lib/cscanner"
+   log_level = "info"
+   ```
+
+   Configuration precedence: file → environment (`CSCANNER_*`) → flags. Secrets may be
+   supplied through environment variables or a secret store instead of the file.
+
+4. **Initialise** (creates schema, CA, and the first administrator):
+
+   ```bash
+   cscanner-server migrate --config /etc/cscanner/server.toml
+   cscanner-server bootstrap-admin --config /etc/cscanner/server.toml --email admin@example.internal
+   ```
+
+   The bootstrap command prints a one-time password or enrollment link; it is not stored.
+
+5. **Service unit** (systemd):
+
+   ```ini
+   [Unit]
+   Description=CScanner Server
+   After=network-online.target postgresql.service
+
+   [Service]
+   Type=simple
+   User=cscanner
+   Group=cscanner
+   ExecStart=/usr/local/bin/cscanner-server serve --config /etc/cscanner/server.toml
+   Restart=on-failure
+   RestartSec=5
+   NoNewPrivileges=yes
+   PrivateTmp=yes
+   ProtectSystem=strict
+   ProtectHome=yes
+   ReadWritePaths=/var/lib/cscanner /var/log/cscanner
+   AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+6. **Verify:** `systemctl status cscanner`, `curl -fsS https://cscanner.example.internal/healthz`,
+   then sign in to the console and confirm the audit log shows the login.
+
+### Container image (the install that exists today)
+
+`packaging/server/Dockerfile` builds the implemented server: a static binary on a distroless,
+non-root runtime image. It takes flags, not the TOML file above.
+
+```bash
+docker build -f packaging/server/Dockerfile --build-arg VERSION=1.0.0 -t cscanner-server:1.0.0 .
+
+mkdir -p /etc/cscanner/tls
+# Place these before the container starts:
+#   /etc/cscanner/tls/server.crt, server.key   operator TLS certificate
+#   /etc/cscanner/enroll-tokens.json           single-use tokens (0600)
+#   /etc/cscanner/admin-token                  operator token (0600, at least 16 characters)
+
+docker run -d --name cscanner-server -p 8443:8443 \
+  -v /etc/cscanner:/etc/cscanner:ro \
+  -v cscanner-data:/data \
+  cscanner-server:1.0.0
+```
+
+- The image starts with `-addr 0.0.0.0:8443` and the enrollment and TLS flags. Without the
+  token files the server exits instead of serving an unauthenticated non-loopback listener, so
+  a missing mount fails closed.
+- It runs as the distroless `nonroot` user (65532). A named volume for `/data` inherits that
+  owner from the image; a bind mount must be `chown 65532:65532` itself.
+- `/data` holds `state.json`, the agent CA and the policy signing key. Back it up as one unit
+  (§6) and treat it as a server secret.
+- The console and `GET /api/v1/devices` are still unauthenticated
+  ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10), so publish 8443 to the management network only, or
+  put an authenticating proxy in front of the console.
+
+## 3. Update origin
+
+The origin serves **only** static files: `metadata/` (root, timestamp, snapshot, targets) and
+`targets/` (signed packages). It must not require a token that would let the management
+server become the gate for authenticity — authenticity comes from TUF, availability from the
+origin.
+
+- Serve over HTTPS with a stable URL recorded in agent configuration.
+- Publish atomically: upload packages first, then metadata, newest last.
+- Never edit published metadata in place; publish a new version.
+- For air-gapped sites, mirror the origin to removable media and import it via the operator
+  console; agents then point at the local mirror.
+
+## 4. Agent installation
+
+**Windows** (elevated shell), packaged by `packaging/windows/build-msi.ps1`:
+
+```powershell
+msiexec /i cscanner-agent-1.2.0-x64.msi SERVERURL=https://cscanner.example.internal
+# Optional extra flags for the service, appended verbatim to its ImagePath:
+#   AGENTARGS="-update-url https://updates.example.internal/cscanner -tuf-root C:\ProgramData\CScanner\Agent\tuf-root.json -update-install"
+
+& 'C:\Program Files\CScanner\Agent\cscanner-agent.exe' -server https://cscanner.example.internal `
+  -state-dir 'C:\ProgramData\CScanner\Agent' -enroll-token <one-time-token> -once
+sc.exe start cscanner-agent
+```
+
+The MSI installs to `C:\Program Files\CScanner\Agent`, registers the `cscanner-agent` SCM
+service (automatic start, LocalSystem) with the recovery actions below, and keeps the issued
+identity and the durable queue under `C:\ProgramData\CScanner\Agent`. It does not start the
+service, because an endpoint has no identity until it is enrolled. Uninstalling removes the
+service and the program files and leaves that directory in place.
+
+**Linux** (root), packaged by `packaging/linux/build-deb.sh` or `build-rpm.sh`:
+
+```bash
+dpkg -i cscanner-agent_1.1.0_amd64.deb        # or: rpm -U cscanner-agent-1.1.0-1.x86_64.rpm
+sed -i 's#https://cscanner.example.invalid#https://cscanner.example.internal#' /etc/cscanner/agent.conf
+
+/usr/libexec/cscanner/cscanner-agent -server https://cscanner.example.internal \
+  -state-dir /var/lib/cscanner-agent -enroll-token <one-time-token> -once
+systemctl enable --now cscanner-agent
+```
+
+Both packages install the unit, its default `/etc/cscanner/agent.conf` and the supervisor
+policy below, enable the unit, and leave the start to the operator. The unit takes its
+site-specific flags from that file; the binary path, `-service cscanner-agent` and
+`-state-dir /var/lib/cscanner-agent` are fixed by the package, so the agent's own update can
+restart the right unit. `/var/lib/cscanner-agent` is created by the unit's `StateDirectory=`, and
+neither package removes it on uninstall.
+
+- Enrollment tokens must be short-lived and scoped to a group; never reuse one across hosts.
+- For fleets, distribute deployment scripts that mint a token per host.
+
+Currently implemented enrollment (the packages under `packaging/` install the service; there is
+no `install` subcommand, so configuration, enrollment and start are the three steps above):
+
+```bash
+# one single-use token per host, in a file the server reads at start
+cscanner-server -addr 127.0.0.1:8443 -data-dir /var/lib/cscanner \
+  -catalogue /etc/cscanner/catalogue.json \
+  -policy /etc/cscanner/policy.json \
+  -tls-cert /etc/cscanner/tls/server.crt -tls-key /etc/cscanner/tls/server.key \
+  -enroll-token-file /etc/cscanner/enroll-tokens.json \
+  -admin-token-file /etc/cscanner/admin-token
+
+cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/cscanner-agent \
+  -server-ca /etc/cscanner/tls/server-ca.crt -enroll-token <one-time-token>
+```
+
+- `enroll-tokens.json` is `{"tokens":[{"token":"…","label":"host-01","expires_at":"…"}]}`.
+  A spent token is recorded (as a hash) in the server's state document and cannot be reused.
+- The issued certificate is required on the wire. The agent verifies the server against the
+  system trust store plus `-server-ca`, presents its certificate, and signs each sync. Server
+  and agent clocks must agree within five minutes or the envelope is refused.
+- The server creates an Ed25519 agent CA at `<data-dir>/ca/agent-ca.crt` and
+  `agent-ca.key` on first use. Treat the key as a server secret and restore both files on
+  recovery — replacing them invalidates every issued device certificate.
+- Revoke a lost or retired host with the operator token:
+
+  ```bash
+  curl -fsS -X POST https://cscanner.example.internal/api/v1/admin/revoke \
+    -H "Authorization: Bearer $(cat /etc/cscanner/admin-token)" \
+    -H 'Content-Type: application/json' \
+    -d '{"device_id": "<uuid>", "reason": "host retired"}'
+  ```
+
+  The device's next sync is refused with `403 device_revoked`; it does not re-enroll on its
+  own.
+- To update agents in place, run them as the service named after `-service` (for example
+  `cscanner-agent`) — a systemd unit on Linux, an SCM service on Windows — and pass `-update-url`,
+  `-tuf-root` and `-update-install`. A successful install restarts that service; the restarted
+  build must complete a sync within five minutes or the retained previous version is restored and
+  restarted, and the version that failed is refused by later checks. Give the service the supervisor
+  policy below, so a build that dies is started again instead of leaving the endpoint down:
+
+  ```ini
+  # systemd agent unit, as installed by the .deb/.rpm
+  [Unit]
+  StartLimitIntervalSec=0
+
+  [Service]
+  Restart=on-failure
+  RestartSec=5
+  ```
+
+  ```bat
+  :: SCM service recovery actions, as registered by the MSI
+  sc failure cscanner-agent reset= 86400 actions= restart/120000/restart/120000/restart/120000
+  ```
+
+  Both retry the same image, and the spacing is what makes the policy work: the agent rolls a
+  bad install back when a retry finds the five-minute window its first process recorded already
+  used up, so a retry has to happen more than five minutes after the crash. systemd therefore
+  has no start limit (five-second retries for as long as it takes), and the SCM's three actions
+  are two minutes apart, which puts the third one past the window. A tighter policy — three
+  quick retries, or the SCM's usual `restart/5000/restart/5000/none/0` — gives up after ten
+  seconds, long before the rollback can run, and leaves the endpoint down with the bad build
+  installed. A build that cannot start at all is retried and then left failed (the systemd
+  start limit, if you set one) or stopped (after the SCM's last action), never swapped silently. The
+  retained `<binary>.previous` is the operator's restore path if it never comes up: rename it back
+  over the live binary and start the service, running `systemctl reset-failed` first on Linux,
+  because a unit that used up its start limit refuses to start. The stale `restart.json` is left in
+  place so the restored build drops it as `restart_superseded`. On Windows the restart runs a detached copy of the agent binary
+  (`-restart-service`), so the agent must be started with `-service <name>` for its installs to
+  restart the service.
+- Before trusting the restart path on a Windows host, run `scripts\windows-service-e2e.ps1`
+  from an elevated PowerShell. It registers a throwaway service, prints the SCM state
+  transitions for a start, a stop, an install restart through the detached helper and a stop
+  issued while the service is starting, then removes the service. A stop issued before the agent
+  reports running is often refused with 1061 until the SCM can queue it; the harness prints and
+  retries that, and expects no `RUNNING` after `STOP_PENDING` (see `DEVELOPMENT.md` §4).
+- The agent must be able to resolve and reach the server and the update origin; no inbound
+  firewall rule is required on endpoints.
+
+## 5. Hardening checklist
+
+- [ ] Server reachable only from the management network; database reachable only from the server.
+- [ ] TLS enforced with an operator certificate (`-tls-cert`/`-tls-key`), not the generated
+      development one; agent hosts trust its CA (`-server-ca`); weak protocols disabled;
+      HSTS if a browser-facing hostname is used.
+- [ ] Reverse proxy rate-limits `/api/` and enforces body size limits.
+- [ ] The agent CA private key, `<data-dir>/policy/policy-signing-key.pem` and `tls_key` are
+      `0600`/`0640`, owned by the service user, and excluded from backups where possible
+      (regenerate/document instead). A replaced policy key must be re-pinned by re-enrollment.
+- [ ] `-enroll-token-file` and `-admin-token-file` are `0600` and contain no reused token; the
+      spent-token ledger and the agent CA live in `data_dir` and are backed up.
+- [ ] No signing keys, enrollment tokens or agent private keys anywhere in the repository.
+- [ ] Audit log retention ≥ 1 year and shipped to a separate log store where available.
+- [ ] Database backups encrypted, tested for restore.
+- [ ] Time synchronisation (NTP/chrony) on server and endpoints; skew is reported by agents.
+- [ ] Administrators use individual accounts with MFA at the proxy or identity layer if available.
+- [ ] Console sessions require re-authentication for high-impact actions (release approval, key rotation).
+
+## 6. Backup and restore
+
+Back up: the PostgreSQL database (logical dump or physical backup) and `data_dir`
+(packages/exports). Do not back up signing keys with the server.
+
+```bash
+pg_dump --format=custom --file=/backup/cscanner-$(date +%F).dump cscanner
+cscanner-server export-config --config /etc/cscanner/server.toml > /backup/server-config.json
+```
+
+Restore: provision the same server version → restore the dump → restore `data_dir` → verify
+agent certificates and CA material → start the service → check `/healthz` and agent sync.
+
+## 7. High availability and scale
+
+- HA is not required for a valid deployment; single-node is supported with backups.
+- Horizontal scaling requires a shared database, sticky-free API (no in-process session
+  state), and object storage for packages. Background workers use database advisory locks so
+  only one instance performs each scheduled task.
+- Use a load balancer with health checks on `/healthz`.
+
+## 8. Monitoring
+
+Minimum signals: sync error rate, per-agent queue depth and staleness, devices not seen in
+24 h, rollout failure count, metadata expiry remaining time, database size and latency, disk
+space, TLS certificate expiry.
+
+Alert on: any agent in `recovery_required`, TUF metadata within 48 h of expiry, repeated
+`signature_invalid`/`rollback_detected` events, and sustained ingestion failures.
+
+## 9. Uninstall
+
+1. Remove agents first: `msiexec /x cscanner-agent-<version>-x64.msi` on Windows, or
+   `dpkg -r cscanner-agent` / `rpm -e cscanner-agent` on Linux. The service is stopped and
+   removed, and the state directory is kept: it holds the device identity and queued findings,
+   which are never discarded silently. Export what matters, then remove
+   `C:\ProgramData\CScanner\Agent` or `/var/lib/cscanner-agent` by hand.
+2. Uninstall the agent before the server, so no endpoint is left queueing for a server that no
+   longer exists.
+3. Stop the server (`docker stop cscanner-server`); export an audit archive.
+4. Delete the database and the `data_dir` volume only after the archive is verified.

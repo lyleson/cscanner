@@ -1,0 +1,49 @@
+# CScanner management server container image (DEVELOPMENT.md section 4, increment 13).
+#
+#   docker build -f packaging/server/Dockerfile --build-arg VERSION=1.0.0 -t cscanner-server:1.0.0 .
+#
+# Run it from the repository root so the build context has go.mod, cmd/ and internal/.
+# The runtime image is distroless: a static Go binary needs no shell and no libc, and
+# nothing in the image can be edited by an attacker who reaches it.
+#
+# The default command deliberately binds 0.0.0.0 with enrollment configured:
+# -enroll-token-file and -admin-token-file make agent sync require mutual TLS and a
+# signed envelope, and without those files the server exits instead of serving an
+# unauthenticated non-loopback listener (cmd/cscanner-server/main.go). The read-only
+# console and GET /api/v1/devices are still unauthenticated (DEVELOPMENT.md section 10),
+# so publish the port to the management network only, or front the console with an
+# authenticating proxy.
+# syntax=docker/dockerfile:1
+
+FROM golang:1.22-bookworm AS build
+WORKDIR /src
+COPY go.mod ./
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+ARG VERSION=0.0.0
+ENV CGO_ENABLED=0 GOOS=linux GOFLAGS=-trimpath
+RUN go build -ldflags "-s -w -X cscanner/internal/buildinfo.Version=${VERSION}" \
+        -o /out/cscanner-server ./cmd/cscanner-server \
+    && mkdir -p /out/data
+
+FROM gcr.io/distroless/static-debian12:nonroot
+ARG VERSION=0.0.0
+LABEL org.opencontainers.image.title="CScanner Server" \
+      org.opencontainers.image.description="CScanner management server (pre-alpha)" \
+      org.opencontainers.image.version="${VERSION}"
+
+COPY --from=build /out/cscanner-server /usr/local/bin/cscanner-server
+# Owned by the distroless nonroot user (65532) so a named volume inherits an owner the
+# server can write. A bind mount has to be chowned to 65532 by the operator.
+COPY --from=build --chown=65532:65532 /out/data /data
+
+EXPOSE 8443
+VOLUME ["/data"]
+
+ENTRYPOINT ["/usr/local/bin/cscanner-server"]
+CMD ["-addr", "0.0.0.0:8443", \
+     "-data-dir", "/data", \
+     "-enroll-token-file", "/etc/cscanner/enroll-tokens.json", \
+     "-admin-token-file", "/etc/cscanner/admin-token", \
+     "-tls-cert", "/etc/cscanner/tls/server.crt", \
+     "-tls-key", "/etc/cscanner/tls/server.key"]

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Installed as the package's postinst (DEVELOPMENT.md section 4).
+#
+# The unit is enabled but not started: /etc/cscanner/agent.conf still carries the
+# placeholder server URL and the endpoint has no device identity until it is enrolled,
+# so starting here would only produce connection errors. DEPLOYMENT.md section 4 has
+# the three commands that configure, enroll and start it.
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null 2>&1 || true
+    if command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper enable cscanner-agent.service >/dev/null || true
+    else
+        systemctl enable cscanner-agent.service >/dev/null 2>&1 || true
+    fi
+fi
+
+exit 0

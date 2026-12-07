@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+#
+# Builds the CScanner Linux agent .rpm (DEVELOPMENT.md section 4, increment 13).
+#
+#   VERSION=1.1.0 ARCH=x86_64 packaging/linux/build-rpm.sh
+#
+# The package installs the agent, the systemd unit with its supervisor retry policy and
+# the default /etc/cscanner/agent.conf. It needs rpmbuild (rpm-build) and a Go
+# toolchain; it does not need root, because rpmbuild writes into dist/.
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+version=${VERSION:-0.0.0}
+arch=${ARCH:-x86_64}
+go_exe=${GO_EXE:-}
+dist="$root/dist"
+payload="$dist/packaging/linux-$arch"
+topdir="$dist/packaging/rpm"
+
+if ! command -v rpmbuild >/dev/null 2>&1; then
+    echo "rpmbuild was not found; build the .rpm on a Fedora/RHEL/openSUSE host (or in a container)." >&2
+    exit 1
+fi
+if [ "$version" = "0.0.0" ]; then
+    echo "warning: building development version 0.0.0; set VERSION for a release" >&2
+fi
+
+# The spec's %install copies the binary and unit from %{payload}; the Go target names
+# differ from the RPM architecture names.
+case "$arch" in
+    x86_64) goarch=amd64 ;;
+    aarch64) goarch=arm64 ;;
+    *) goarch="$arch" ;;
+esac
+
+if [ -z "$go_exe" ]; then
+    if [ -x "$root/.toolchain/go/bin/go" ]; then
+        go_exe="$root/.toolchain/go/bin/go"
+    else
+        go_exe=go
+    fi
+fi
+
+echo "building cscanner-agent $version for linux/$goarch ($arch)"
+mkdir -p "$payload"
+cd "$root"
+CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOTOOLCHAIN=local "$go_exe" build -trimpath \
+    -ldflags "-s -w -X cscanner/internal/buildinfo.Version=$version" \
+    -o "$payload/cscanner-agent" ./cmd/cscanner-agent
+install -m 0644 "$root/packaging/linux/cscanner-agent.service" "$payload/cscanner-agent.service"
+install -m 0600 "$root/packaging/linux/agent.conf" "$payload/agent.conf"
+
+mkdir -p "$topdir/BUILD" "$topdir/BUILDROOT" "$topdir/RPMS" "$topdir/SOURCES" "$topdir/SPECS" "$topdir/SRPMS"
+rpmbuild -bb "$root/packaging/linux/cscanner-agent.spec" \
+    --define "_topdir $topdir" \
+    --define "agent_version $version" \
+    --define "payload $payload" \
+    --target "$arch"
+
+package=$(find "$topdir/RPMS" -name 'cscanner-agent-*.rpm' -type f | sort | tail -n 1)
+if [ -z "$package" ]; then
+    echo "rpmbuild reported success but produced no package under $topdir/RPMS" >&2
+    exit 1
+fi
+
+mv "$package" "$dist/"
+out="$dist/$(basename "$package")"
+echo "built $out"
+echo "contents:"
+rpm -qlp "$out" | sed 's/^/  /'
+sha256sum "$out"
