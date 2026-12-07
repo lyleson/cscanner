@@ -14,8 +14,8 @@ hosted service.
 > authentication (mutual TLS with signed sync envelopes), signed policy delivery, job
 > dispatch and TUF-verified agent self-update with staged install and rollback, and packages
 > that install the service definitions and their supervisor retry policy (Windows MSI, Linux
-> `.deb`/`.rpm`, server container image). Server-side release approval and rollout, operator
-> authentication and the project licence are still missing: [`DEVELOPMENT.md`](DEVELOPMENT.md)
+> `.deb`/`.rpm`, server container image). Server-side release approval and rollout, per-user
+> console accounts and the project licence are still missing: [`DEVELOPMENT.md`](DEVELOPMENT.md)
 > §10 lists every release blocker. The documents below are normative: implementation work must
 > comply with them. See [`AGENTS.md`](AGENTS.md) for the change-control rules that protect them.
 
@@ -124,6 +124,9 @@ Implemented today:
   per-request signature, so an unenrolled, revoked or impersonating device is refused before
   any item is applied.
 - `GET /healthz`, `GET /api/v1/devices` (JSON) and `GET /` (read-only HTML console).
+  `/healthz` stays open; the device view and the console require the operator token from
+  `-admin-token-file`, which a browser supplies through a Basic challenge and a script as
+  `Authorization: Bearer`.
 - Agent: persisted identity, Windows inventory (OS build identity plus installed
   software) and patch state (Windows Update Agent search for applicable-and-missing
   updates, the servicing stack's installed-update list, pending reboot). A failed
@@ -183,7 +186,8 @@ Implemented today:
 Not implemented yet, and deliberately not faked: release approval and rollout orchestration
 (the agent verifies a repository it is pointed at, but the server cannot approve, schedule or
 report a rollout), job expiry/cancellation, catalogue import tooling (the catalogue is a JSON
-file the operator maintains), operator authentication for the read-only console, and MSIX
+file the operator maintains), per-user accounts, role separation and an audit trail behind the
+shared console credential, and MSIX
 packaging (an MSIX service cannot carry the SCM recovery actions and its immutable install
 path defeats in-place update — see [`DEVELOPMENT.md`](DEVELOPMENT.md) §10). CScanner assesses
 and coordinates; the agent updates only its own verified binary.
@@ -209,11 +213,12 @@ go run ./cmd/cscanner-agent -server https://127.0.0.1:8443 -insecure-dev-tls \
   -state-dir ./cscanner-agent-state -enroll-token dev-enrollment-token-0001 -once
 ```
 
-The server refuses to bind a non-loopback address unless
-`-allow-unauthenticated-nonloopback` is passed, because the read-only console and
-`GET /api/v1/devices` still have no operator authentication. Agent sync itself requires
-mutual TLS and a signed envelope when enrollment is configured. Do not expose the console
-regardless; see [`SECURITY.md`](SECURITY.md) §3.
+The server refuses to bind a non-loopback address unless both `-enroll-token-file` and
+`-admin-token-file` are configured, because otherwise either agent sync or the console would
+be open; `-allow-unauthenticated-nonloopback` accepts that exposure explicitly. With them the
+console and `GET /api/v1/devices` require the operator token, and agent sync requires mutual
+TLS and a signed envelope. One shared credential means one administrator, so see
+[`SECURITY.md`](SECURITY.md) §3 before exposing it.
 
 A patch catalogue is optional: pass `-catalogue <file>` to load one. Its shape is the
 `patch_entry` and `os_release_baseline` entities of [`ARCHITECTURE.md`](ARCHITECTURE.md)

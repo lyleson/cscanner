@@ -89,9 +89,12 @@ These are permanent requirements from the project's architectural mandates.
 - Enrollment is token-authorised, single-use and expiring, and the server issues the device
   id: an agent cannot assert an identity it was not given. Revocation is an operator-token
   action, and a revoked device's sync is refused before any data is applied. The issued
-  certificate is enforced on the transport (`THREAT_MODEL.md` §3, TB6). What is not
-  implemented yet: operator authentication on the read-only console, role separation, and an
-  append-only audit log.
+  certificate is enforced on the transport (`THREAT_MODEL.md` §3, TB6). The read-only console
+  and `GET /api/v1/devices` are authenticated by one shared operator token, sent as Basic
+  authentication by a browser or as a bearer credential by a script and compared in constant
+  time; the surfaces are GET-only, so the credential rides the TLS connection rather than a
+  session cookie. What is not implemented yet: per-user accounts and role separation behind
+  that token, and an append-only audit log.
 - All security-relevant actions are written to an append-only audit log.
 
 ### 3.5 Input handling

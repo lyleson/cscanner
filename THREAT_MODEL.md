@@ -91,6 +91,15 @@ referenced from [`ARCHITECTURE.md`](ARCHITECTURE.md), [`AGENT_SPEC.md`](AGENT_SP
 | Brute force / credential stuffing | Spoofing | Rate limiting, lockout/backoff, audited failures, strong password policy |
 | Missing accountability | Repudiation | Append-only audit with actor, object, outcome |
 
+**Status.** The console and `GET /api/v1/devices` are closed by one shared operator token: a
+browser is challenged for Basic credentials, a script sends a bearer token, both are compared
+in constant time, and a refusal serves neither the fleet nor the token. The routes are
+GET-only, so there is no session cookie to steal (row 1) and no mutating request to forge (row
+2). This does not satisfy the rest of the table: one credential for every operator means no
+role separation (row 3), no per-user accountability (row 6), and no rate limiting or lockout
+(row 5). Console XSS is constrained by the escaping and CSP of the served page (row 4), not by
+an import-time sanitiser.
+
 ### TB5 — Release workstation ↔ Repository
 
 | Threat | STRIDE | Mitigation |

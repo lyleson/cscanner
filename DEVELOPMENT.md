@@ -484,6 +484,7 @@ runs, then stop. Do not start a later increment in the same change.
 | 12 | TUF update client, staged install, health check and rollback | done |
 | 13 | Packaging: MSI for the agent, `.deb`/`.rpm` and a container image for the server | done (MSI builds; `.deb`/`.rpm` and image are recipes only, see §4) |
 | 14 | Backup/restore and upgrade test across one version boundary; retention | done |
+| 15 | Operator authentication for the console and device view | done |
 
 ### Release blockers
 
@@ -496,7 +497,7 @@ and do not publish a package, binary or image, while one is open.
 | 1 | **No licence** | `README.md` §7 grants no distribution rights until a `LICENSE` file records the owner's choice, so every package, binary and image is undistributable. Owner-only decision. |
 | 2 | **Only the MSI has been built, and nothing installed** | The MSI builds with WiX 5.0.2: `packaging/windows/build-msi.ps1` installs the pinned `WixToolset.Util.wixext/5.0.2` itself, so the host needs only the WiX tool. Its service row and recovery actions were read back out of the built package, and the recovery policy the MSI installs and the unit policy the `.deb`/`.rpm` install are now asserted from the shipped files by `TestShippedWindowsRecoveryPolicy` and `TestShippedLinuxUnitPolicy`, in an ordinary `go test ./...` on any host. All of that is artifact-level: the `.deb`, `.rpm` and container image still need `dpkg-deb`, `rpmbuild` and a container engine, which this host does not have; none of the four has been installed on a clean endpoint or server; and no supervisor has yet been watched retrying a crashed agent. §4 lists the commands and the host each needs. |
 | 3 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. Needs the owner's code-signing certificate and a signing step in §8's release procedure. Owner-only decision. |
-| 4 | **No operator authentication** | The console and `GET /api/v1/devices` are unauthenticated, so the server refuses a non-loopback bind. A container deployment has to keep its port on the management network, and no customer-facing console can be offered. `ARCHITECTURE.md` §4.4. |
+| 4 | **One shared console credential, no per-user accounts or audit trail** | The console and `GET /api/v1/devices` are closed by a single operator token and a non-loopback bind now requires it, so the server can leave loopback. What is still missing is accountability and least privilege: every operator shares the credential, there is no role separation, and no append-only audit records who revoked a device or assigned a job. `ARCHITECTURE.md` §4.4, `SECURITY.md` §3.4. |
 | 5 | **No server-side release approval or rollout** | AGENTS.md §2.5 promises approval gates, channels, canary and staged rollout with progress and failure review. The agent verifies a repository it is pointed at; the server cannot approve, schedule, monitor or report a rollout, so central update orchestration does not exist yet. `AGENT_SPEC.md` §9. |
 | 6 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
 | 7 | **No release tag, changelog or build job** | The tree is now a git repository with one baseline commit, but nothing is tagged, there is no changelog and no build job produces the artifacts, so §8's release procedure still has nothing reproducible to name. |
@@ -547,6 +548,24 @@ devices, findings and published policy survive and that the build still writes t
 trimmed to its bound, oldest first, and stays trimmed across a reopen. What is not verified is
 the operational path: no restore has been performed on a clean host and no upgrade has been run
 between two real builds (§10 item 6).
+
+Increment 15 is done: one shared operator token (`-admin-token-file`) closes the console and
+`GET /api/v1/devices` and authorises revocation and job assignment. A browser is challenged
+for Basic credentials, a script sends a bearer token, both are compared in constant time, and
+a refusal logs the path without the token and serves no device data; `/healthz` stays open for
+a load balancer. A non-loopback bind now requires enrollment and an operator token together —
+otherwise either the agent API or the fleet view would be open — and passing only one of the
+two files is refused. `TestConsoleAndDevicesRequireOperatorToken` covers the refusals, the
+Basic and bearer successes, the CSP on the authenticated page and the open health endpoint;
+the CLI refusals were run against the built binary. What remains open is per-user
+accountability (§10 item 4).
+
+The backup/restore review in the same change found two defects, both now covered by tests: a
+backup destination inside the data directory made the walk archive the archive it was writing,
+so it is refused before anything is written (`TestBackupRefusesADestinationInsideTheDataDirectory`),
+and a restore unpacked the archive before checking its target, so a populated data directory is
+now reported first (`TestRestoreChecksTheTargetBeforeTheArchive`) and the final swap removes the
+empty directory before renaming over it.
 
 The agent must keep reporting `missing`/`installed` exactly as its update stack reports
 them; assessment stays server-side.

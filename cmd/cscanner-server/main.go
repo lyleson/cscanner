@@ -42,7 +42,7 @@ func run() error {
 		catPath     = flag.String("catalogue", "", "path to the patch catalogue JSON (ARCHITECTURE.md §6.1); examples/catalogue.json shows the format and empty means devices report a catalogue_gap")
 		policyPath  = flag.String("policy", "", "path to a policy document JSON (AGENT_SPEC.md §8); it is signed and served, and its revision must increase on every change")
 		enrollFile  = flag.String("enroll-token-file", "", "path to a JSON file of single-use enrollment tokens; enables enrollment, mutual TLS and signed requests, and requires -admin-token-file")
-		adminFile   = flag.String("admin-token-file", "", "path to a file holding the operator token that authorises device revocation")
+		adminFile   = flag.String("admin-token-file", "", "path to a file holding the operator token that closes the console and authorises device revocation and job assignment")
 		tlsCert     = flag.String("tls-cert", "", "server certificate in PEM; required with enrollment when not generated for loopback development")
 		tlsKey      = flag.String("tls-key", "", "private key for -tls-cert in PEM")
 		anyIface    = flag.Bool("allow-unauthenticated-nonloopback", false, "allow binding a non-loopback address with no agent authentication")
@@ -110,6 +110,25 @@ func run() error {
 		return nil
 	}
 
+	// The operator token authenticates the console and the device view, and
+	// authorises revocation and job assignment. Enrollment always needs it,
+	// because revocation must be possible, and a non-loopback bind needs both
+	// it and enrollment: with only one of them either the fleet view or
+	// ingestion stays open to any host that can reach the port
+	// (ARCHITECTURE.md §4.4).
+	var operatorToken string
+	switch {
+	case *enrollFile != "" && *adminFile == "":
+		return errors.New("-enroll-token-file requires -admin-token-file: revocation must be possible")
+	case *adminFile != "" && *enrollFile == "":
+		return errors.New("-admin-token-file requires -enroll-token-file: authenticating the console while agents stay unauthenticated would leave ingestion open to any host that can reach it")
+	case *adminFile != "":
+		operatorToken, err = readSecretFile(*adminFile)
+		if err != nil {
+			return fmt.Errorf("reading operator token: %w", err)
+		}
+	}
+
 	data, err := store.Open(dir)
 	if err != nil {
 		return fmt.Errorf("opening store: %w", err)
@@ -174,9 +193,10 @@ func run() error {
 		TLSCertFile:     *tlsCert,
 		TLSKeyFile:      *tlsKey,
 		PolicyPublicKey: policyPublicKey,
+		OperatorToken:   operatorToken,
 	}
-	if *enrollFile != "" || *adminFile != "" {
-		enrollment, err := newEnrollment(dir, *enrollFile, *adminFile)
+	if *enrollFile != "" {
+		enrollment, err := newEnrollment(dir, *enrollFile)
 		if err != nil {
 			return err
 		}
@@ -197,16 +217,15 @@ func run() error {
 			"certificate", cfg.TLSCertFile)
 	}
 
-	// Without enrollment nothing authenticates an agent, so binding beyond
-	// loopback would expose the ingestion endpoint and the fleet view to any
-	// host that can reach it. With enrollment, sync requires mutual TLS and a
-	// signed envelope, and the read-only console stays open.
+	// Without enrollment nothing authenticates an agent, and without an
+	// operator token the fleet view is open, so binding beyond loopback needs
+	// both. With enrollment, sync requires mutual TLS and a signed envelope.
 	host, _, err := net.SplitHostPort(*addr)
 	if err != nil {
 		return fmt.Errorf("invalid -addr %q: %w", *addr, err)
 	}
 	if !isLoopback(host) && cfg.Enrollment == nil && !*anyIface {
-		return fmt.Errorf("refusing to listen on non-loopback address %q: without enrollment there is no agent authentication, so the fleet, the console and the ingestion endpoint would be open (configure -enroll-token-file and -admin-token-file, or pass -allow-unauthenticated-nonloopback to accept the exposure)", *addr)
+		return fmt.Errorf("refusing to listen on non-loopback address %q: without enrollment there is no agent authentication and without an operator token the fleet view is open (configure -enroll-token-file and -admin-token-file, or pass -allow-unauthenticated-nonloopback to accept the exposure)", *addr)
 	}
 
 	srv, err := server.New(cfg)
@@ -222,6 +241,7 @@ func run() error {
 		"catalogue_entries", len(catalogue.Entries),
 		"catalogue_baselines", len(catalogue.Baselines),
 		"enrollment", cfg.Enrollment != nil,
+		"console_auth", cfg.OperatorToken != "",
 		"tls", srv.TLS(),
 	)
 
@@ -242,32 +262,21 @@ func run() error {
 	}
 }
 
-// newEnrollment loads the enrollment token file and the operator token, and
-// opens (or creates) the agent CA inside the data directory. Revocation must be
-// possible whenever enrollment is enabled, so the operator token is required.
-func newEnrollment(dataDir, tokenFile, adminFile string) (*server.Enrollment, error) {
-	if tokenFile == "" {
-		return nil, fmt.Errorf("-admin-token-file requires -enroll-token-file")
-	}
-	if adminFile == "" {
-		return nil, fmt.Errorf("-enroll-token-file requires -admin-token-file: revocation must be possible")
-	}
+// newEnrollment loads the enrollment token file and opens (or creates) the
+// agent CA inside the data directory. The operator token is read separately
+// because it also guards the console when enrollment is not enabled.
+func newEnrollment(dataDir, tokenFile string) (*server.Enrollment, error) {
 	tokens, err := enroll.LoadTokensFile(tokenFile)
 	if err != nil {
 		return nil, fmt.Errorf("loading enrollment tokens %s: %w", tokenFile, err)
-	}
-	adminToken, err := readSecretFile(adminFile)
-	if err != nil {
-		return nil, fmt.Errorf("reading operator token: %w", err)
 	}
 	authority, err := enroll.OpenAuthority(filepath.Join(dataDir, "ca"))
 	if err != nil {
 		return nil, fmt.Errorf("opening agent CA: %w", err)
 	}
 	return &server.Enrollment{
-		Tokens:     tokens,
-		Authority:  authority,
-		AdminToken: adminToken,
+		Tokens:    tokens,
+		Authority: authority,
 	}, nil
 }
 

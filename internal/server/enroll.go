@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto/subtle"
 	"errors"
 	"net/http"
 	"strings"
@@ -214,15 +213,4 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		DeviceID:  deviceID,
 		RevokedAt: revokedAt,
 	})
-}
-
-// authorizedOperator compares the bearer token in constant time.
-func (s *Server) authorizedOperator(r *http.Request) bool {
-	const prefix = "Bearer "
-	header := r.Header.Get("Authorization")
-	if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
-		return false
-	}
-	token := strings.TrimSpace(header[len(prefix):])
-	return subtle.ConstantTimeCompare([]byte(token), []byte(s.enroll.AdminToken)) == 1
 }

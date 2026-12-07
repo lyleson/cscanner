@@ -56,6 +56,21 @@ func (s *Store) Backup(dest string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("resolving %s: %w", dest, err)
 	}
+	absDir, err := filepath.Abs(s.dir)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("resolving %s: %w", s.dir, err)
+	}
+	inside, err := isWithin(absDir, absDest)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("resolving %s: %w", dest, err)
+	}
+	if inside {
+		// The walk below would read the archive being written, so the backup
+		// would hold a truncated copy of itself. Refusing costs the operator
+		// one flag; a silently self-containing backup is discovered only when
+		// it is needed.
+		return Snapshot{}, fmt.Errorf("backup destination %s is inside the data directory %s; write the archive outside it", absDest, absDir)
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -79,10 +94,6 @@ func (s *Store) Backup(dest string) (Snapshot, error) {
 	walkErr := filepath.WalkDir(s.dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
-		}
-		if p == absDest {
-			// A backup written into the data directory must not contain itself.
-			return nil
 		}
 		rel, err := filepath.Rel(s.dir, p)
 		if err != nil {
@@ -186,6 +197,21 @@ func Restore(src, dir string) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("resolving %s: %w", dir, err)
 	}
 
+	// The target is inspected before anything is unpacked: refusing after the
+	// extraction would do the work for nothing and leave a staging directory
+	// beside a data directory the server may still be running from.
+	existed := false
+	entries, err := os.ReadDir(absDir)
+	switch {
+	case err == nil:
+		if len(entries) > 0 {
+			return Snapshot{}, fmt.Errorf("data directory %s is not empty: stop the server and move its contents aside before restoring", absDir)
+		}
+		existed = true
+	case !errors.Is(err, os.ErrNotExist):
+		return Snapshot{}, fmt.Errorf("inspecting %s: %w", absDir, err)
+	}
+
 	f, err := os.Open(src)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("opening snapshot: %w", err)
@@ -268,22 +294,29 @@ func Restore(src, dir string) (Snapshot, error) {
 	}
 	snap.StateVersion = doc.SchemaVersion
 
-	entries, err := os.ReadDir(absDir)
-	switch {
-	case err == nil:
-		if len(entries) > 0 {
-			return Snapshot{}, fmt.Errorf("data directory %s is not empty: stop the server and move its contents aside before restoring", absDir)
-		}
+	// os.Remove refuses a non-empty directory, so a server started between the
+	// check above and now keeps its directory instead of losing it underneath.
+	if existed {
 		if err := os.Remove(absDir); err != nil {
-			return Snapshot{}, fmt.Errorf("clearing empty data directory: %w", err)
+			return Snapshot{}, fmt.Errorf("data directory %s is no longer empty: %w", absDir, err)
 		}
-	case !errors.Is(err, os.ErrNotExist):
-		return Snapshot{}, fmt.Errorf("inspecting %s: %w", absDir, err)
 	}
 	if err := os.Rename(staging, absDir); err != nil {
 		return Snapshot{}, fmt.Errorf("moving the restored data directory into place: %w", err)
 	}
 	return snap, nil
+}
+
+// isWithin reports whether child is parent itself or lies below it.
+func isWithin(parent, child string) (bool, error) {
+	rel, err := filepath.Rel(parent, child)
+	if err != nil {
+		return false, err
+	}
+	if rel == "." {
+		return true, nil
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)), nil
 }
 
 // cleanMemberName returns the relative path an archive member writes to,

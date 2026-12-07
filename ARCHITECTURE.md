@@ -139,6 +139,13 @@ the other.
 - `api`: `POST /api/v1/enroll`, `POST /api/v1/sync`, `POST /api/v1/admin/revoke`,
   `GET /healthz`, `GET /api/v1/devices`, and a read-only server-rendered console at `/`
   with no external assets.
+- `console auth` (`SECURITY.md` §3.4): one shared operator token (`-admin-token-file`)
+  guards the console and `GET /api/v1/devices`, and authorises revocation and job
+  assignment. A browser gets a Basic challenge, a script sends `Authorization: Bearer`; both
+  are compared in constant time, and a refusal never serves the fleet or echoes the token.
+  `/healthz` stays open for a load balancer. The surfaces behind it are GET-only, so there is
+  no session cookie and no CSRF surface. Because it is a single shared credential there are
+  no accounts, roles or per-user audit trail.
 - Ingestion: protocol negotiation, structural validation, idempotency on `item_id`,
   content-addressed inventory deduplication, finding upsert on `source`+`identifier`, and
   out-of-order patch items ignored in favour of the newest `collected_at`. A batch is
@@ -203,13 +210,12 @@ the other.
   ledger, reported items and derived findings. Every other package depends on
   `internal/store`'s interface, not on its format, so a shared-database implementation can
   replace it.
-- Not implemented: operator `authz` and RBAC for the console and `GET /api/v1/devices`,
-  `rollout` (including release approval for agent updates), `audit`, `notify`, job
-expiry/cancellation, catalogue import tooling (§6.1.1 leaves import to the operator for now),
-  and the agent's diagnostics/health surface. Without enrollment
-  there is no agent authentication, so the server refuses a non-loopback bind unless explicitly
-  overridden; with enrollment the agent API is authenticated but the console is not, so it
-  must not be exposed either way.
+- Not implemented: per-user accounts, RBAC and the append-only audit trail behind the shared
+  operator token, `rollout` (including release approval for agent updates), `audit`,
+  `notify`, job expiry/cancellation, catalogue import tooling (§6.1.1 leaves import to the
+  operator for now), and the agent's diagnostics/health surface. A non-loopback bind requires
+  both enrollment and an operator token, because otherwise either the agent API or the fleet
+  view would be open; `-allow-unauthenticated-nonloopback` accepts that exposure explicitly.
 
 ## 5. Agent architecture
 

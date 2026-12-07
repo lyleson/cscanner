@@ -158,6 +158,45 @@ func TestRestoreRefusesAbsoluteAndLinkEntries(t *testing.T) {
 	}
 }
 
+// A destination inside the data directory makes the walk read the archive it is
+// writing, so the backup would contain a truncated copy of itself. It must fail
+// before anything is written rather than produce a self-containing archive.
+func TestBackupRefusesADestinationInsideTheDataDirectory(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	dest := filepath.Join(dir, "snapshot.tar.gz")
+	if _, err := s.Backup(dest); err == nil {
+		t.Fatal("Backup wrote its archive inside the data directory it was archiving")
+	}
+	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused backup left an archive at %s", dest)
+	}
+}
+
+// The target is inspected before the archive is opened: a populated data
+// directory is the operator's problem to fix, and reporting a corrupt archive
+// instead would send them looking at the wrong file.
+func TestRestoreChecksTheTargetBeforeTheArchive(t *testing.T) {
+	target := t.TempDir()
+	if err := os.WriteFile(filepath.Join(target, stateFileName), []byte(`{"schema_version": 1}`), 0o600); err != nil {
+		t.Fatalf("writing existing state: %v", err)
+	}
+	notAnArchive := filepath.Join(t.TempDir(), "snapshot.tar.gz")
+	if err := os.WriteFile(notAnArchive, []byte("not a gzip stream"), 0o600); err != nil {
+		t.Fatalf("writing invalid archive: %v", err)
+	}
+	_, err := Restore(notAnArchive, target)
+	if err == nil {
+		t.Fatal("Restore accepted a populated data directory")
+	}
+	if !strings.Contains(err.Error(), "is not empty") {
+		t.Errorf("error = %v, want the populated target reported before the archive is read", err)
+	}
+}
+
 func TestRestoreRefusesANewerSchema(t *testing.T) {
 	archive := writeArchive(t, archiveEntry{name: "state.json", body: `{"schema_version": 2, "devices": {}}`})
 	_, err := Restore(archive, filepath.Join(t.TempDir(), "data"))

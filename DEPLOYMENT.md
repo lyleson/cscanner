@@ -9,13 +9,14 @@ corresponding binaries exist; the requirements here are permanent.
 > [`ARCHITECTURE.md`](ARCHITECTURE.md) §6.1); without one, devices report `catalogue_gap`.
 > PostgreSQL, `migrate`, `bootstrap-admin` and the TOML configuration file described below are
 > **not implemented yet**, so §1–§2 cannot be followed literally and the process is
-> configured with flags. TLS and agent authentication **are** implemented: with
-> `-enroll-token-file` and `-admin-token-file` the server serves TLS, requires the issued
-> client certificate on every sync and verifies a signed request envelope. Pass `-tls-cert`
-> and `-tls-key`; otherwise a self-signed development certificate is generated once under
-> `<data-dir>/tls`. Without enrollment the server is a local development tool that refuses a
-> non-loopback bind. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §4.4 for the implemented
-> surface.
+> configured with flags. TLS, agent authentication and operator authentication **are**
+> implemented: with `-enroll-token-file` and `-admin-token-file` the server serves TLS,
+> requires the issued client certificate on every sync, verifies a signed request envelope and
+> closes the console behind the operator token. Pass `-tls-cert` and `-tls-key`; otherwise a
+> self-signed development certificate is generated once under `<data-dir>/tls`. Without
+> enrollment the server is a local development tool that refuses a non-loopback bind unless
+> `-allow-unauthenticated-nonloopback` is passed. See [`ARCHITECTURE.md`](ARCHITECTURE.md)
+> §4.4 for the implemented surface.
 
 ---
 
@@ -130,9 +131,11 @@ docker run -d --name cscanner-server -p 8443:8443 \
   owner from the image; a bind mount must be `chown 65532:65532` itself.
 - `/data` holds `state.json`, the agent CA and the policy signing key. Back it up as one unit
   (§6) and treat it as a server secret.
-- The console and `GET /api/v1/devices` are still unauthenticated
-  ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10), so publish 8443 to the management network only, or
-  put an authenticating proxy in front of the console.
+- The console and `GET /api/v1/devices` answer only with the operator token from
+  `admin-token`; a browser is challenged for it and a script sends
+  `Authorization: Bearer $(cat /etc/cscanner/admin-token)`. There are no per-user accounts, so
+  publish 8443 to the management network only and treat the token as a shared administrator
+  secret ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10).
 
 ## 3. Update origin
 
@@ -280,7 +283,9 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
       `0600`/`0640`, owned by the service user, and excluded from backups where possible
       (regenerate/document instead). A replaced policy key must be re-pinned by re-enrollment.
 - [ ] `-enroll-token-file` and `-admin-token-file` are `0600` and contain no reused token; the
-      spent-token ledger and the agent CA live in `data_dir` and are backed up.
+      spent-token ledger and the agent CA live in `data_dir` and are backed up. The operator
+      token is the only credential in front of the console, so distribute it out of band and
+      rotate it by restarting with a new file.
 - [ ] No signing keys, enrollment tokens or agent private keys anywhere in the repository.
 - [ ] Audit log retention ≥ 1 year and shipped to a separate log store where available.
 - [ ] Data-directory backups encrypted and tested with `-restore` (§6).
@@ -309,6 +314,9 @@ one.
 - It refuses a data directory that does not exist, contains a symbolic link, or holds
   anything that is not a regular file or directory. A backup that silently omits what a link
   points at would only be discovered during a restore.
+- It also refuses a destination inside the data directory: the walk would read the archive
+  while it is being written, so the backup would contain a truncated copy of itself. Write
+  the archive outside `data_dir`.
 - The archive is a server secret: it carries the CA private key and the policy signing key.
   Store it encrypted and separately from the host.
 
@@ -324,9 +332,12 @@ systemctl start cscanner
 `-restore <archive>` unpacks into a staging directory beside the target and only moves it into
 place when every member has been accepted: an entry that would escape the target, or that is
 not a regular file or directory, is refused; so is a `state.json` whose `schema_version` this
-build does not support (restore it with the server version that wrote it, after upgrading); and
-the data directory must be absent or empty, so a restore cannot merge two servers' state or
-overwrite a directory that is still in use.
+build does not support (restore it with the server version that wrote it, after upgrading).
+The target is inspected before the archive is opened: it must be absent or empty, so a restore
+cannot merge two servers' state, and a restore that finds it populated reports that instead of
+a corrupt archive. The final swap removes the empty directory and renames the staging
+directory over it, so a server started in the meantime keeps its directory rather than losing
+it underneath.
 
 After a restore, verify `/healthz`, the console, and one sync per platform. Enrolled agents
 keep their identity because the CA travelled with the backup.
