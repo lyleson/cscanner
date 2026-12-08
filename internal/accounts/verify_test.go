@@ -370,10 +370,15 @@ func TestVerifierAFailureInFlightWhenACooldownStartsDoesNotExtendIt(t *testing.T
 		}
 	}
 
-	// The stored cooldown agrees: it ends no later than one started just now.
+	// The stored cooldown agrees: it ends no later than one started just now, and
+	// the count stopped at the limit instead of climbing through the overlap.
 	v.mu.Lock()
 	remaining := v.lock[v.failureKey(keyAccount, "alice")].until.Sub(v.now())
+	fails := v.lock[v.failureKey(keyAccount, "alice")].fails
 	v.mu.Unlock()
+	if fails != FailureLimit {
+		t.Errorf("the account's failure count is %d, want %d: an in-flight failure was counted", fails, FailureLimit)
+	}
 	if remaining > v.base {
 		t.Errorf("the account's cooldown still runs %v, past the %v it should have started with", remaining, v.base)
 	}

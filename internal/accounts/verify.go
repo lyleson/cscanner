@@ -75,8 +75,10 @@ type LockoutError struct {
 	// Retry is how long the refusal lasts.
 	Retry time.Duration
 	// Started is true when this attempt is the one that reached the failure
-	// limit. A caller records that transition once instead of recording every
-	// probe made during the cooldown.
+	// limit, for the attempted account or for the source. A caller records that
+	// transition once instead of recording every probe made during the cooldown,
+	// and it is false for a failure that only finished hashing after another
+	// request had already started the cooldown.
 	Started bool
 	// BySource is true when the source's failures caused the refusal, and false
 	// when the account's did.
