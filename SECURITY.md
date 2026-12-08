@@ -101,14 +101,22 @@ These are permanent requirements from the project's architectural mandates.
   password. A `viewer` may read the console and `GET /api/v1/devices`; revoking a device or
   assigning work requires `admin` and is otherwise `403 forbidden`. The read surfaces are
   GET-only, so the credential rides the TLS connection rather than a session cookie, and
-  there is no CSRF surface. What is not implemented yet: throttling or lockout on repeated
-  failures, and authorization finer than the two roles.
-- All security-relevant actions are written to an append-only audit log:
+  there is no CSRF surface. The hashing work one request can cause is bounded: one PBKDF2
+  runs per process at a time, a request that cannot start one within two seconds is answered
+  `503 busy` with `Retry-After` rather than queued, and a successful verification is reused
+  for sixty seconds, keyed by an HMAC of the credentials under a per-process key and never by
+  the password itself. A client that keeps the slot busy can therefore make the console
+  answer 503 until it stops. What is not implemented yet: counting failures per account or
+  source, throttling or lockout on repeated failures, and authorization finer than the two
+  roles.
+- All security-relevant decisions are written to an append-only audit log:
   `<data-dir>/audit/audit.jsonl`, one JSON object per line, appended with `O_APPEND` and
   flushed before the request completes. It records the account, role, action, target,
-  outcome, remote address and request id for every authentication attempt, every refused
-  action and every administrative decision; it never records a password. An action the trail
-  cannot record is refused before it is applied.
+  outcome, remote address and request id for every refused authentication and every
+  administrative decision, allowed or refused; it never records a password. A successful read
+  of the console or the device view is deliberately not a record, so refreshing the fleet does
+  not grow the trail or flush it per page view. An action the trail cannot record is refused
+  before it is applied.
 
 ### 3.5 Input handling
 

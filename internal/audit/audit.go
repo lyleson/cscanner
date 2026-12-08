@@ -1,5 +1,11 @@
 // Package audit writes the server's append-only audit trail.
 //
+// A record is a decision, not a page view: refused credentials and every
+// administrative action are recorded, a successful read of the fleet is not. The
+// console is several requests and a browser re-sends its credentials on each one,
+// so a record per read would grow the file and flush it without saying anything
+// the action records do not.
+//
 // Every record is one JSON object on its own line, appended to a single file
 // opened with O_APPEND and flushed to disk before Append returns. Nothing in this
 // package rewrites, truncates or deletes a record: the file only grows, which is
@@ -23,10 +29,9 @@ import (
 
 // Actions recorded today.
 const (
-	// ActionAuthSucceeded is a request that authenticated as an operator.
-	ActionAuthSucceeded = "auth.succeeded"
 	// ActionAuthRefused is a request that presented credentials the server
-	// refused. The attempted user name is recorded; the password never is.
+	// refused, or could not check at all. The attempted user name is recorded;
+	// the password never is.
 	ActionAuthRefused = "auth.refused"
 	// ActionDeviceRevoke is a device identity being revoked.
 	ActionDeviceRevoke = "device.revoke"

@@ -146,12 +146,18 @@ the other.
   verified in constant time. A `viewer` reads the fleet, an `admin` may also revoke a device
   and assign work, and a role refusal is `403 forbidden`. `/healthz` stays open for a load
   balancer. The read surfaces are GET-only, so there is no session cookie and no CSRF surface.
-- `audit`: every operator authentication attempt, refusal and administrative decision is
-  appended to `<data-dir>/audit/audit.jsonl` with the account, role, target, outcome, remote
-  address and request id. Records are one JSON object per line written with `O_APPEND` and
-  flushed before the call returns; the file only grows, and an action the trail cannot record
-  is refused before it is applied. It carries no password, and `-backup` archives it with the
-  rest of the data directory.
+  Verification is bounded for the whole process: one PBKDF2 runs at a time, a request that
+  cannot start one within two seconds is answered `503 busy` with `Retry-After` instead of
+  being queued behind an unbounded backlog, and a successful verification is reused for sixty
+  seconds so a browser's repeated reads do not re-hash.
+- `audit`: a refused operator authentication and every administrative decision is appended to
+  `<data-dir>/audit/audit.jsonl` with the account, role, target, outcome, remote address and
+  request id. A successful read of the fleet is not a record, so the console does not write to
+  the file or flush it per page view; the records an investigation needs name the account that
+  acted. Records are one JSON object per line written with `O_APPEND` and flushed before the
+  call returns; the file only grows, and an action the trail cannot record is refused before
+  it is applied. It carries no password, and `-backup` archives it with the rest of the data
+  directory.
 - Ingestion: protocol negotiation, structural validation, idempotency on `item_id`,
   content-addressed inventory deduplication, finding upsert on `source`+`identifier`, and
   out-of-order patch items ignored in favour of the newest `collected_at`. A batch is
@@ -216,8 +222,9 @@ the other.
   ledger, reported items and derived findings. Every other package depends on
   `internal/store`'s interface, not on its format, so a shared-database implementation can
   replace it.
-- Not implemented: sign-in throttling or lockout (failures are audited, but nothing limits
-  attempts), per-object authorization beyond the `admin`/`viewer` roles, `rollout`
+- Not implemented: sign-in throttling or lockout (verification concurrency and reuse are
+  bounded, but failures are not counted per account or source), per-object authorization
+  beyond the `admin`/`viewer` roles, `rollout`
   (including release approval for agent updates), `notify`, job expiry/cancellation,
   catalogue import tooling (§6.1.1 leaves import to the operator for now), and the agent's
   diagnostics/health surface. A non-loopback bind requires both enrollment and operator

@@ -102,7 +102,9 @@ database growth and retention accordingly.
    ```
 
 6. **Verify:** `systemctl status cscanner`, `curl -fsS https://cscanner.example.internal/healthz`,
-   then sign in to the console and confirm the audit log shows the login.
+   then sign in to the console and confirm it lists the fleet. A successful read is not an
+   audit record: the trail shows the administrative action you take next (§4) and any refused
+   sign-in.
 
 ### Container image (the install that exists today)
 
@@ -136,9 +138,11 @@ docker run -d --name cscanner-server -p 8443:8443 \
 - The console and `GET /api/v1/devices` answer only to an operator account from
   `users.json`, presented as HTTP Basic credentials: a browser prompts for them and a script
   passes `curl -u alice`. An `admin` account may also revoke a device and assign work; a
-  `viewer` may only read. Every authentication attempt and every administrative action is
-  appended to `/data/audit/audit.jsonl`, inside the data directory and therefore part of the
-  backup. Nothing throttles repeated sign-in failures yet, so publish 8443 to the management
+     `viewer` may only read. A refused sign-in and every administrative action are appended to
+  `/data/audit/audit.jsonl`, inside the data directory and therefore part of the backup; a
+  successful read of the fleet is not recorded. Password verification is bounded — one hash at
+  a time, a two-second wait before `503 busy` with `Retry-After`, and a minute of reuse per
+  success — but nothing throttles repeated failures yet, so publish 8443 to the management
   network only ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10).
 
 ## 3. Update origin
@@ -299,8 +303,10 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
 - [ ] `-enroll-token-file` and `-users-file` are `0600`, contain no reused token and no
       shared password; the spent-token ledger, the agent CA and `audit/audit.jsonl` live in
       `data_dir` and are backed up. Each operator has their own account, so a departure
-      removes that account (with `-add-operator` rewriting the file) instead of rotating a
-      credential everybody shares.
+      removes that account instead of rotating a credential everybody shares: edit
+      `users.json`, delete the entry and restart the server. `-add-operator` only adds — it
+      refuses an existing name and has no option that removes or edits one — so there is no
+      removal command to look for.
 - [ ] No signing keys, enrollment tokens or agent private keys anywhere in the repository.
 - [ ] Audit log retention ≥ 1 year and shipped to a separate log store where available.
 - [ ] Data-directory backups encrypted and tested with `-restore` (§6).

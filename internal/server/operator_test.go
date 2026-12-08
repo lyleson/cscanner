@@ -228,14 +228,26 @@ func TestConsoleAndDevicesRequireOperatorCredentials(t *testing.T) {
 	}
 }
 
-// Every authentication is attributed to an account, and no password reaches the
-// trail.
+// A refused sign-in is recorded, and a successful read is not: the trail is a
+// record of decisions, so reading the fleet through the console does not write to
+// it or flush it.
 func TestOperatorAuthenticationIsAudited(t *testing.T) {
 	srv, path := newOperatorServer(t)
 
-	if resp, body := getWith(t, srv, "/api/v1/devices", adminAuth()); resp.StatusCode != http.StatusOK {
-		t.Fatalf("admin devices status = %d; body: %s", resp.StatusCode, body)
+	// The console is several requests and a browser re-sends its credentials on
+	// each one; none of them may cost the trail a record.
+	for _, p := range []string{"/", "/api/v1/devices"} {
+		if resp, body := getWith(t, srv, p, adminAuth()); resp.StatusCode != http.StatusOK {
+			t.Fatalf("admin %s status = %d; body: %s", p, resp.StatusCode, body)
+		}
+		if resp, body := getWith(t, srv, p, viewerAuth()); resp.StatusCode != http.StatusOK {
+			t.Fatalf("viewer %s status = %d; body: %s", p, resp.StatusCode, body)
+		}
 	}
+	if records := readTrail(t, path); len(records) != 0 {
+		t.Fatalf("authenticated reads wrote %d audit records: %+v", len(records), records)
+	}
+
 	if resp, _ := getWith(t, srv, "/", map[string]string{
 		"Authorization": basicAuth(testViewerUser, "not-the-viewer-password"),
 	}); resp.StatusCode != http.StatusUnauthorized {
@@ -243,8 +255,8 @@ func TestOperatorAuthenticationIsAudited(t *testing.T) {
 	}
 
 	records := readTrail(t, path)
-	if _, ok := findRecord(records, testAdminUser, audit.ActionAuthSucceeded, audit.OutcomeAllowed); !ok {
-		t.Errorf("no auth.succeeded record for %s: %+v", testAdminUser, records)
+	if len(records) != 1 {
+		t.Fatalf("trail has %d records after one refusal, want 1: %+v", len(records), records)
 	}
 	refused, ok := findRecord(records, testViewerUser, audit.ActionAuthRefused, audit.OutcomeRefused)
 	if !ok {
@@ -252,6 +264,9 @@ func TestOperatorAuthenticationIsAudited(t *testing.T) {
 	}
 	if refused.Role != "" {
 		t.Errorf("a refused authentication recorded a role: %+v", refused)
+	}
+	if refused.Remote == "" {
+		t.Errorf("the refusal did not record the remote address: %+v", refused)
 	}
 
 	raw, err := os.ReadFile(path)
@@ -261,6 +276,28 @@ func TestOperatorAuthenticationIsAudited(t *testing.T) {
 	for _, secret := range []string{testAdminPassword, testViewerPassword, "not-the-viewer-password"} {
 		if strings.Contains(string(raw), secret) {
 			t.Errorf("the audit trail contains a password")
+		}
+	}
+}
+
+// A request the server could not verify is told to retry and gets no fleet data.
+// The bounded verifier in internal/accounts decides when that happens; this pins
+// the answer a client sees, on both the JSON and the console path.
+func TestBusyOperatorAnswer(t *testing.T) {
+	for _, path := range []string{"/", "/api/v1/devices"} {
+		rec := httptest.NewRecorder()
+		operatorBusy(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s: status = %d, want 503", path, rec.Code)
+		}
+		if got := rec.Header().Get("Retry-After"); got == "" {
+			t.Errorf("%s: no Retry-After header", path)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control = %q, want no-store", path, got)
+		}
+		if strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+			assertErrorCode(t, rec.Body.Bytes(), protocol.CodeBusy)
 		}
 	}
 }

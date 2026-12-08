@@ -77,6 +77,7 @@ type Server struct {
 	catalogue *patch.Catalogue
 	enroll    *Enrollment
 	accounts  *accounts.Set
+	verifier  *accounts.Verifier
 	audit     *audit.Log
 	policyKey string
 	replay    *replayCache
@@ -139,6 +140,11 @@ func New(cfg Config) (*Server, error) {
 		audit:     cfg.Audit,
 		policyKey: cfg.PolicyPublicKey,
 		replay:    newReplayCache(),
+	}
+	if cfg.Accounts != nil {
+		// One verifier for the process, so the bound on password hashing is
+		// process-wide rather than per connection (internal/accounts).
+		s.verifier = accounts.NewVerifier(cfg.Accounts)
 	}
 
 	mux := http.NewServeMux()

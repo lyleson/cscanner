@@ -54,7 +54,12 @@ const (
 	// CodeForbidden answers an authenticated operator whose role does not allow
 	// the action (AGENT_SPEC.md §6.4). It is distinct from unauthorized so a
 	// script can tell "wrong credential" from "not permitted".
-	CodeForbidden     = "forbidden"
+	CodeForbidden = "forbidden"
+	// CodeBusy answers an operator request that could not be authenticated
+	// because the server's bounded password verification was already in use; it
+	// carries 503 and Retry-After. No credential was checked for that request,
+	// so it is neither an unauthorized nor a forbidden answer.
+	CodeBusy          = "busy"
 	CodeUnknownDevice = "unknown_device"
 
 	// Policy and jobs (AGENT_SPEC.md §8, §10). An agent rejects a policy it

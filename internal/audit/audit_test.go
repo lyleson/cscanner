@@ -19,7 +19,7 @@ func TestTrailOnlyEverGrows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if err := log.Append(Event{Actor: "alice", Role: "admin", Action: ActionAuthSucceeded, Outcome: OutcomeAllowed}); err != nil {
+	if err := log.Append(Event{Actor: "alice", Role: "admin", Action: ActionDeviceRevoke, Target: "device-1", Outcome: OutcomeAllowed}); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 	if err := log.Append(Event{Actor: "vic", Role: "viewer", Action: ActionDeviceRevoke, Target: "device-1", Outcome: OutcomeRefused}); err != nil {
@@ -51,7 +51,7 @@ func TestTrailOnlyEverGrows(t *testing.T) {
 		t.Fatalf("trail has %d records, want 3:\n%s", len(lines), raw)
 	}
 	wantActors := []string{"alice", "vic", "alice"}
-	wantActions := []string{ActionAuthSucceeded, ActionDeviceRevoke, ActionJobAssign}
+	wantActions := []string{ActionDeviceRevoke, ActionDeviceRevoke, ActionJobAssign}
 	for i, line := range lines {
 		var ev Event
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
@@ -91,7 +91,7 @@ func TestAppendAfterCloseIsAnError(t *testing.T) {
 	if err := log.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if err := log.Append(Event{Action: ActionAuthSucceeded, Outcome: OutcomeAllowed}); err == nil {
+	if err := log.Append(Event{Action: ActionAuthRefused, Outcome: OutcomeRefused}); err == nil {
 		t.Error("Append reported success on a closed trail")
 	}
 }
@@ -112,7 +112,7 @@ func TestConcurrentAppendsProduceWholeRecords(t *testing.T) {
 		go func(w int) {
 			defer wg.Done()
 			for i := 0; i < perWriter; i++ {
-				if err := log.Append(Event{Actor: "alice", Action: ActionAuthSucceeded, Outcome: OutcomeAllowed, Detail: strings.Repeat("x", 512)}); err != nil {
+				if err := log.Append(Event{Actor: "alice", Action: ActionJobAssign, Outcome: OutcomeAllowed, Detail: strings.Repeat("x", 512)}); err != nil {
 					t.Errorf("Append: %v", err)
 					return
 				}

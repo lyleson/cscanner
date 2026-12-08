@@ -19,10 +19,11 @@ import (
 // against the stored PBKDF2 hash in constant time.
 //
 // There is no session cookie and the console and device view are GET-only, so
-// there is nothing to steal outside the request and no CSRF surface. Every
-// authentication attempt and every administrative decision is written to the
-// append-only audit trail (internal/audit) naming the account that made it, which
-// is what the shared operator token could not do.
+// there is nothing to steal outside the request and no CSRF surface. Verification
+// is bounded for the whole process (accounts.Verifier), and a read is not an
+// event: refused credentials and every administrative decision are written to the
+// append-only audit trail (internal/audit) naming the account that made them,
+// which is what the shared operator token could not do.
 type operatorKey struct{}
 
 // operatorFrom returns the account that authenticated this request.
@@ -50,7 +51,14 @@ func (s *Server) withOperatorAuth(next http.Handler) http.Handler {
 			s.challengeOperator(w, r)
 			return
 		}
-		acct, ok := s.accounts.Verify(username, password)
+		acct, ok, err := s.verifier.Authenticate(username, password)
+		if err != nil {
+			// The work was not done: another verification held the only hashing
+			// slot. Nothing was checked, so nothing is recorded.
+			s.log.Warn("operator verification busy", "path", r.URL.Path, "remote", r.RemoteAddr)
+			operatorBusy(w, r)
+			return
+		}
 		if !ok {
 			// The attempted user name is recorded; the password never is.
 			s.appendAudit(w, r, audit.Event{
@@ -63,14 +71,11 @@ func (s *Server) withOperatorAuth(next http.Handler) http.Handler {
 			s.challengeOperator(w, r)
 			return
 		}
-		if !s.auditOrRefuse(w, r, audit.Event{
-			Actor:   acct.Username,
-			Role:    string(acct.Role),
-			Action:  audit.ActionAuthSucceeded,
-			Outcome: audit.OutcomeAllowed,
-		}) {
-			return
-		}
+		// A successful authentication is not a record of its own. The console is
+		// several reads and a browser re-sends its credentials on each one, so a
+		// record per read would fsync the trail on every page view while saying
+		// nothing the administrative records do not: those name the account and
+		// role that took the action.
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), operatorKey{}, acct)))
 	})
 }
@@ -92,6 +97,23 @@ func (s *Server) challengeOperator(w http.ResponseWriter, r *http.Request) {
 	}
 	writeError(w, http.StatusUnauthorized, protocol.CodeUnauthorized,
 		"operator credentials are required in the Authorization header")
+}
+
+// operatorBusy answers a request that could not be authenticated because the
+// bounded verification was already in use. It carries no fleet data, records
+// nothing, and names a retry delay a client or browser can follow.
+func operatorBusy(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", "1")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.URL.Path == "/" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("the server is verifying another operator credential; retry in a second\n"))
+		return
+	}
+	writeError(w, http.StatusServiceUnavailable, protocol.CodeBusy,
+		"the server is verifying another operator credential; retry shortly")
 }
 
 // requireAdmin returns the authenticated account when it may perform an

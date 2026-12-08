@@ -515,7 +515,7 @@ and do not publish a package, binary or image, while one is open.
 | --- | --- | --- |
 | 1 | **Only the MSI has been built, and nothing installed** | The MSI builds with WiX 5.0.2: `packaging/windows/build-msi.ps1` installs the pinned `WixToolset.Util.wixext/5.0.2` itself, so the host needs only the WiX tool. Its service row and recovery actions were read back out of the built package, and the recovery policy the MSI installs and the unit policy the `.deb`/`.rpm` install are now asserted from the shipped files by `TestShippedWindowsRecoveryPolicy` and `TestShippedLinuxUnitPolicy`, in an ordinary `go test ./...` on any host. All of that is artifact-level: the `.deb`, `.rpm` and container image still need `dpkg-deb`, `rpmbuild` and a container engine, which this host does not have; none of the four has been installed on a clean endpoint or server; and no supervisor has yet been watched retrying a crashed agent. §4 lists the commands and the host each needs. |
 | 2 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. Needs the owner's code-signing certificate and a signing step in §8's release procedure. Owner-only decision. |
-| 3 | **No sign-in throttling or lockout for operator accounts** | Each operator now has their own PBKDF2-hashed password and a role, and every authentication attempt and administrative decision is appended to the audit trail, so the shared credential and the missing accountability are closed. What is still missing is a limit on guessing: nothing backs off, locks an account or caps attempts per source, so a reachable console can be tried at network speed against an account nobody is watching. Needs the bounded failure counter and the lockout/backoff policy in `THREAT_MODEL.md` TB1. `ARCHITECTURE.md` §4.4, `SECURITY.md` §3.4. |
+| 3 | **No sign-in throttling or lockout for operator accounts** | Each operator now has their own PBKDF2-hashed password and a role, so the shared credential is gone; the cost of a verification is bounded (one hash at a time, a two-second wait before `503 busy`, a minute of reuse per success) and refused credentials are audited. What is still missing is a limit on guessing per account or source: nothing backs off, locks an account or counts attempts, so a reachable console can be tried at network speed against an account nobody is watching, and a client that keeps the hashing slot busy can keep the console answering `503`. Needs the bounded failure counter and the lockout/backoff policy in `THREAT_MODEL.md` TB1. `ARCHITECTURE.md` §4.4, `SECURITY.md` §3.4. |
 | 4 | **No server-side release approval or rollout** | AGENTS.md §2.5 promises approval gates, channels, canary and staged rollout with progress and failure review. The agent verifies a repository it is pointed at; the server cannot approve, schedule, monitor or report a rollout, so central update orchestration does not exist yet. `AGENT_SPEC.md` §9. |
 | 5 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
 | 6 | **No release tag, and packaging and signing are manual** | `.github/workflows/ci.yml`
@@ -599,18 +599,28 @@ iterations, 16-byte salt) — presented as HTTP Basic credentials, which a brows
 and a script passes with `curl -u`. Passwords are verified in constant time, and an unknown
 user name costs the same PBKDF2 work as a wrong password, so neither the trail nor the timing
 says which accounts exist. A `viewer` may read the console and `GET /api/v1/devices`; only an
-`admin` may revoke a device or assign work, and that refusal is `403 forbidden`. Every
-authentication attempt, refusal and administrative decision is appended to
-`<data-dir>/audit/audit.jsonl` — one JSON object per line, written with `O_APPEND` and flushed
-before the call returns — naming the account, the role, the target, the outcome and the request
-id; no password is ever written. An action the trail cannot record is refused before it is
-applied, and accounts cannot be configured without a trail. `-add-operator` writes the account
-file `0600`, reading the password from stdin. `TestOperatorAuthenticationIsAudited`,
-`TestViewerCannotAdminister` and `TestAdminRevokeIsAudited` cover the attribution, the role
-refusal and the audit content; `internal/audit` asserts that reopening the file extends it and
-that concurrent writers never split a record; `internal/accounts` checks PBKDF2 against vectors
-from an independent implementation (the first two are also RFC 7914 §11). What is still
-missing is sign-in throttling and lockout (§10 item 3).
+`admin` may revoke a device or assign work, and that refusal is `403 forbidden`.
+
+The verification that guards those routes is bounded, because the console is several requests
+and each one would otherwise hash again: one PBKDF2 runs per process at a time, a request that
+cannot start one within two seconds is answered `503 busy` with `Retry-After` instead of being
+queued behind an unbounded backlog, and a successful verification is reused for a minute,
+keyed by an HMAC-SHA256 of the credentials under a per-process random key so the password
+itself is never held. A record is a decision, not a page view: a refused authentication and
+every administrative decision is appended to `<data-dir>/audit/audit.jsonl` — one JSON object
+per line, written with `O_APPEND` and flushed before the call returns — naming the account,
+the role, the target, the outcome and the request id, and a successful read writes nothing, so
+refreshing the console does not flush the trail per page view. No password is ever written. An
+action the trail cannot record is refused before it is applied, and accounts cannot be
+configured without a trail. `-add-operator` writes the account file `0600`, reading the
+password from stdin, and only ever adds: removing an account is an edit of `users.json`
+followed by a restart. `TestOperatorAuthenticationIsAudited` (which also asserts that
+authenticated reads write no record), `TestViewerCannotAdminister`, `TestAdminRevokeIsAudited`
+and `TestBusyOperatorAnswer` cover the attribution, the role refusal, the audit content and the
+busy answer; `internal/accounts` covers the verification bound and `internal/audit` asserts
+that reopening the file extends it and that concurrent writers never split a record; PBKDF2 is
+checked against vectors from an independent implementation (the first two are also RFC 7914
+§11). What is still missing is sign-in throttling and lockout (§10 item 3).
 
 The agent must keep reporting `missing`/`installed` exactly as its update stack reports
 them; assessment stays server-side.

@@ -126,8 +126,9 @@ Implemented today:
 - `GET /healthz`, `GET /api/v1/devices` (JSON) and `GET /` (read-only HTML console).
   `/healthz` stays open; the device view and the console require an operator account from
   `-users-file`, presented as HTTP Basic credentials (a browser prompts, a script passes
-  `-u`). Accounts carry an `admin` or `viewer` role, and every authentication attempt and
-  administrative action is appended to `audit/audit.jsonl` in the data directory.
+  `-u`). Accounts carry an `admin` or `viewer` role; a refused sign-in and every
+  administrative action are appended to `audit/audit.jsonl` in the data directory, and
+  password hashing is bounded so a flood of requests cannot occupy every core.
 - Agent: persisted identity, Windows inventory (OS build identity plus installed
   software) and patch state (Windows Update Agent search for applicable-and-missing
   updates, the servicing stack's installed-update list, pending reboot). A failed
@@ -188,7 +189,8 @@ Not implemented yet, and deliberately not faked: release approval and rollout or
 (the agent verifies a repository it is pointed at, but the server cannot approve, schedule or
 report a rollout), job expiry/cancellation, catalogue import tooling (the catalogue is a JSON
 file the operator maintains), throttling and lockout for repeated operator sign-in failures
-(failures are audited, but nothing limits attempts), and MSIX
+(each verification is bounded and failures are audited, but nothing counts attempts per
+account or source), and MSIX
 packaging (an MSIX service cannot carry the SCM recovery actions and its immutable install
 path defeats in-place update — see [`DEVELOPMENT.md`](DEVELOPMENT.md) §10). CScanner assesses
 and coordinates; the agent updates only its own verified binary.
@@ -220,8 +222,8 @@ The server refuses to bind a non-loopback address unless both `-enroll-token-fil
 be open; `-allow-unauthenticated-nonloopback` accepts that exposure explicitly. With them the
 console and `GET /api/v1/devices` require an operator account and agent sync requires mutual
 TLS and a signed envelope. Accounts are per-operator and carry a role, so see
-[`SECURITY.md`](SECURITY.md) §3 for what is still missing before exposing it: nothing throttles
-repeated sign-in failures yet.
+[`SECURITY.md`](SECURITY.md) §3 for what is still missing before exposing it: password hashing
+is bounded, but nothing throttles repeated sign-in failures yet.
 
 A patch catalogue is optional: pass `-catalogue <file>` to load one. Its shape is the
 `patch_entry` and `os_release_baseline` entities of [`ARCHITECTURE.md`](ARCHITECTURE.md)

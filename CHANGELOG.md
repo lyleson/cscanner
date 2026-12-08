@@ -27,10 +27,15 @@ product is tagged, its entries move under that version.
   accounts (`-users-file`): PBKDF2-HMAC-SHA256 password hashes, an `admin` or `viewer` role
   and HTTP Basic credentials on the GET-only surfaces, with no session cookie. `/healthz`
   stays open, and a non-loopback bind requires enrollment and accounts together.
-- An append-only audit trail (`<data-dir>/audit/audit.jsonl`): every operator authentication
-  attempt, refusal and administrative decision, with actor, role, target, outcome and request
-  id, flushed before the request completes. An action the trail cannot record is refused, and
-  `-add-operator` creates an account without putting the password in a shell history.
+- An append-only audit trail (`<data-dir>/audit/audit.jsonl`): every refused operator
+  authentication and every administrative decision, with actor, role, target, outcome and
+  request id, flushed before the request completes. A successful read of the fleet is not a
+  record, so the console does not flush the trail per page view. An action the trail cannot
+  record is refused, and `-add-operator` creates an account without putting the password in a
+  shell history.
+- Bounded operator password verification: one PBKDF2 at a time per process, a two-second wait
+  before `503 busy` with `Retry-After` instead of an unbounded queue, and a sixty-second reuse
+  of a successful verification keyed by an HMAC of the credentials rather than the password.
 - Backup and restore of the whole data directory as one archive, refusing links, escaping
   paths, unsupported schema versions, a populated target, and a destination inside the
   directory being archived.
