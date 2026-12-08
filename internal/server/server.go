@@ -3,9 +3,9 @@
 // This is the skeleton described in ARCHITECTURE.md §4: health reporting,
 // request logging, protocol-version negotiation, a versioned route table,
 // enrollment, idempotent ingestion, the read-only fleet view, policy
-// publication and job assignment. Update orchestration (TUF, ARCHITECTURE.md §8)
-// is not implemented; endpoints are added to the route table as their behaviour
-// lands.
+// publication, job assignment and the release approval an operator decides. The
+// rollout half of ARCHITECTURE.md §9 — scheduling and progress reporting — is not
+// implemented; endpoints are added to the route table as their behaviour lands.
 package server
 
 import (
@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"cscanner/internal/accounts"
@@ -164,6 +165,9 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("POST "+v1.PathSync, s.handleSync)
 	mux.HandleFunc("GET "+v1.PathPolicyPrefix+"{revision}", s.handlePolicy)
 	mux.Handle("POST "+v1.PathJobs, s.operatorRoute(s.handleAssignJob))
+	// Release approvals: a viewer may read the decisions, an admin makes them.
+	mux.Handle("GET "+v1.PathReleases, s.operatorRoute(s.handleReleases))
+	mux.Handle("POST "+v1.PathReleases, s.operatorRoute(s.handleDecideRelease))
 
 	s.http = &http.Server{
 		Addr:              cfg.Addr,
@@ -284,7 +288,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 // a partial batch behind.
 //
 // The response also carries the current policy revision and the jobs due to this
-// device (AGENT_SPEC.md §6.2, §8). Update directives are not implemented. When
+// device (AGENT_SPEC.md §6.2, §8). The update directive is the release an operator approved for the agent's channel, and the agent still verifies it through TUF. When
 // enrollment is configured the request must
 // arrive over mutual TLS with the issued certificate and carry a signed envelope
 // (ARCHITECTURE.md §4.4, AGENT_SPEC.md §5); without enrollment the server keeps
@@ -353,5 +357,21 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	// Dispatch only work that is due now; a job outside its window stays pending
 	// and is offered on a later sync.
 	resp.Jobs = s.data.DueJobs(req.Agent.UUID, now)
+	// The approved release is the channel's install pointer, and it is not trust:
+	// the agent still requires a verified TUF target and refuses anything that is
+	// not exactly this release at this hash (ARCHITECTURE.md §9).
+	channel := strings.TrimSpace(req.Agent.Channel)
+	if channel == "" {
+		channel = defaultReleaseChannel
+	}
+	if rel, ok := s.data.ApprovedRelease(channel, now); ok {
+		resp.Update = &v1.UpdateDirective{
+			Channel:   rel.Channel,
+			Release:   rel.Version,
+			SHA256:    rel.SHA256,
+			Length:    rel.Length,
+			NotBefore: rel.NotBefore,
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
 }

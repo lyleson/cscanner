@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,7 +30,21 @@ import (
 
 // schemaVersion is the on-disk state format. Bump it when the document shape
 // changes and add a migration; never change the meaning of an existing field.
-const schemaVersion = 1
+//
+// Version 2 added the release approvals (`releases`). A version 1 document has
+// none, so it is read as-is, migrated in memory and written back as version 2 on
+// the next change; no existing field is reinterpreted.
+const schemaVersion = 2
+
+// minStateVersion is the oldest format this build can read. A document newer
+// than schemaVersion is refused rather than half-understood, because a server
+// that ignored a field it does not know would silently drop it on the next
+// write.
+const minStateVersion = 1
+
+// supportedStateVersion reports whether this build can read a document written
+// with the given schema version.
+func supportedStateVersion(v int) bool { return v >= minStateVersion && v <= schemaVersion }
 
 // maxSeenItems bounds the per-device idempotency ledger. A device that reports
 // more distinct item ids than this between restarts loses the oldest entries,
@@ -66,6 +81,11 @@ type state struct {
 	Policy *PolicyDoc `json:"policy,omitempty"`
 	// Jobs is the work assigned to devices, keyed by job id.
 	Jobs map[string]*Job `json:"jobs,omitempty"`
+	// Releases is the release pointer an operator approved for each channel,
+	// keyed by channel (AGENT_SPEC.md §9). It is a pointer, not trust: an agent
+	// still verifies the package through TUF and refuses anything that is not
+	// exactly the approved release.
+	Releases map[string]*Release `json:"releases,omitempty"`
 }
 
 // TokenUse records which device an enrollment token was spent on.
@@ -160,6 +180,7 @@ func Open(dir string) (*Store, error) {
 			Devices:          map[string]*Device{},
 			EnrollmentTokens: map[string]TokenUse{},
 			Jobs:             map[string]*Job{},
+			Releases:         map[string]*Release{},
 		},
 	}
 	path := s.path()
@@ -176,9 +197,14 @@ func Open(dir string) (*Store, error) {
 	if err := json.Unmarshal(raw, &s.state); err != nil {
 		return nil, fmt.Errorf("decoding %s: %w", path, err)
 	}
-	if s.state.SchemaVersion != schemaVersion {
-		return nil, fmt.Errorf("%s has schema version %d, this build supports %d",
-			path, s.state.SchemaVersion, schemaVersion)
+	if !supportedStateVersion(s.state.SchemaVersion) {
+		return nil, fmt.Errorf("%s has schema version %d, this build supports %d to %d",
+			path, s.state.SchemaVersion, minStateVersion, schemaVersion)
+	}
+	// A document written by an older build is migrated in memory and written
+	// back in this version's shape by the next change.
+	if s.state.SchemaVersion < schemaVersion {
+		s.state.SchemaVersion = schemaVersion
 	}
 	if s.state.Devices == nil {
 		s.state.Devices = map[string]*Device{}
@@ -188,6 +214,9 @@ func Open(dir string) (*Store, error) {
 	}
 	if s.state.Jobs == nil {
 		s.state.Jobs = map[string]*Job{}
+	}
+	if s.state.Releases == nil {
+		s.state.Releases = map[string]*Release{}
 	}
 	return s, nil
 }
@@ -204,6 +233,7 @@ func NewMemory() *Store {
 			Devices:          map[string]*Device{},
 			EnrollmentTokens: map[string]TokenUse{},
 			Jobs:             map[string]*Job{},
+			Releases:         map[string]*Release{},
 		},
 	}
 }
@@ -224,6 +254,156 @@ type PolicyDoc struct {
 // one already published. A rollback is refused on the server as well as on the
 // agent: accepting it would let a restored data directory downgrade policy.
 var ErrPolicyRollback = errors.New("policy revision must increase")
+
+// ReleaseState is an operator's decision about one release on one channel.
+type ReleaseState string
+
+// ReleaseState values. An approval makes the release the channel's pointer; a
+// rejection records the refusal, so the channel offers no install even when the
+// origin publishes that version.
+const (
+	ReleaseApproved ReleaseState = "approved"
+	ReleaseRejected ReleaseState = "rejected"
+)
+
+// Release is one operator decision about one release on one channel.
+//
+// An approval names the exact artifact by hash as well as by version, so
+// approving "1.6.0" cannot be satisfied by a different package that happens to
+// carry the same version string, and the management server can only restrict
+// what TUF already verified — it never authorises a package on its own
+// (ARCHITECTURE.md §9).
+type Release struct {
+	Channel   string       `json:"channel"`
+	Version   string       `json:"version"`
+	SHA256    string       `json:"sha256,omitempty"`
+	Length    int64        `json:"length,omitempty"`
+	State     ReleaseState `json:"state"`
+	NotBefore time.Time    `json:"not_before"`
+	DecidedAt time.Time    `json:"decided_at"`
+	DecidedBy string       `json:"decided_by,omitempty"`
+	Reason    string       `json:"reason,omitempty"`
+}
+
+// Validate reports whether a decision can be recorded. An approval has to name
+// a hash: a version alone would approve whatever the origin publishes under that
+// string.
+func (r Release) Validate() error {
+	if !validName(r.Channel) {
+		return fmt.Errorf("channel %q is not a valid channel name", r.Channel)
+	}
+	if !validName(r.Version) {
+		return fmt.Errorf("release %q is not a valid version string", r.Version)
+	}
+	switch r.State {
+	case ReleaseApproved:
+		if !validSHA256(r.SHA256) {
+			return fmt.Errorf("an approved release needs the package's SHA-256, got %q", r.SHA256)
+		}
+		if r.Length < 0 {
+			return fmt.Errorf("release length %d is not valid", r.Length)
+		}
+	case ReleaseRejected:
+	default:
+		return fmt.Errorf("release state %q is not approved or rejected", r.State)
+	}
+	return nil
+}
+
+// validName accepts the short identifiers a channel or a version is made of, so
+// a decision cannot carry a path, a space or an arbitrarily long string into the
+// state document.
+func validName(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validSHA256 reports whether s is a 64-digit hex digest.
+func validSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// DecideRelease records an operator's decision as the channel's pointer and
+// persists it before the caller reports success. It is the only way a release
+// becomes installable, and a decision replaces the channel's previous one.
+func (s *Store) DecideRelease(r Release, at time.Time) (Release, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	r.SHA256 = strings.ToLower(strings.TrimSpace(r.SHA256))
+	if err := r.Validate(); err != nil {
+		return Release{}, err
+	}
+	if s.state.Releases == nil {
+		s.state.Releases = map[string]*Release{}
+	}
+	r.DecidedAt = at.UTC()
+	previous, had := s.state.Releases[r.Channel]
+	stored := r
+	s.state.Releases[r.Channel] = &stored
+	if s.dir == "" {
+		return stored, nil
+	}
+	if err := s.persist(); err != nil {
+		if had {
+			s.state.Releases[r.Channel] = previous
+		} else {
+			delete(s.state.Releases, r.Channel)
+		}
+		return Release{}, err
+	}
+	return stored, nil
+}
+
+// ApprovedRelease returns the release an operator approved for a channel, once
+// its not_before has arrived. Before that the channel offers nothing, so an
+// approval scheduled into a maintenance window cannot install early.
+func (s *Store) ApprovedRelease(channel string, now time.Time) (Release, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	r, ok := s.state.Releases[channel]
+	if !ok || r.State != ReleaseApproved {
+		return Release{}, false
+	}
+	if !r.NotBefore.IsZero() && now.Before(r.NotBefore) {
+		return Release{}, false
+	}
+	return *r, true
+}
+
+// Releases returns every recorded decision, ordered by channel.
+func (s *Store) Releases() []Release {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make([]Release, 0, len(s.state.Releases))
+	for _, r := range s.state.Releases {
+		out = append(out, *r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Channel < out[j].Channel })
+	return out
+}
 
 // PublishPolicy records a new current policy revision. It is the only way a
 // policy becomes served, and it refuses to replace one with the same or a lower

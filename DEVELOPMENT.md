@@ -505,6 +505,7 @@ runs, then stop. Do not start a later increment in the same change.
 | 15 | Operator authentication for the console and device view | done (superseded by 16) |
 | 16 | Per-user operator accounts, admin/viewer roles and an append-only audit trail | done |
 | 17 | Sign-in failure counting and lockout per operator account and peer address | done |
+| 18 | Server-side release approval: persisted, audited channel pointers the agent refuses to install around | done |
 
 ### Release blockers
 
@@ -516,7 +517,7 @@ and do not publish a package, binary or image, while one is open.
 | --- | --- | --- |
 | 1 | **Only the MSI has been built, and nothing installed** | The MSI builds with WiX 5.0.2: `packaging/windows/build-msi.ps1` installs the pinned `WixToolset.Util.wixext/5.0.2` itself, so the host needs only the WiX tool. Its service row and recovery actions were read back out of the built package, and the recovery policy the MSI installs and the unit policy the `.deb`/`.rpm` install are now asserted from the shipped files by `TestShippedWindowsRecoveryPolicy` and `TestShippedLinuxUnitPolicy`, in an ordinary `go test ./...` on any host. All of that is artifact-level: the `.deb`, `.rpm` and container image still need `dpkg-deb`, `rpmbuild` and a container engine, which this host does not have; none of the four has been installed on a clean endpoint or server; and no supervisor has yet been watched retrying a crashed agent. §4 lists the commands and the host each needs. |
 | 2 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. Needs the owner's code-signing certificate and a signing step in §8's release procedure. Owner-only decision. |
-| 3 | **No server-side release approval or rollout** | AGENTS.md §2.5 promises approval gates, channels, canary and staged rollout with progress and failure review. The agent verifies a repository it is pointed at; the server cannot approve, schedule, monitor or report a rollout, so central update orchestration does not exist yet. `AGENT_SPEC.md` §9. |
+| 3 | **No rollout scheduling or progress reporting** | AGENTS.md §2.5 promises scheduling, maintenance windows, canary and staged rollout with progress and failure review. Release approval landed in increment 18: an operator approves or rejects one exact release per channel, the decision is persisted and audited, and the agent refuses any verified target that is not that release. The rollout half is what is missing — waves and targeting, a schedule beyond `not_before`, canary and staged progression, and server-side progress and failure review. `AGENT_SPEC.md` §9. |
 | 4 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
 | 5 | **No release tag, and packaging and signing are manual** | `.github/workflows/ci.yml`
 runs the tests and `scripts/build-release.sh` on every push and pull request, so the build no
@@ -534,6 +535,23 @@ any password is hashed, even with the right password. The residual costs — a b
 still answers `503`, anyone who knows a user name can delay that account by five minutes at a
 time, and a reverse proxy collapses every operator into one source — are recorded in
 `THREAT_MODEL.md` TB1.
+
+Increment 18 added server-side release approval, the first half of ARCHITECTURE.md §9. An admin
+approves or rejects one release per channel with `POST /api/v1/admin/releases`, naming the
+version and the package's SHA-256 (optionally its length and a `not_before` window); the decision
+replaces the channel's pointer, is persisted in the state document (schema 2, migrated from 1 on
+open), and is written to the audit trail as `release.approve`/`release.reject` before it is
+applied. A viewer may read `GET /api/v1/admin/releases`. The sync response carries the approved
+release for the device's channel — an agent that reports none belongs to `stable` — and the
+agent refuses a verified target that is not exactly that release at that hash
+(`release_not_approved`) before downloading it, so approval can withhold an update but never
+authorise one: the package is still verified through TUF, and a server that sends no pointer
+does not gate updates. A rejection, or a `not_before` that has not arrived, offers nothing.
+Covered by `TestReleaseApprovalGatesAChannel`, `TestReleaseDecisionIsValidated`,
+`TestOpenMigratesAVersionOneDocument`, `TestOpenRefusesAnUnsupportedSchema`,
+`TestSyncCarriesTheApprovedRelease`, `TestReleaseDecisionIsAdminOnlyAndAudited`,
+`TestCheckRefusesAReleaseTheServerHasNotApproved` and
+`TestCheckRefusesAnApprovalWithAnotherHash`.
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision

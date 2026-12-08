@@ -42,6 +42,13 @@ const (
 	ActionDeviceRevoke = "device.revoke"
 	// ActionJobAssign is work being assigned to a device.
 	ActionJobAssign = "job.assign"
+	// ActionReleaseApprove is one release becoming a channel's install pointer.
+	// The approval names the package hash, so the record says exactly which
+	// artifact the fleet may install (AGENT_SPEC.md §9).
+	ActionReleaseApprove = "release.approve"
+	// ActionReleaseReject is the same decision refusing a release, which leaves
+	// the channel with no install pointer.
+	ActionReleaseReject = "release.reject"
 )
 
 // Outcomes. Allowed means the server authorised the action and carried it out;

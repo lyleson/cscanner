@@ -136,6 +136,22 @@ Rules:
   server with enrollment disabled keeps accepting unsigned syncs; that is the documented
   local development mode, not a supported deployment.
 
+### 4.3 Update directive
+
+The sync response's `update` member carries the release an operator approved for the agent's
+channel (`AGENT_SPEC.md` §6.2, §9). `sha256` and `length` were added within protocol `1` as
+optional fields, so no support window changes:
+
+| Addition | Compatibility rule |
+| --- | --- |
+| `update.sha256`, `update.length` | Optional. An agent that receives neither keeps the behaviour it had: the repository alone decides what is installed. |
+| `release_not_approved` (agent error code) | Agent-side only. It is reported through the existing `update` log module, so a server needs no change to receive it. |
+
+An approval is additive in the direction that matters: a server that sends one can only
+withhold a release, because the agent still verifies the package through TUF, and a server that
+sends none does not gate updates at all. Neither case can make an unverified package
+installable, so no compatibility row above changes.
+
 ## 5. Deprecation and migration policy
 
 1. A version axis is never removed in a patch release.

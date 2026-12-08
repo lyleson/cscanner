@@ -56,6 +56,11 @@ const (
 	CodeRollback        = "rollback_detected"
 	CodeDowngrade       = "downgrade_blocked"
 	CodeVerify          = "update_verify_failed"
+	// CodeNotApproved reports a verified target that is not the release the
+	// management server approved for this agent's channel. The package may be
+	// perfectly valid; an operator still has to approve that exact release before
+	// it is installed (AGENT_SPEC.md §9).
+	CodeNotApproved = "release_not_approved"
 )
 
 // Error is a refusal with a stable code and a human-readable detail.
@@ -293,7 +298,43 @@ func (c *Client) TargetName() string {
 // newer than the installed version. It returns nil without an error when the
 // repository holds no eligible target (up to date, or nothing for this
 // platform).
+// Approval is the release an operator approved for this agent's channel, as the
+// management server reported it.
+//
+// It restricts what may be installed; it never replaces verification. The
+// package is still checked against TUF metadata, its own hash and the
+// compatibility rules, so an approval can only hold an update back — a server
+// that approves a package the repository does not sign authorises nothing
+// (AGENT_SPEC.md §9).
+type Approval struct {
+	Version string
+	SHA256  string
+	Length  int64
+}
+
+// allows reports whether a verified target is exactly the approved release. An
+// empty version or hash matches nothing: an approval without a hash would
+// approve whatever the origin happens to publish under that version.
+func (a Approval) allows(version, sha string, length int64) bool {
+	if a.Version == "" || !strings.EqualFold(strings.TrimSpace(a.Version), version) {
+		return false
+	}
+	if a.SHA256 == "" || !strings.EqualFold(strings.TrimSpace(a.SHA256), sha) {
+		return false
+	}
+	return a.Length == 0 || a.Length == length
+}
+
+// Check stages the newest verified target for this platform, if any.
 func (c *Client) Check(ctx context.Context) (*Staged, error) {
+	return c.CheckApproved(ctx, nil)
+}
+
+// CheckApproved is Check with the management server's approval applied: the
+// target is staged only when it is exactly the approved release, so an operator
+// can hold an update back without being able to authorise one. A nil approval is
+// the same as Check, where the repository alone decides.
+func (c *Client) CheckApproved(ctx context.Context, approved *Approval) (*Staged, error) {
 	st, err := c.loadState()
 	if err != nil {
 		return nil, err
@@ -423,6 +464,15 @@ func (c *Client) Check(ctx context.Context) (*Staged, error) {
 	}
 	if cmp < 0 {
 		c.log.Warn("installing an authorised recovery target", "version", custom.Version, "installed", installed)
+	}
+	// The server's approval is the last gate before staging: a target that is not
+	// exactly the approved release is refused even though every byte of it
+	// verified. A refusal here costs no download, and an approval can never make
+	// an unverified package installable (AGENT_SPEC.md §9).
+	if approved != nil && !approved.allows(custom.Version, sha, desc.Length) {
+		return nil, &Error{Code: CodeNotApproved, Detail: fmt.Sprintf(
+			"target %s is version %s (%s), but the server approved release %s (%s) for this agent's channel",
+			name, custom.Version, sha, approved.Version, approved.SHA256)}
 	}
 	if err := c.commitState(st); err != nil {
 		return nil, err

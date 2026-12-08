@@ -43,6 +43,12 @@ product is tagged, its entries move under that version.
   password is correct; a success clears both counts, an attempt during a cooldown does not
   extend it, and the failure that starts a lockout is one `auth.locked` record rather than one
   per probe.
+- Server-side release approval: an admin approves or rejects an exact release per channel by
+  version and package hash, the decision is persisted as the channel's install pointer and
+  audited as `release.approve`/`release.reject`, and the sync response offers it to agents on
+  that channel. An agent verifies the package through TUF as before and refuses anything that
+  is not exactly the approved release (`release_not_approved`), so the server can hold an
+  update back but cannot ship one.
 - Backup and restore of the whole data directory as one archive, refusing links, escaping
   paths, unsupported schema versions, a populated target, and a destination inside the
   directory being archived.

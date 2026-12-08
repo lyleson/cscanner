@@ -53,6 +53,11 @@ These are permanent requirements from the project's architectural mandates.
   logging.
 - The management server MUST NOT hold signing keys and MUST NOT be able to mint trust. A
   compromised server must not become a trusted source of arbitrary executable code.
+  Implemented: the server's control over updates can only withhold one. The channel pointer an
+  operator approves names the version and the package's SHA-256, the agent refuses a verified
+  target that is not exactly that release (`release_not_approved`) before downloading it, and
+  the package is still verified through TUF, so the approval path adds no way to install code
+  the offline keys did not sign.
 - Production signing keys live on an offline/isolated signing workstation or HSM, separate
   from application credentials and infrastructure credentials.
 - Root metadata is threshold-signed; root key rotation is planned and rehearsed

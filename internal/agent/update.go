@@ -131,11 +131,24 @@ func (a *Agent) rollbackRestart(ctx context.Context, pending *update.PendingRest
 // installs the verified target and restarts into it. An update failure never
 // fails the sync: the endpoint keeps running its current version and the refusal
 // is reported.
-func (a *Agent) checkForUpdate(ctx context.Context) {
+//
+// directive is the release the management server approved for this agent's
+// channel. It is applied as a restriction: the target has to be exactly that
+// release, and TUF still verifies it, so the server can hold an update back but
+// cannot ship one (AGENT_SPEC.md §9).
+func (a *Agent) checkForUpdate(ctx context.Context, directive *v1.UpdateDirective) {
 	if a.updateClient == nil {
 		return
 	}
-	staged, err := a.updateClient.Check(ctx)
+	var approved *update.Approval
+	if directive != nil && directive.Release != "" {
+		approved = &update.Approval{
+			Version: directive.Release,
+			SHA256:  directive.SHA256,
+			Length:  directive.Length,
+		}
+	}
+	staged, err := a.updateClient.CheckApproved(ctx, approved)
 	if err != nil {
 		a.log.Error("update check failed", "code", update.CodeOf(err), "error", err)
 		a.updateEvent("error", "update check failed ("+update.CodeOf(err)+"): "+err.Error())

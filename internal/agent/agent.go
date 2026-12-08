@@ -510,7 +510,7 @@ func (a *Agent) SyncOnce(ctx context.Context) (*v1.SyncResponse, error) {
 	// Update checks happen after the batch and policy, so a slow or failing
 	// origin cannot delay results the server is waiting for, and the channel a
 	// new policy just set is the one this check follows.
-	a.checkForUpdate(ctx)
+	a.checkForUpdate(ctx, out.Update)
 	return &out, nil
 }
 

@@ -130,7 +130,10 @@ Implemented today:
   administrative action are appended to `audit/audit.jsonl` in the data directory, and
   password hashing is bounded so a flood of requests cannot occupy every core. Repeated
   failures lock the account and the peer address out for a cooldown that starts at thirty
-  seconds and doubles to a five-minute cap.
+  seconds and doubles to a five-minute cap. An admin approves the release an agent may
+  install, per channel and by package hash; a viewer may read the decisions, each one is
+  audited, and the agent still verifies the package through TUF, so the server can withhold a
+  release but never ship one.
 - Agent: persisted identity, Windows inventory (OS build identity plus installed
   software) and patch state (Windows Update Agent search for applicable-and-missing
   updates, the servicing stack's installed-update list, pending reboot). A failed
@@ -187,9 +190,10 @@ Implemented today:
   escape the target and a `schema_version` the build does not support. Stored history stays
   bounded per device (log entries, job results, the idempotency ledger).
 
-Not implemented yet, and deliberately not faked: release approval and rollout orchestration
-(the agent verifies a repository it is pointed at, but the server cannot approve, schedule or
-report a rollout), job expiry/cancellation, catalogue import tooling (the catalogue is a JSON
+Not implemented yet, and deliberately not faked: rollout scheduling and progress (release
+approval exists — an operator approves a release per channel and agents refuse any target that
+is not exactly it — but the server cannot schedule, stage or report a rollout),
+job expiry/cancellation, catalogue import tooling (the catalogue is a JSON
 file the operator maintains), and MSIX
 packaging (an MSIX service cannot carry the SCM recovery actions and its immutable install
 path defeats in-place update — see [`DEVELOPMENT.md`](DEVELOPMENT.md) §10). CScanner assesses

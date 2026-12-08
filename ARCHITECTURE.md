@@ -285,7 +285,7 @@ no independently downloadable executable plugin exists in the initial release.
 | `os_release_baseline` | os_product, os_release, build_prefix, minimum_build, cycle_at, support_end, track | Expected build floor per release; makes a stale device visible even with no outstanding KB (see §6.1) |
 | `policy` | id, revision, schema_version, document, signature, status | Versioned, immutable once published |
 | `job` | id, device/group, kind, schedule, window, state, attempts | Retained with outcome for audit |
-| `release` | id, product, version, channel, manifest, metadata versions, approval state | Approval is a server decision; authenticity is a TUF decision |
+| `release` | channel, version, sha256, length, state (approved/rejected), not_before, decided_at, decided_by | The channel's install pointer. Approval is a server decision; authenticity is a TUF decision |
 | `rollout` | id, release, waves, targeting, window, progress, failures | Canary and staged waves |
 | `audit_event` | actor, action, object, before/after digest, timestamp | Append-only |
 
@@ -488,6 +488,12 @@ the version, and a build that fails its self-test, is refused as incompatible or
 the retained version restored and restarted, with the version and hash that failed refused from
 then on so the endpoint cannot loop through the same bad build. An unreachable server does not
 trigger a rollback.
+
+The release an operator approved for a channel is the pointer an agent installs: the sync
+response names the version and the package's SHA-256, and a verified target that is not exactly
+that release is refused with `release_not_approved` before it is downloaded. Approval is a
+server decision and authenticity remains a TUF decision, so the management server can withhold
+a release but cannot ship one — the property AGENTS.md §2.4 requires.
 
 Identity, enrollment credential and configuration are stored outside the replaced files and
 survive upgrades. A failed update must never leave an endpoint with a broken agent: if

@@ -262,7 +262,8 @@ Every sync is sent with the envelope headers of §5, which sign the body shown h
      "not_before": "2026-11-23T22:00:00Z", "not_after": "2026-11-24T02:00:00Z",
      "deadline": "2026-11-24T06:00:00Z"}
   ],
-  "update": {"channel": "stable", "release": "1.3.0", "metadata_version": 118,
+  "update": {"channel": "stable", "release": "1.3.0", "sha256": "5f0c...",
+             "length": 18350080, "metadata_version": 118,
              "not_before": "2026-11-24T01:00:00Z"},
   "sync": {"next_after_seconds": 900, "max_batch_items": 500},
   "notices": [{"code": "policy_deprecated", "message": "policy schema v0 support ends 2027-01-01"}]
@@ -566,6 +567,13 @@ length does not match, that speaks another protocol or platform, or that is not 
 installed version (unless it is an authorised recovery target) is refused with the code from
 §12. A verified target is streamed into `<state-dir>/update/staged` while being hashed.
 
+When the management server reports an approved release for the agent's channel, that approval
+is the install pointer: a verified target that is not exactly that release at that SHA-256 is
+refused with `release_not_approved` before anything is downloaded. Approval can only withhold a
+release — it never authorises a package the TUF metadata above did not sign — so a compromised
+server can freeze an update but cannot ship one. A server that sends no approval does not gate
+updates, which keeps an older server working with a newer agent.
+
 `-update-install` keeps a verified target: the running binary is moved to
 `<binary>.previous`, the staged file takes its place, and `<binary> -selftest` (bounded at 5
 minutes) checks the state directory, stored identity, policy and queue. A failed self-test
@@ -637,8 +645,10 @@ build: a build that cannot start at all is retried the same way and then left fa
 (`StartLimitBurst`) or stopped (the SCM's final `none` action) for the operator, because the retry
 starts the very bytes that do not run.
 
-Not implemented: the server-side release approval and rollout that decides what a repository
-publishes (the `blocked(approval)` state), the packaging that installs the service definitions and
+Not implemented: the rollout that schedules and stages a release across waves, with progress and
+failure review (release approval itself is implemented: the server names the release and hash an
+agent may install, and anything else is refused in `blocked(approval)`), the packaging that
+installs the service definitions and
 starts the agent with `-service` (the systemd unit with its `Restart=` policy, the SCM service
 with its recovery actions; `DEVELOPMENT.md` §10), detached package signatures and OS package
 installers,
@@ -680,7 +690,8 @@ Standard codes include `server_unreachable`, `tls_failure`, `auth_failed`,
 `signature_invalid`, `replay_detected`, `enroll_token_invalid`, `enroll_csr_invalid`,
 `incompatible_agent`, `schema_invalid`, `unauthorized`, `forbidden`, `busy`, `rate_limited`,
 `metadata_expired`,
-`rollback_detected`, `downgrade_blocked`, `update_verify_failed`, `health_check_failed`,
+`rollback_detected`, `downgrade_blocked`, `update_verify_failed`, `release_not_approved`,
+`health_check_failed`,
 `recovery_required`, `storage_pressure`, `clock_skew`, `assessment_incomplete`,
 `not_implemented`, `internal_error`.
 

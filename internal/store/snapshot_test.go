@@ -198,12 +198,12 @@ func TestRestoreChecksTheTargetBeforeTheArchive(t *testing.T) {
 }
 
 func TestRestoreRefusesANewerSchema(t *testing.T) {
-	archive := writeArchive(t, archiveEntry{name: "state.json", body: `{"schema_version": 2, "devices": {}}`})
+	archive := writeArchive(t, archiveEntry{name: "state.json", body: `{"schema_version": 99, "devices": {}}`})
 	_, err := Restore(archive, filepath.Join(t.TempDir(), "data"))
 	if err == nil {
 		t.Fatal("Restore accepted a schema this build does not support")
 	}
-	if !strings.Contains(err.Error(), "schema version 2") {
+	if !strings.Contains(err.Error(), "schema version 99") {
 		t.Errorf("error = %v, want it to name the snapshot's schema version", err)
 	}
 }

@@ -288,9 +288,9 @@ func Restore(src, dir string) (Snapshot, error) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return Snapshot{}, fmt.Errorf("snapshot %s is not valid JSON: %w", stateFileName, err)
 	}
-	if doc.SchemaVersion != schemaVersion {
-		return Snapshot{}, fmt.Errorf("snapshot %s has schema version %d, this build supports %d: restore it with the server version that wrote it",
-			stateFileName, doc.SchemaVersion, schemaVersion)
+	if !supportedStateVersion(doc.SchemaVersion) {
+		return Snapshot{}, fmt.Errorf("snapshot %s has schema version %d, this build supports %d to %d: restore it with the server version that wrote it",
+			stateFileName, doc.SchemaVersion, minStateVersion, schemaVersion)
 	}
 	snap.StateVersion = doc.SchemaVersion
 

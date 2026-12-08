@@ -374,14 +374,61 @@ type JobAssignResponse struct {
 	Job      Job `json:"job"`
 }
 
-// UpdateDirective is the approved release pointer for the agent's channel. It
-// is a pointer, not a trust decision: the package is only accepted after TUF
-// verification (ARCHITECTURE.md §8).
+// PathReleases is the operator endpoint for release approvals (AGENT_SPEC.md
+// §9). Reading it takes a viewer, deciding takes an admin.
+const PathReleases = "/api/v1/admin/releases"
+
+// UpdateDirective is the release an operator approved for the agent's channel.
+// It is a pointer, not a trust decision: the agent still requires a verified TUF
+// target and refuses anything that is not exactly this release at this hash
+// (ARCHITECTURE.md §9). SHA256 and Length were added within protocol 1, so a
+// server that does not send them is read as before, and an approval the agent
+// cannot match is refused rather than installed.
 type UpdateDirective struct {
 	Channel         string    `json:"channel"`
 	Release         string    `json:"release"`
+	SHA256          string    `json:"sha256,omitempty"`
+	Length          int64     `json:"length,omitempty"`
 	MetadataVersion int64     `json:"metadata_version"`
 	NotBefore       time.Time `json:"not_before"`
+}
+
+// ReleaseDecisionRequest is the body of POST /api/v1/admin/releases: one
+// operator decision about one release on one channel. State defaults to
+// approved; an approval must name the package's SHA-256.
+type ReleaseDecisionRequest struct {
+	Channel   string     `json:"channel"`
+	Release   string     `json:"release"`
+	SHA256    string     `json:"sha256,omitempty"`
+	Length    int64      `json:"length,omitempty"`
+	State     string     `json:"state,omitempty"`
+	NotBefore *time.Time `json:"not_before,omitempty"`
+	Reason    string     `json:"reason,omitempty"`
+}
+
+// ReleaseView is one recorded decision as the API shows it.
+type ReleaseView struct {
+	Channel   string     `json:"channel"`
+	Release   string     `json:"release"`
+	SHA256    string     `json:"sha256,omitempty"`
+	Length    int64      `json:"length,omitempty"`
+	State     string     `json:"state"`
+	NotBefore *time.Time `json:"not_before,omitempty"`
+	DecidedAt time.Time  `json:"decided_at"`
+	DecidedBy string     `json:"decided_by,omitempty"`
+	Reason    string     `json:"reason,omitempty"`
+}
+
+// ReleaseDecisionResponse confirms one recorded decision.
+type ReleaseDecisionResponse struct {
+	Protocol int         `json:"protocol"`
+	Release  ReleaseView `json:"release"`
+}
+
+// ReleaseListResponse is the body of GET /api/v1/admin/releases.
+type ReleaseListResponse struct {
+	Protocol int           `json:"protocol"`
+	Releases []ReleaseView `json:"releases"`
 }
 
 // SyncLimits tells the agent how to pace the next sync.

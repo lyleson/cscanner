@@ -462,6 +462,48 @@ func TestCheckRefusesTamperedTarget(t *testing.T) {
 	codeIs(t, err, CodeVerify)
 }
 
+// The management server's approval is a restriction: a verified target that is
+// not exactly the approved release is refused before it is downloaded, so an
+// operator can hold an update back.
+func TestCheckRefusesAReleaseTheServerHasNotApproved(t *testing.T) {
+	r := newRepo(t)
+	c := clientFor(t, r, "0.1.0")
+
+	_, err := c.CheckApproved(context.Background(), &Approval{
+		Version: "0.3.0", SHA256: sha256Hex([]byte("another release")), Length: 14,
+	})
+	codeIs(t, err, CodeNotApproved)
+	if n := r.downloads.Load(); n != 0 {
+		t.Errorf("an unapproved target was downloaded %d times", n)
+	}
+
+	// The approved release itself still goes through verification and staging.
+	staged, err := c.CheckApproved(context.Background(), &Approval{
+		Version: "0.2.0", SHA256: sha256Hex(r.targetBody), Length: int64(len(r.targetBody)),
+	})
+	if err != nil {
+		t.Fatalf("CheckApproved of the approved release: %v", err)
+	}
+	if staged == nil || staged.Version != "0.2.0" {
+		t.Fatalf("staged = %+v, want the approved release", staged)
+	}
+}
+
+// Approval names the artifact by hash as well as by version, so a package that
+// carries the approved version string but different bytes is refused.
+func TestCheckRefusesAnApprovalWithAnotherHash(t *testing.T) {
+	r := newRepo(t)
+	c := clientFor(t, r, "0.1.0")
+
+	_, err := c.CheckApproved(context.Background(), &Approval{
+		Version: "0.2.0", SHA256: sha256Hex([]byte("substituted package")), Length: int64(len(r.targetBody)),
+	})
+	codeIs(t, err, CodeNotApproved)
+	if n := r.downloads.Load(); n != 0 {
+		t.Errorf("a target with the wrong hash was downloaded %d times", n)
+	}
+}
+
 func TestCheckRefusesAnotherPlatform(t *testing.T) {
 	r := newRepo(t)
 	r.targetOS = "plan9"
