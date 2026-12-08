@@ -11,12 +11,13 @@ import (
 )
 
 // Verification work is bounded, because a request pays for it and the console is
-// several requests.
+// several requests. The bounds are also what makes guessing slow.
 //
 // PBKDF2 at DefaultIterations is deliberately expensive, and every request that
 // carries operator credentials would otherwise hash again: a browser re-sends its
-// Basic credentials on every navigation, and a fleet view is not one read. Two
-// limits keep that from being a lever on the server's CPU.
+// Basic credentials on every navigation, and a fleet view is not one read. Three
+// limits keep that from being either a lever on the server's CPU or a free
+// password oracle.
 //
 //   - Only one verification hashes at a time. A request that cannot start within
 //     VerifyWait is refused with ErrBusy instead of queueing behind an unbounded
@@ -26,12 +27,18 @@ import (
 //     HMAC-SHA256 of the user name and password under a per-process random key.
 //     The password itself is not kept, and the digest cannot be turned back into
 //     one without that key.
+//   - Failures are counted against both the attempted account and the source the
+//     request came from. At FailureLimit consecutive failures the key is locked
+//     out: further attempts are refused with a LockoutError before any password
+//     is hashed, for a cooldown that starts at LockoutBase, doubles with each
+//     further failure and is capped at LockoutMax. A success clears both counts,
+//     and an attempt made during a cooldown does not extend it, so the limit
+//     cannot be turned into a permanent denial of an account.
 //
-// Neither is an authentication bypass. The cache is process-local, expires, is
-// size-bounded and never records a failure; it is lost on restart, which is also
-// when a change to the account file takes effect. Limiting repeated failures per
-// account or source is still open (DEVELOPMENT.md §10 item 3); these bounds cap
-// the work one request can cause, they do not stop a client from trying again.
+// None of these is an authentication bypass. The cache is process-local, expires,
+// is size-bounded and never records a failure; the counters are process-local,
+// size-bounded, evicted least-recently-used and lost on restart, which is also
+// when a change to the account file takes effect.
 const (
 	// VerifyTTL is how long a successful verification is reused.
 	VerifyTTL = 60 * time.Second
@@ -39,6 +46,19 @@ const (
 	VerifyCacheSize = 128
 	// VerifyWait bounds how long a request waits for the hashing slot.
 	VerifyWait = 2 * time.Second
+
+	// FailureLimit is how many consecutive failed verifications a key may
+	// accumulate before it is locked out.
+	FailureLimit = 5
+	// LockoutBase is the cooldown after the FailureLimit-th consecutive failure.
+	LockoutBase = 30 * time.Second
+	// LockoutMax caps the cooldown, so a lockout always ends on its own.
+	LockoutMax = 5 * time.Minute
+	// FailureIdle is how long an unchanged failure count is kept. Past it the
+	// count starts again, so a forgotten typo does not add up over a week.
+	FailureIdle = 15 * time.Minute
+	// FailureKeys bounds how many accounts and sources are counted at once.
+	FailureKeys = 1024
 )
 
 // ErrBusy reports that a verification was already running and the request did
@@ -46,38 +66,83 @@ const (
 // the work, never a decision about the credentials.
 var ErrBusy = errors.New("another operator password is being verified")
 
+// LockoutError reports that an attempt was refused without hashing a password,
+// because the attempted account or the source had failed to sign in too often.
+type LockoutError struct {
+	// Retry is how long the refusal lasts.
+	Retry time.Duration
+	// Started is true when this attempt is the one that reached the failure
+	// limit. A caller records that transition once instead of recording every
+	// probe made during the cooldown.
+	Started bool
+	// BySource is true when the source's failures caused the refusal, and false
+	// when the account's did.
+	BySource bool
+}
+
+func (e *LockoutError) Error() string {
+	return "too many failed sign-ins; retry in " + e.Retry.Round(time.Second).String()
+}
+
+// attempts is one key's consecutive-failure state.
+type attempts struct {
+	fails int
+	last  time.Time
+	until time.Time
+}
+
+// Table key kinds. They are mixed into the HMAC so a user name cannot collide
+// with a source address or with a cached credential.
+const (
+	keyCredentials byte = 'c'
+	keyAccount     byte = 'u'
+	keySource      byte = 's'
+)
+
 // Verifier verifies operator credentials against a Set under those bounds. It is
 // safe for concurrent use, and every server that holds operator accounts uses
-// exactly one, so the bound is process-wide.
+// exactly one, so the bounds are process-wide.
 type Verifier struct {
 	set  *Set
 	slot chan struct{}
 
 	mu    sync.Mutex
 	cache map[[32]byte]time.Time
+	lock  map[[32]byte]*attempts
 	key   [32]byte
 
-	ttl  time.Duration
-	size int
-	wait time.Duration
-	now  func() time.Time
+	ttl   time.Duration
+	size  int
+	wait  time.Duration
+	limit int
+	base  time.Duration
+	max   time.Duration
+	idle  time.Duration
+	keys  int
+	now   func() time.Time
 }
 
-// NewVerifier returns a verifier for set. The cache key is generated per process
-// and never leaves memory, so a digest in the cache is not one an attacker could
-// precompute against other servers.
+// NewVerifier returns a verifier for set. The cache and counter keys are
+// generated per process and never leave memory, so a digest in either table is
+// not one an attacker could precompute against other servers.
 func NewVerifier(set *Set) *Verifier {
 	v := &Verifier{
 		set:   set,
 		slot:  make(chan struct{}, 1),
 		cache: make(map[[32]byte]time.Time),
+		lock:  make(map[[32]byte]*attempts),
 		ttl:   VerifyTTL,
 		size:  VerifyCacheSize,
 		wait:  VerifyWait,
+		limit: FailureLimit,
+		base:  LockoutBase,
+		max:   LockoutMax,
+		idle:  FailureIdle,
+		keys:  FailureKeys,
 		now:   time.Now,
 	}
 	if _, err := rand.Read(v.key[:]); err != nil {
-		panic("accounts: generating the verification cache key: " + err.Error())
+		panic("accounts: generating the verification key: " + err.Error())
 	}
 	return v
 }
@@ -85,46 +150,202 @@ func NewVerifier(set *Set) *Verifier {
 // Authenticate returns the account these credentials name.
 //
 // A wrong password and an unknown user name both return false and cost the same
-// hashing work (Set.Verify). ErrBusy means the work was not done at all because
-// another verification held the slot for longer than the wait limit, and the
-// caller must not treat it as a credential decision.
-func (v *Verifier) Authenticate(username, password string) (Account, bool, error) {
+// hashing work (Set.Verify). source is the peer address the request came from;
+// an empty one is counted against the account only.
+//
+// ErrBusy means the work was not done at all because another verification held
+// the slot for longer than the wait limit. A *LockoutError means the attempt was
+// refused because too many sign-ins from this account or source had already
+// failed. Neither is a credential decision: only a false with a nil error says
+// the password was checked and did not match.
+func (v *Verifier) Authenticate(source, username, password string) (Account, bool, error) {
 	username = strings.TrimSpace(username)
-	key := v.cacheKey(username, password)
-	if v.cached(key) {
+	source = strings.TrimSpace(source)
+	ckey := v.cacheKey(username, password)
+	akey := v.failureKey(keyAccount, username)
+	haveSource := source != ""
+	var skey [32]byte
+	if haveSource {
+		skey = v.failureKey(keySource, source)
+	}
+
+	// A key in cooldown is answered before any hashing and before the cache:
+	// while an account or a source is locked out nothing is accepted, so the
+	// limit cannot be walked around with a credential used a moment earlier.
+	if retry, bySource := v.lockedOut(akey, skey, haveSource); retry > 0 {
+		return Account{}, false, &LockoutError{Retry: retry, BySource: bySource}
+	}
+
+	if v.cached(ckey) {
 		// The account is looked up again rather than cached, so what a caller acts
 		// on is always what the loaded account set says.
 		acct, ok := v.set.Lookup(username)
 		if ok {
+			v.clearFailures(akey, skey, haveSource)
 			return acct, true, nil
 		}
-		v.forget(key)
+		v.forget(ckey)
 	}
 
 	timer := time.NewTimer(v.wait)
 	defer timer.Stop()
 	select {
 	case v.slot <- struct{}{}:
-		acct, ok := v.set.Verify(username, password)
-		<-v.slot
-		if !ok {
-			return Account{}, false, nil
-		}
-		v.remember(key)
-		return acct, true, nil
 	case <-timer.C:
 		return Account{}, false, ErrBusy
 	}
+	// The slot is given back on every path out of this function, including a
+	// panic while hashing: one leaked slot would leave the server unable to
+	// verify anyone.
+	defer func() { <-v.slot }()
+
+	acct, ok := v.set.Verify(username, password)
+	if !ok {
+		retry, bySource := v.recordFailure(akey, skey, haveSource)
+		if retry <= 0 {
+			return Account{}, false, nil
+		}
+		return Account{}, false, &LockoutError{Retry: retry, Started: true, BySource: bySource}
+	}
+	v.remember(ckey)
+	v.clearFailures(akey, skey, haveSource)
+	return acct, true, nil
+}
+
+// lockedOut reports how long either key is locked out for, and which one.
+func (v *Verifier) lockedOut(akey, skey [32]byte, haveSource bool) (time.Duration, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	now := v.now()
+	var retry time.Duration
+	var bySource bool
+	if a, ok := v.lock[akey]; ok && now.Before(a.until) {
+		retry = a.until.Sub(now)
+	}
+	if haveSource {
+		if s, ok := v.lock[skey]; ok && now.Before(s.until) {
+			if d := s.until.Sub(now); d > retry {
+				retry, bySource = d, true
+			}
+		}
+	}
+	return retry, bySource
+}
+
+// recordFailure counts a refusal against both keys and reports the cooldown this
+// failure started, if it reached the limit. Zero means the attempt is answered
+// as refused credentials and nothing is locked yet.
+func (v *Verifier) recordFailure(akey, skey [32]byte, haveSource bool) (time.Duration, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	now := v.now()
+	var retry time.Duration
+	var bySource bool
+	if until := v.bump(akey, now); until.After(now) {
+		retry = until.Sub(now)
+	}
+	if haveSource {
+		if until := v.bump(skey, now); until.After(now) {
+			if d := until.Sub(now); d > retry {
+				retry, bySource = d, true
+			}
+		}
+	}
+	// Any cooldown that ends in the future was started by this failure: a key
+	// already in cooldown is refused before its password is hashed, so it never
+	// reaches this function.
+	return retry, bySource
+}
+
+// bump records one failure for key and returns the end of its cooldown, or the
+// zero time while it is still under the limit.
+func (v *Verifier) bump(key [32]byte, now time.Time) time.Time {
+	a, ok := v.lock[key]
+	if !ok {
+		v.evict(now)
+		a = &attempts{}
+		v.lock[key] = a
+	}
+	if now.Sub(a.last) > v.idle {
+		// The count is stale: a failure a quarter of an hour ago is not part of
+		// this run of guesses.
+		a.fails, a.until = 0, time.Time{}
+	}
+	a.fails++
+	a.last = now
+	if a.fails < v.limit {
+		return time.Time{}
+	}
+	cool := v.base
+	for i := v.limit; i < a.fails && cool < v.max; i++ {
+		cool *= 2
+	}
+	if cool > v.max {
+		cool = v.max
+	}
+	a.until = now.Add(cool)
+	return a.until
+}
+
+// clearFailures forgets the counts for a key that just signed in correctly.
+func (v *Verifier) clearFailures(akey, skey [32]byte, haveSource bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	delete(v.lock, akey)
+	if haveSource {
+		delete(v.lock, skey)
+	}
+}
+
+// evict keeps the failure table bounded: entries whose count has gone stale go
+// first, and if it is still full the least recently failed key is dropped. Losing
+// an entry only loses its count or its cooldown, so the cost of the bound is at
+// worst an older lockout — which takes the serialised hashing slot to reach.
+func (v *Verifier) evict(now time.Time) {
+	if len(v.lock) < v.keys {
+		return
+	}
+	for k, a := range v.lock {
+		if !now.Before(a.until) && now.Sub(a.last) > v.idle {
+			delete(v.lock, k)
+		}
+	}
+	if len(v.lock) < v.keys {
+		return
+	}
+	var oldest [32]byte
+	var oldestAt time.Time
+	first := true
+	for k, a := range v.lock {
+		if first || a.last.Before(oldestAt) {
+			oldest, oldestAt, first = k, a.last, false
+		}
+	}
+	delete(v.lock, oldest)
 }
 
 // cacheKey digests the credentials the cache is keyed on. HMAC rather than a
 // bare hash so the stored digest is not a password verifier by itself, and the
 // separator keeps two different pairs from colliding by concatenation.
 func (v *Verifier) cacheKey(username, password string) [32]byte {
+	return v.digest(keyCredentials, username, password)
+}
+
+// failureKey digests one counted key, so the table holds no user name or address
+// and every entry is one fixed-size value.
+func (v *Verifier) failureKey(kind byte, name string) [32]byte {
+	return v.digest(kind, name)
+}
+
+func (v *Verifier) digest(kind byte, parts ...string) [32]byte {
 	mac := hmac.New(sha256.New, v.key[:])
-	mac.Write([]byte(username))
-	mac.Write([]byte{0})
-	mac.Write([]byte(password))
+	mac.Write([]byte{kind})
+	for i, p := range parts {
+		if i > 0 {
+			mac.Write([]byte{0})
+		}
+		mac.Write([]byte(p))
+	}
 	var out [32]byte
 	copy(out[:], mac.Sum(nil))
 	return out

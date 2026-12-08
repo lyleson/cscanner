@@ -2,8 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
+	"math"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"cscanner/internal/accounts"
 	"cscanner/internal/audit"
@@ -20,11 +25,32 @@ import (
 //
 // There is no session cookie and the console and device view are GET-only, so
 // there is nothing to steal outside the request and no CSRF surface. Verification
-// is bounded for the whole process (accounts.Verifier), and a read is not an
-// event: refused credentials and every administrative decision are written to the
-// append-only audit trail (internal/audit) naming the account that made them,
-// which is what the shared operator token could not do.
+// is bounded for the whole process (accounts.Verifier), failures are counted per
+// attempted account and per peer address and lock the key out for a capped
+// cooldown, and a read is not an event: refused credentials and every
+// administrative decision are written to the append-only audit trail
+// (internal/audit) naming the account that made them, which is what the shared
+// operator token could not do.
 type operatorKey struct{}
+
+// operatorVerifier is the credential check the operator routes need. The
+// implementation is accounts.Verifier; the interface is what lets a test pin the
+// answer of a busy server without holding the real hashing slot for two seconds.
+type operatorVerifier interface {
+	Authenticate(source, username, password string) (accounts.Account, bool, error)
+}
+
+// operatorSource is what the failure counter is keyed on: the address the
+// connection came from. It is deliberately not X-Forwarded-For or any other
+// header, because a header would let a client choose its own bucket and walk
+// around the per-source limit.
+func operatorSource(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
 
 // operatorFrom returns the account that authenticated this request.
 func operatorFrom(ctx context.Context) (accounts.Account, bool) {
@@ -51,10 +77,31 @@ func (s *Server) withOperatorAuth(next http.Handler) http.Handler {
 			s.challengeOperator(w, r)
 			return
 		}
-		acct, ok, err := s.verifier.Authenticate(username, password)
+		acct, ok, err := s.verifier.Authenticate(operatorSource(r), username, password)
 		if err != nil {
+			var lock *accounts.LockoutError
+			if errors.As(err, &lock) {
+				// The attempt was refused without hashing anything because this
+				// account or this address had already failed too often. Only the
+				// failure that starts a cooldown is recorded: a probe during it says
+				// nothing the first record does not, and recording every one would
+				// let a refused client fill the trail.
+				if lock.Started {
+					s.appendAudit(w, r, audit.Event{
+						Actor:   strings.TrimSpace(username),
+						Action:  audit.ActionAuthLocked,
+						Outcome: audit.OutcomeRefused,
+						Detail:  lockoutDetail(lock),
+					})
+				}
+				s.log.Warn("operator authentication locked out",
+					"path", r.URL.Path, "remote", r.RemoteAddr, "retry", lock.Retry)
+				operatorThrottled(w, r, lock.Retry)
+				return
+			}
 			// The work was not done: another verification held the only hashing
-			// slot. Nothing was checked, so nothing is recorded.
+			// slot. Nothing was checked, so nothing is recorded and nothing is
+			// counted as a failure.
 			s.log.Warn("operator verification busy", "path", r.URL.Path, "remote", r.RemoteAddr)
 			operatorBusy(w, r)
 			return
@@ -114,6 +161,38 @@ func operatorBusy(w http.ResponseWriter, r *http.Request) {
 	}
 	writeError(w, http.StatusServiceUnavailable, protocol.CodeBusy,
 		"the server is verifying another operator credential; retry shortly")
+}
+
+// lockoutDetail names what was locked out, for the audit record.
+func lockoutDetail(lock *accounts.LockoutError) string {
+	what := "this account"
+	if lock.BySource {
+		what = "this address"
+	}
+	return "too many failed sign-ins for " + what + "; refused for " +
+		lock.Retry.Round(time.Second).String()
+}
+
+// operatorThrottled answers a sign-in refused because that account or address had
+// already failed too often. Like the busy answer it carries no fleet data, but it
+// carries 429 and the cooldown, and the record that names the lockout was written
+// when it started.
+func operatorThrottled(w http.ResponseWriter, r *http.Request, retry time.Duration) {
+	seconds := int(math.Ceil(retry.Seconds()))
+	if seconds < 1 {
+		seconds = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.URL.Path == "/" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte("too many failed sign-ins; retry in " + strconv.Itoa(seconds) + " seconds\n"))
+		return
+	}
+	writeError(w, http.StatusTooManyRequests, protocol.CodeRateLimited,
+		"too many failed sign-ins for this account or address; retry shortly")
 }
 
 // requireAdmin returns the authenticated account when it may perform an

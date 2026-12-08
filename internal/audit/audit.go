@@ -33,6 +33,11 @@ const (
 	// refused, or could not check at all. The attempted user name is recorded;
 	// the password never is.
 	ActionAuthRefused = "auth.refused"
+	// ActionAuthLocked is the moment an account or a peer address reached the
+	// sign-in failure limit and was locked out. Attempts refused while that
+	// cooldown holds are logged, not recorded: one record marks the decision, and
+	// a flood of probes cannot fill the trail.
+	ActionAuthLocked = "auth.locked"
 	// ActionDeviceRevoke is a device identity being revoked.
 	ActionDeviceRevoke = "device.revoke"
 	// ActionJobAssign is work being assigned to a device.

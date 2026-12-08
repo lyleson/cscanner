@@ -73,6 +73,14 @@ func viewerAuth() map[string]string {
 // operator decides the fleet view should not be open even there.
 func newOperatorServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
+	srv, _, path := newOperatorServerWith(t)
+	return srv, path
+}
+
+// newOperatorServerWith is newOperatorServer and the *Server, so a test can
+// replace the credential check it holds.
+func newOperatorServerWith(t *testing.T) (*httptest.Server, *Server, string) {
+	t.Helper()
 	log, path := testAuditLog(t)
 	s, err := New(Config{
 		Addr:     "127.0.0.1:0",
@@ -85,7 +93,7 @@ func newOperatorServer(t *testing.T) (*httptest.Server, string) {
 	}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-	return srv, path
+	return srv, s, path
 }
 
 func getWith(t *testing.T, srv *httptest.Server, path string, headers map[string]string) (*http.Response, []byte) {
@@ -299,6 +307,100 @@ func TestBusyOperatorAnswer(t *testing.T) {
 		if strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
 			assertErrorCode(t, rec.Body.Bytes(), protocol.CodeBusy)
 		}
+	}
+}
+
+// busyVerifier answers every verification the way the bounded verifier does while
+// its only hashing slot is in use. It is how a server test reaches that answer
+// deterministically: the real slot is free again at most two seconds after a
+// request starts, which is too short to hold from outside.
+type busyVerifier struct{}
+
+func (busyVerifier) Authenticate(source, username, password string) (accounts.Account, bool, error) {
+	return accounts.Account{}, false, accounts.ErrBusy
+}
+
+// A server that could not verify anything refuses even a correct password, with
+// the busy answer, and writes no audit record: no credential was checked, so
+// there is no decision to attribute and no failure to count.
+func TestBusyServerRefusesCorrectCredentialsAndWritesNoRecord(t *testing.T) {
+	srv, s, path := newOperatorServerWith(t)
+	s.verifier = busyVerifier{}
+
+	for _, target := range []struct {
+		path    string
+		headers map[string]string
+	}{
+		{"/api/v1/devices", adminAuth()},
+		{"/", adminAuth()},
+	} {
+		resp, body := getWith(t, srv, target.path, target.headers)
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("%s: status = %d, want 503; body: %s", target.path, resp.StatusCode, body)
+		}
+		if got := resp.Header.Get("Retry-After"); got == "" {
+			t.Errorf("%s: no Retry-After header", target.path)
+		}
+		if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control = %q, want no-store", target.path, got)
+		}
+		if strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+			assertErrorCode(t, body, protocol.CodeBusy)
+		}
+	}
+
+	if records := readTrail(t, path); len(records) != 0 {
+		t.Fatalf("a busy server wrote %d audit records for correct credentials: %+v", len(records), records)
+	}
+}
+
+// Repeated failures lock the account and the address out: the attempt that
+// reaches the limit starts a cooldown that is recorded once, and from then on even
+// the right password is refused with 429 until it ends. The trail grows by one
+// record per refusal plus one for the lockout, not one per probe.
+func TestRepeatedSignInFailuresLockTheAccountOut(t *testing.T) {
+	srv, path := newOperatorServer(t)
+	wrong := map[string]string{
+		"Authorization": basicAuth(testAdminUser, "not-the-admin-password"),
+	}
+
+	for i := 0; i < accounts.FailureLimit; i++ {
+		resp, body := getWith(t, srv, "/api/v1/devices", wrong)
+		want := http.StatusUnauthorized
+		if i == accounts.FailureLimit-1 {
+			want = http.StatusTooManyRequests
+		}
+		if resp.StatusCode != want {
+			t.Fatalf("failure %d: status = %d, want %d; body: %s", i+1, resp.StatusCode, want, body)
+		}
+	}
+
+	resp, body := getWith(t, srv, "/api/v1/devices", adminAuth())
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("the correct password during the cooldown: status = %d, want 429; body: %s", resp.StatusCode, body)
+	}
+	assertErrorCode(t, body, protocol.CodeRateLimited)
+	if got := resp.Header.Get("Retry-After"); got == "" {
+		t.Error("the refused sign-in carries no Retry-After header")
+	}
+
+	records := readTrail(t, path)
+	if len(records) != accounts.FailureLimit {
+		t.Fatalf("trail has %d records, want %d (one per refusal and one for the lockout): %+v",
+			len(records), accounts.FailureLimit, records)
+	}
+	if _, ok := findRecord(records, testAdminUser, audit.ActionAuthRefused, audit.OutcomeRefused); !ok {
+		t.Errorf("no auth.refused record for %s: %+v", testAdminUser, records)
+	}
+	locked, ok := findRecord(records, testAdminUser, audit.ActionAuthLocked, audit.OutcomeRefused)
+	if !ok {
+		t.Fatalf("no auth.locked record for %s: %+v", testAdminUser, records)
+	}
+	if locked.Role != "" {
+		t.Errorf("a lockout record named a role: %+v", locked)
+	}
+	if locked.Remote == "" {
+		t.Errorf("the lockout record names no remote address: %+v", locked)
 	}
 }
 

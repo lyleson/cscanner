@@ -51,8 +51,9 @@ type Config struct {
 	// (operator.go). nil means the documented local mode: the fleet view is
 	// open, which is why a non-loopback bind also requires accounts.
 	Accounts *accounts.Set
-	// Audit receives the append-only record of every operator authentication and
-	// administrative action. It is required whenever Accounts is set.
+	// Audit receives the append-only record of every refused operator
+	// authentication, every lockout and every administrative decision. It is
+	// required whenever Accounts is set.
 	Audit *audit.Log
 	// PolicyPublicKey is the PEM public half of the policy signing key. It is
 	// returned at enrollment so the agent can pin it and verify every policy
@@ -77,7 +78,7 @@ type Server struct {
 	catalogue *patch.Catalogue
 	enroll    *Enrollment
 	accounts  *accounts.Set
-	verifier  *accounts.Verifier
+	verifier  operatorVerifier
 	audit     *audit.Log
 	policyKey string
 	replay    *replayCache

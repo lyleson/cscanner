@@ -142,8 +142,9 @@ docker run -d --name cscanner-server -p 8443:8443 \
   `/data/audit/audit.jsonl`, inside the data directory and therefore part of the backup; a
   successful read of the fleet is not recorded. Password verification is bounded — one hash at
   a time, a two-second wait before `503 busy` with `Retry-After`, and a minute of reuse per
-  success — but nothing throttles repeated failures yet, so publish 8443 to the management
-  network only ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10).
+  success — and repeated failures lock that account and address out with `429 rate_limited` for
+  a cooldown capped at five minutes. Publish 8443 to the management network only
+  ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10).
 
 ## 3. Update origin
 

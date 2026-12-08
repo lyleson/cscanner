@@ -101,11 +101,24 @@ that an action record does not. The read routes are GET-only and no session cook
 there is no cookie to steal (row 1) and no mutating request to forge (row 2); a token in a URL
 or cookie is not part of the design. The hashing work one request can cause is bounded: one
 verification runs at a time process-wide, a request waits at most two seconds before `503
-busy`, and a success is reused for sixty seconds. What remains open is row 5: failures are
-audited and passwords have a 16-character minimum and a 600000-iteration hash, but nothing
-counts failures per account or source, rate-limits, backs off or locks an account, so the
-control against guessing is the password and hash cost alone — a client that keeps sending
-can also hold the hashing slot and make the console answer 503 (`DEVELOPMENT.md` §10 item 3).
+busy`, and a success is reused for sixty seconds.
+
+Row 5 is covered as well: failures are counted per attempted account and per peer address, and
+at five consecutive failures the key is locked out with a cooldown of thirty seconds that
+doubles per further failure and stops at five minutes. A locked key is refused `429
+rate_limited` with `Retry-After` before any password is hashed, even when the password is
+correct; a success clears both counts, and an attempt made during a cooldown does not extend
+it, so a lockout always ends on its own. The failure that starts a cooldown is one audit record
+(`auth.locked`); the probes refused while it holds are logged but not recorded, so a refused
+client cannot grow the trail at network speed (row 6). The counters are in memory, bounded and
+evicted least-recently-used, so they are lost on restart and an attacker able to make very many
+distinct attempts could evict an older lockout. Three residual costs are named rather than
+hidden: a client that keeps the hashing slot busy still makes the console answer `503` until it
+stops (that attempt is not counted, because nothing was checked); anyone who knows a user name
+can delay that account by up to five minutes at a time; and behind a reverse proxy every
+operator shares the proxy's peer address, so the per-source counter covers the proxy rather
+than the client — forwarded headers are deliberately not trusted, because a client could then
+choose its own bucket.
 Console XSS is constrained by the escaping and CSP of the served page (row 4), not by an
 import-time sanitiser.
 

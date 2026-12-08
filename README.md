@@ -128,7 +128,9 @@ Implemented today:
   `-users-file`, presented as HTTP Basic credentials (a browser prompts, a script passes
   `-u`). Accounts carry an `admin` or `viewer` role; a refused sign-in and every
   administrative action are appended to `audit/audit.jsonl` in the data directory, and
-  password hashing is bounded so a flood of requests cannot occupy every core.
+  password hashing is bounded so a flood of requests cannot occupy every core. Repeated
+  failures lock the account and the peer address out for a cooldown that starts at thirty
+  seconds and doubles to a five-minute cap.
 - Agent: persisted identity, Windows inventory (OS build identity plus installed
   software) and patch state (Windows Update Agent search for applicable-and-missing
   updates, the servicing stack's installed-update list, pending reboot). A failed
@@ -188,9 +190,7 @@ Implemented today:
 Not implemented yet, and deliberately not faked: release approval and rollout orchestration
 (the agent verifies a repository it is pointed at, but the server cannot approve, schedule or
 report a rollout), job expiry/cancellation, catalogue import tooling (the catalogue is a JSON
-file the operator maintains), throttling and lockout for repeated operator sign-in failures
-(each verification is bounded and failures are audited, but nothing counts attempts per
-account or source), and MSIX
+file the operator maintains), and MSIX
 packaging (an MSIX service cannot carry the SCM recovery actions and its immutable install
 path defeats in-place update — see [`DEVELOPMENT.md`](DEVELOPMENT.md) §10). CScanner assesses
 and coordinates; the agent updates only its own verified binary.
@@ -223,7 +223,7 @@ be open; `-allow-unauthenticated-nonloopback` accepts that exposure explicitly. 
 console and `GET /api/v1/devices` require an operator account and agent sync requires mutual
 TLS and a signed envelope. Accounts are per-operator and carry a role, so see
 [`SECURITY.md`](SECURITY.md) §3 for what is still missing before exposing it: password hashing
-is bounded, but nothing throttles repeated sign-in failures yet.
+is bounded and repeated failures are locked out, but authorization is still just the two roles.
 
 A patch catalogue is optional: pass `-catalogue <file>` to load one. Its shape is the
 `patch_entry` and `os_release_baseline` entities of [`ARCHITECTURE.md`](ARCHITECTURE.md)

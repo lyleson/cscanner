@@ -36,6 +36,13 @@ product is tagged, its entries move under that version.
 - Bounded operator password verification: one PBKDF2 at a time per process, a two-second wait
   before `503 busy` with `Retry-After` instead of an unbounded queue, and a sixty-second reuse
   of a successful verification keyed by an HMAC of the credentials rather than the password.
+- Sign-in failure counting and lockout: consecutive failures are counted per attempted account
+  and per peer address, five of them lock the key out, and the cooldown starts at thirty
+  seconds, doubles with each further failure and is capped at five minutes. A locked key is
+  answered `429 rate_limited` with `Retry-After` before any password is hashed, even when the
+  password is correct; a success clears both counts, an attempt during a cooldown does not
+  extend it, and the failure that starts a lockout is one `auth.locked` record rather than one
+  per probe.
 - Backup and restore of the whole data directory as one archive, refusing links, escaping
   paths, unsupported schema versions, a populated target, and a destination inside the
   directory being archived.

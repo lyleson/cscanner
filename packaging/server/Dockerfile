@@ -12,8 +12,10 @@
 # without those files the server exits instead of serving an unauthenticated
 # non-loopback listener (cmd/cscanner-server/main.go). Each account has its own password
 # hash and role, and every sign-in and administrative action is appended to
-# /data/audit/audit.jsonl. Nothing throttles repeated sign-in failures yet
-# (DEVELOPMENT.md section 10), so publish the port to the management network only.
+# /data/audit/audit.jsonl. Repeated sign-in failures lock the account and the peer
+# address out for a cooldown capped at five minutes, which slows guessing but is
+# not a substitute for a strong password, so publish the port to the management
+# network only.
 # syntax=docker/dockerfile:1
 
 FROM golang:1.22-bookworm AS build

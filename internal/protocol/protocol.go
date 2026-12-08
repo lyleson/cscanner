@@ -59,7 +59,12 @@ const (
 	// because the server's bounded password verification was already in use; it
 	// carries 503 and Retry-After. No credential was checked for that request,
 	// so it is neither an unauthorized nor a forbidden answer.
-	CodeBusy          = "busy"
+	CodeBusy = "busy"
+	// CodeRateLimited answers an operator request refused because that account
+	// or peer address has failed to sign in too often; it carries 429 and
+	// Retry-After. No password was hashed for that request either, so it is not
+	// a credential decision.
+	CodeRateLimited   = "rate_limited"
 	CodeUnknownDevice = "unknown_device"
 
 	// Policy and jobs (AGENT_SPEC.md §8, §10). An agent rejects a policy it

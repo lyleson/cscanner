@@ -149,10 +149,16 @@ the other.
   Verification is bounded for the whole process: one PBKDF2 runs at a time, a request that
   cannot start one within two seconds is answered `503 busy` with `Retry-After` instead of
   being queued behind an unbounded backlog, and a successful verification is reused for sixty
-  seconds so a browser's repeated reads do not re-hash.
+  seconds so a browser's repeated reads do not re-hash. Failures are counted per attempted
+  account and per peer address: the fifth consecutive one starts a cooldown of thirty seconds
+  that doubles with each further failure to a five-minute cap, during which that account or
+  address is answered `429 rate_limited` without hashing anything, even with the right
+  password. A success clears both counts, an attempt during a cooldown does not extend it, and
+  the counters are a bounded in-memory table, so the limit cannot become a permanent lockout.
 - `audit`: a refused operator authentication and every administrative decision is appended to
   `<data-dir>/audit/audit.jsonl` with the account, role, target, outcome, remote address and
-  request id. A successful read of the fleet is not a record, so the console does not write to
+  request id. A lockout is one record when it starts (`auth.locked`), not one per probe made
+  while it holds: the probes are logged, so a refused client cannot fill the trail. A successful read of the fleet is not a record, so the console does not write to
   the file or flush it per page view; the records an investigation needs name the account that
   acted. Records are one JSON object per line written with `O_APPEND` and flushed before the
   call returns; the file only grows, and an action the trail cannot record is refused before
@@ -222,9 +228,7 @@ the other.
   ledger, reported items and derived findings. Every other package depends on
   `internal/store`'s interface, not on its format, so a shared-database implementation can
   replace it.
-- Not implemented: sign-in throttling or lockout (verification concurrency and reuse are
-  bounded, but failures are not counted per account or source), per-object authorization
-  beyond the `admin`/`viewer` roles, `rollout`
+- Not implemented: per-object authorization beyond the `admin`/`viewer` roles, `rollout`
   (including release approval for agent updates), `notify`, job expiry/cancellation,
   catalogue import tooling (§6.1.1 leaves import to the operator for now), and the agent's
   diagnostics/health surface. A non-loopback bind requires both enrollment and operator

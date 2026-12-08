@@ -105,10 +105,19 @@ These are permanent requirements from the project's architectural mandates.
   runs per process at a time, a request that cannot start one within two seconds is answered
   `503 busy` with `Retry-After` rather than queued, and a successful verification is reused
   for sixty seconds, keyed by an HMAC of the credentials under a per-process key and never by
-  the password itself. A client that keeps the slot busy can therefore make the console
-  answer 503 until it stops. What is not implemented yet: counting failures per account or
-  source, throttling or lockout on repeated failures, and authorization finer than the two
-  roles.
+  the password itself. Failures are counted per attempted account and per peer address (the
+  connection's own address, never a forwarded header): the fifth consecutive failure starts a
+  cooldown of thirty seconds that doubles with each further failure to a cap of five minutes,
+  during which that account or address is answered `429 rate_limited` with `Retry-After`
+  before any password is hashed, even when the password is right. A success clears both counts,
+  an attempt made during a cooldown does not extend it, and the counter table is bounded and
+  evicted least-recently-used, so guessing is slow and the control cannot become a permanent
+  lockout. Two costs are accepted: a client that keeps the hashing slot busy can still make
+  the console answer `503` (that attempt is not counted, because nothing was checked), and
+  anyone who knows a user name can delay that account by up to five minutes at a time. What is
+  not implemented yet: authorization finer than the two roles, and a per-source limit that
+  understands a reverse proxy — behind one, every operator appears to come from the proxy's
+  address and shares a single bucket.
 - All security-relevant decisions are written to an append-only audit log:
   `<data-dir>/audit/audit.jsonl`, one JSON object per line, appended with `O_APPEND` and
   flushed before the request completes. It records the account, role, action, target,
