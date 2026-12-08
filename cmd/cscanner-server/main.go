@@ -5,10 +5,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -18,6 +21,8 @@ import (
 	"syscall"
 	"time"
 
+	"cscanner/internal/accounts"
+	"cscanner/internal/audit"
 	"cscanner/internal/buildinfo"
 	"cscanner/internal/enroll"
 	"cscanner/internal/patch"
@@ -41,8 +46,10 @@ func run() error {
 		dataDir     = flag.String("data-dir", "cscanner-data", "directory holding the persistent state document")
 		catPath     = flag.String("catalogue", "", "path to the patch catalogue JSON (ARCHITECTURE.md §6.1); examples/catalogue.json shows the format and empty means devices report a catalogue_gap")
 		policyPath  = flag.String("policy", "", "path to a policy document JSON (AGENT_SPEC.md §8); it is signed and served, and its revision must increase on every change")
-		enrollFile  = flag.String("enroll-token-file", "", "path to a JSON file of single-use enrollment tokens; enables enrollment, mutual TLS and signed requests, and requires -admin-token-file")
-		adminFile   = flag.String("admin-token-file", "", "path to a file holding the operator token that closes the console and authorises device revocation and job assignment")
+		enrollFile  = flag.String("enroll-token-file", "", "path to a JSON file of single-use enrollment tokens; enables enrollment, mutual TLS and signed requests, and requires -users-file")
+		usersFile   = flag.String("users-file", "", "path to a JSON file of operator accounts; closes the console and authorises device revocation and job assignment, and requires -enroll-token-file")
+		addOperator = flag.String("add-operator", "", "add the operator account named here to -users-file, reading the password from stdin, and exit")
+		role        = flag.String("role", "admin", "role for -add-operator: admin or viewer")
 		tlsCert     = flag.String("tls-cert", "", "server certificate in PEM; required with enrollment when not generated for loopback development")
 		tlsKey      = flag.String("tls-key", "", "private key for -tls-cert in PEM")
 		anyIface    = flag.Bool("allow-unauthenticated-nonloopback", false, "allow binding a non-loopback address with no agent authentication")
@@ -66,6 +73,13 @@ func run() error {
 	dir, err := filepath.Abs(*dataDir)
 	if err != nil {
 		return fmt.Errorf("resolving -data-dir: %w", err)
+	}
+
+	// Adding an operator is a maintenance command like backup: it writes the
+	// account file and exits. Nothing else runs, so no server is started and no
+	// store is opened.
+	if *addOperator != "" {
+		return addOperatorAccount(*usersFile, *addOperator, accounts.Role(*role))
 	}
 
 	// Backup and restore are maintenance commands: they act on the data
@@ -110,28 +124,39 @@ func run() error {
 		return nil
 	}
 
-	// The operator token authenticates the console and the device view, and
-	// authorises revocation and job assignment. Enrollment always needs it,
+	// The operator accounts authenticate the console and the device view, and
+	// authorise revocation and job assignment by role. Enrollment always needs them,
 	// because revocation must be possible, and a non-loopback bind needs both
 	// it and enrollment: with only one of them either the fleet view or
 	// ingestion stays open to any host that can reach the port
 	// (ARCHITECTURE.md §4.4).
-	var operatorToken string
+	var operatorAccounts *accounts.Set
 	switch {
-	case *enrollFile != "" && *adminFile == "":
-		return errors.New("-enroll-token-file requires -admin-token-file: revocation must be possible")
-	case *adminFile != "" && *enrollFile == "":
-		return errors.New("-admin-token-file requires -enroll-token-file: authenticating the console while agents stay unauthenticated would leave ingestion open to any host that can reach it")
-	case *adminFile != "":
-		operatorToken, err = readSecretFile(*adminFile)
+	case *enrollFile != "" && *usersFile == "":
+		return errors.New("-enroll-token-file requires -users-file: revocation must be possible")
+	case *usersFile != "" && *enrollFile == "":
+		return errors.New("-users-file requires -enroll-token-file: authenticating the console while agents stay unauthenticated would leave ingestion open to any host that can reach it")
+	case *usersFile != "":
+		operatorAccounts, err = accounts.LoadFile(*usersFile)
 		if err != nil {
-			return fmt.Errorf("reading operator token: %w", err)
+			return fmt.Errorf("reading operator accounts %s: %w", *usersFile, err)
 		}
 	}
 
 	data, err := store.Open(dir)
 	if err != nil {
 		return fmt.Errorf("opening store: %w", err)
+	}
+
+	// The audit trail lives in the data directory, so -backup archives it with
+	// the state it describes. It is opened before anything can act on it.
+	var auditLog *audit.Log
+	if operatorAccounts != nil {
+		auditLog, err = audit.Open(filepath.Join(dir, "audit"))
+		if err != nil {
+			return fmt.Errorf("opening the audit log: %w", err)
+		}
+		defer auditLog.Close()
 	}
 
 	catalogue := patch.Empty()
@@ -193,7 +218,8 @@ func run() error {
 		TLSCertFile:     *tlsCert,
 		TLSKeyFile:      *tlsKey,
 		PolicyPublicKey: policyPublicKey,
-		OperatorToken:   operatorToken,
+		Accounts:        operatorAccounts,
+		Audit:           auditLog,
 	}
 	if *enrollFile != "" {
 		enrollment, err := newEnrollment(dir, *enrollFile)
@@ -217,20 +243,27 @@ func run() error {
 			"certificate", cfg.TLSCertFile)
 	}
 
-	// Without enrollment nothing authenticates an agent, and without an
-	// operator token the fleet view is open, so binding beyond loopback needs
-	// both. With enrollment, sync requires mutual TLS and a signed envelope.
+	// Without enrollment nothing authenticates an agent, and without operator
+	// accounts the fleet view is open, so binding beyond loopback needs both. With enrollment, sync requires mutual TLS and a signed envelope.
 	host, _, err := net.SplitHostPort(*addr)
 	if err != nil {
 		return fmt.Errorf("invalid -addr %q: %w", *addr, err)
 	}
 	if !isLoopback(host) && cfg.Enrollment == nil && !*anyIface {
-		return fmt.Errorf("refusing to listen on non-loopback address %q: without enrollment there is no agent authentication and without an operator token the fleet view is open (configure -enroll-token-file and -admin-token-file, or pass -allow-unauthenticated-nonloopback to accept the exposure)", *addr)
+		return fmt.Errorf("refusing to listen on non-loopback address %q: without enrollment there is no agent authentication and without operator accounts the fleet view is open (configure -enroll-token-file and -users-file, or pass -allow-unauthenticated-nonloopback to accept the exposure)", *addr)
 	}
 
 	srv, err := server.New(cfg)
 	if err != nil {
 		return err
+	}
+	accountCount := 0
+	if operatorAccounts != nil {
+		accountCount = operatorAccounts.Len()
+	}
+	auditPath := ""
+	if auditLog != nil {
+		auditPath = auditLog.Path()
 	}
 	log.Info("cscanner-server starting",
 		"addr", *addr,
@@ -241,7 +274,8 @@ func run() error {
 		"catalogue_entries", len(catalogue.Entries),
 		"catalogue_baselines", len(catalogue.Baselines),
 		"enrollment", cfg.Enrollment != nil,
-		"console_auth", cfg.OperatorToken != "",
+		"operator_accounts", accountCount,
+		"audit_log", auditPath,
 		"tls", srv.TLS(),
 	)
 
@@ -263,8 +297,8 @@ func run() error {
 }
 
 // newEnrollment loads the enrollment token file and opens (or creates) the
-// agent CA inside the data directory. The operator token is read separately
-// because it also guards the console when enrollment is not enabled.
+// agent CA inside the data directory. The operator accounts are loaded
+// separately because they also guard the console when enrollment is not enabled.
 func newEnrollment(dataDir, tokenFile string) (*server.Enrollment, error) {
 	tokens, err := enroll.LoadTokensFile(tokenFile)
 	if err != nil {
@@ -280,18 +314,59 @@ func newEnrollment(dataDir, tokenFile string) (*server.Enrollment, error) {
 	}, nil
 }
 
-// readSecretFile returns a trimmed secret from a file, refusing one that is too
-// short to be a real token.
-func readSecretFile(path string) (string, error) {
-	raw, err := os.ReadFile(path)
+// addOperatorAccount appends one operator account to the account file and
+// rewrites it 0600. The password is read from stdin, never from a flag, so it
+// does not appear in the process list or a shell history.
+func addOperatorAccount(path, username string, role accounts.Role) error {
+	if path == "" {
+		return errors.New("-add-operator needs -users-file: that is the file the account is added to")
+	}
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return errors.New("-add-operator needs a user name")
+	}
+	fmt.Fprintln(os.Stderr, "reading the operator password from stdin (use `read -rs` so it is not echoed)")
+	password, err := readPassword(os.Stdin)
 	if err != nil {
-		return "", err
+		return err
 	}
-	token := strings.TrimSpace(string(raw))
-	if len(token) < 16 {
-		return "", fmt.Errorf("%s must hold a token of at least 16 characters", path)
+	hash, err := accounts.HashPassword(password)
+	if err != nil {
+		return err
 	}
-	return token, nil
+	set := accounts.New()
+	loaded, err := accounts.LoadFile(path)
+	switch {
+	case err == nil:
+		set = loaded
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, accounts.ErrNoAccounts):
+		// The first account in a new or empty file.
+	default:
+		return fmt.Errorf("reading operator accounts %s: %w", path, err)
+	}
+	if err := set.Add(accounts.Account{Username: username, Role: role, PasswordHash: hash}); err != nil {
+		return err
+	}
+	if err := accounts.SaveFile(path, set); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "added operator %s with the %s role; %s now holds %d accounts\n",
+		username, role, path, set.Len())
+	return nil
+}
+
+// readPassword reads one line from stdin. This program never echoes it, so the
+// operator supplies it through `read -rs` or another secret-aware source.
+func readPassword(r io.Reader) (string, error) {
+	line, err := bufio.NewReader(r).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("reading the operator password: %w", err)
+	}
+	password := strings.TrimRight(line, "\r\n")
+	if password == "" {
+		return "", errors.New("no operator password was read from stdin")
+	}
+	return password, nil
 }
 
 // isLoopback reports whether a listen host is this machine only.

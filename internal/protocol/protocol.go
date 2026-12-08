@@ -51,7 +51,11 @@ const (
 	CodeDeviceNotEnrolled  = "device_not_enrolled"
 	CodeDeviceRevoked      = "device_revoked"
 	CodeUnauthorized       = "unauthorized"
-	CodeUnknownDevice      = "unknown_device"
+	// CodeForbidden answers an authenticated operator whose role does not allow
+	// the action (AGENT_SPEC.md §6.4). It is distinct from unauthorized so a
+	// script can tell "wrong credential" from "not permitted".
+	CodeForbidden     = "forbidden"
+	CodeUnknownDevice = "unknown_device"
 
 	// Policy and jobs (AGENT_SPEC.md §8, §10). An agent rejects a policy it
 	// cannot verify or that moves backwards, and the server rejects a job

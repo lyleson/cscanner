@@ -10,9 +10,9 @@ corresponding binaries exist; the requirements here are permanent.
 > PostgreSQL, `migrate`, `bootstrap-admin` and the TOML configuration file described below are
 > **not implemented yet**, so §1–§2 cannot be followed literally and the process is
 > configured with flags. TLS, agent authentication and operator authentication **are**
-> implemented: with `-enroll-token-file` and `-admin-token-file` the server serves TLS,
+> implemented: with `-enroll-token-file` and `-users-file` the server serves TLS,
 > requires the issued client certificate on every sync, verifies a signed request envelope and
-> closes the console behind the operator token. Pass `-tls-cert` and `-tls-key`; otherwise a
+> closes the console behind per-user operator accounts. Pass `-tls-cert` and `-tls-key`; otherwise a
 > self-signed development certificate is generated once under `<data-dir>/tls`. Without
 > enrollment the server is a local development tool that refuses a non-loopback bind unless
 > `-allow-unauthenticated-nonloopback` is passed. See [`ARCHITECTURE.md`](ARCHITECTURE.md)
@@ -116,7 +116,9 @@ mkdir -p /etc/cscanner/tls
 # Place these before the container starts:
 #   /etc/cscanner/tls/server.crt, server.key   operator TLS certificate
 #   /etc/cscanner/enroll-tokens.json           single-use tokens (0600)
-#   /etc/cscanner/admin-token                  operator token (0600, at least 16 characters)
+#   /etc/cscanner/users.json                   operator accounts (0600), created with:
+#     docker run --rm -i -v /etc/cscanner:/etc/cscanner cscanner-server:1.0.0 \
+#       -add-operator alice -role admin -users-file /etc/cscanner/users.json
 
 docker run -d --name cscanner-server -p 8443:8443 \
   -v /etc/cscanner:/etc/cscanner:ro \
@@ -131,11 +133,13 @@ docker run -d --name cscanner-server -p 8443:8443 \
   owner from the image; a bind mount must be `chown 65532:65532` itself.
 - `/data` holds `state.json`, the agent CA and the policy signing key. Back it up as one unit
   (§6) and treat it as a server secret.
-- The console and `GET /api/v1/devices` answer only with the operator token from
-  `admin-token`; a browser is challenged for it and a script sends
-  `Authorization: Bearer $(cat /etc/cscanner/admin-token)`. There are no per-user accounts, so
-  publish 8443 to the management network only and treat the token as a shared administrator
-  secret ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10).
+- The console and `GET /api/v1/devices` answer only to an operator account from
+  `users.json`, presented as HTTP Basic credentials: a browser prompts for them and a script
+  passes `curl -u alice`. An `admin` account may also revoke a device and assign work; a
+  `viewer` may only read. Every authentication attempt and every administrative action is
+  appended to `/data/audit/audit.jsonl`, inside the data directory and therefore part of the
+  backup. Nothing throttles repeated sign-in failures yet, so publish 8443 to the management
+  network only ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10).
 
 ## 3. Update origin
 
@@ -196,12 +200,18 @@ no `install` subcommand, so configuration, enrollment and start are the three st
 
 ```bash
 # one single-use token per host, in a file the server reads at start
+# operator accounts first: -add-operator reads the password from stdin, so use
+# `read -rs` rather than typing it into the command line
+read -rs OPERATOR_PASSWORD
+printf '%s' "$OPERATOR_PASSWORD" | cscanner-server -add-operator alice -role admin \
+  -users-file /etc/cscanner/users.json
+
 cscanner-server -addr 127.0.0.1:8443 -data-dir /var/lib/cscanner \
   -catalogue /etc/cscanner/catalogue.json \
   -policy /etc/cscanner/policy.json \
   -tls-cert /etc/cscanner/tls/server.crt -tls-key /etc/cscanner/tls/server.key \
   -enroll-token-file /etc/cscanner/enroll-tokens.json \
-  -admin-token-file /etc/cscanner/admin-token
+  -users-file /etc/cscanner/users.json
 
 cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/cscanner-agent \
   -server-ca /etc/cscanner/tls/server-ca.crt -enroll-token <one-time-token>
@@ -209,17 +219,21 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
 
 - `enroll-tokens.json` is `{"tokens":[{"token":"…","label":"host-01","expires_at":"…"}]}`.
   A spent token is recorded (as a hash) in the server's state document and cannot be reused.
+- `users.json` is `{"users":[{"username":"alice","role":"admin","password_hash":"pbkdf2-sha256$…"}]}`.
+  Create and extend it with `-add-operator <user> [-role admin|viewer] -users-file <path>`, which
+  hashes the password, writes the file `0600` and keeps it out of a shell history. At least one
+  `admin` is required; a `viewer` can read the fleet and nothing else.
 - The issued certificate is required on the wire. The agent verifies the server against the
   system trust store plus `-server-ca`, presents its certificate, and signs each sync. Server
   and agent clocks must agree within five minutes or the envelope is refused.
 - The server creates an Ed25519 agent CA at `<data-dir>/ca/agent-ca.crt` and
   `agent-ca.key` on first use. Treat the key as a server secret and restore both files on
   recovery — replacing them invalidates every issued device certificate.
-- Revoke a lost or retired host with the operator token:
+- Revoke a lost or retired host with an `admin` account. `curl -u alice` prompts for the
+  password, so it never appears in the command line:
 
   ```bash
-  curl -fsS -X POST https://cscanner.example.internal/api/v1/admin/revoke \
-    -H "Authorization: Bearer $(cat /etc/cscanner/admin-token)" \
+  curl -fsS -u alice -X POST https://cscanner.example.internal/api/v1/admin/revoke \
     -H 'Content-Type: application/json' \
     -d '{"device_id": "<uuid>", "reason": "host retired"}'
   ```
@@ -282,10 +296,11 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
 - [ ] The agent CA private key, `<data-dir>/policy/policy-signing-key.pem` and `tls_key` are
       `0600`/`0640`, owned by the service user, and excluded from backups where possible
       (regenerate/document instead). A replaced policy key must be re-pinned by re-enrollment.
-- [ ] `-enroll-token-file` and `-admin-token-file` are `0600` and contain no reused token; the
-      spent-token ledger and the agent CA live in `data_dir` and are backed up. The operator
-      token is the only credential in front of the console, so distribute it out of band and
-      rotate it by restarting with a new file.
+- [ ] `-enroll-token-file` and `-users-file` are `0600`, contain no reused token and no
+      shared password; the spent-token ledger, the agent CA and `audit/audit.jsonl` live in
+      `data_dir` and are backed up. Each operator has their own account, so a departure
+      removes that account (with `-add-operator` rewriting the file) instead of rotating a
+      credential everybody shares.
 - [ ] No signing keys, enrollment tokens or agent private keys anywhere in the repository.
 - [ ] Audit log retention ≥ 1 year and shipped to a separate log store where available.
 - [ ] Data-directory backups encrypted and tested with `-restore` (§6).
@@ -296,7 +311,7 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
 ## 6. Backup and restore
 
 Back up the **whole data directory** as one unit: `state.json`, the agent CA, the policy
-signing key and the TLS material. The CA is what enrolled agents authenticate against and the
+signing key, the TLS material and `audit/audit.jsonl`. The CA is what enrolled agents authenticate against and the
 policy key is what they verify documents with, so a backup of the document alone is not a
 restore path: agents would have to enroll again and policy signatures would change
 (`UPGRADE.md` §7). Release signing keys are offline and are never part of this backup.

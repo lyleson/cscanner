@@ -6,30 +6,86 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"cscanner/internal/accounts"
+	"cscanner/internal/audit"
 	"cscanner/internal/protocol"
+	"cscanner/internal/protocol/v1"
 )
 
-const testOperatorToken = "test-operator-token-0123456789"
+const (
+	testAdminUser      = "alice"
+	testAdminPassword  = "alice-operator-password-01"
+	testViewerUser     = "vic"
+	testViewerPassword = "vic-operator-password-001"
+)
 
-// newOperatorServer is a local server with the console closed by a token and no
+// sharedTestAccounts hashes the two test passwords once for the whole test
+// binary: PBKDF2 is deliberately slow, and the accounts never change.
+var sharedTestAccounts = sync.OnceValue(func() *accounts.Set {
+	set := accounts.New()
+	for _, a := range []struct {
+		name string
+		role accounts.Role
+		pass string
+	}{
+		{testAdminUser, accounts.RoleAdmin, testAdminPassword},
+		{testViewerUser, accounts.RoleViewer, testViewerPassword},
+	} {
+		hash, err := accounts.HashPassword(a.pass)
+		if err != nil {
+			panic("hashing the test operator password: " + err.Error())
+		}
+		if err := set.Add(accounts.Account{Username: a.name, Role: a.role, PasswordHash: hash}); err != nil {
+			panic("building the test operator accounts: " + err.Error())
+		}
+	}
+	return set
+})
+
+// testAuditLog opens a trail in a temporary directory and returns it with its
+// path, which is what the tests read back.
+func testAuditLog(t *testing.T) (*audit.Log, string) {
+	t.Helper()
+	log, err := audit.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("opening the audit log: %v", err)
+	}
+	t.Cleanup(func() { log.Close() })
+	return log, log.Path()
+}
+
+func adminAuth() map[string]string {
+	return map[string]string{"Authorization": basicAuth(testAdminUser, testAdminPassword)}
+}
+
+func viewerAuth() map[string]string {
+	return map[string]string{"Authorization": basicAuth(testViewerUser, testViewerPassword)}
+}
+
+// newOperatorServer is a local server with the console closed by accounts and no
 // enrollment, which is the shape a loopback development instance takes once an
 // operator decides the fleet view should not be open even there.
-func newOperatorServer(t *testing.T, token string) *httptest.Server {
+func newOperatorServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
+	log, path := testAuditLog(t)
 	s, err := New(Config{
-		Addr:          "127.0.0.1:0",
-		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		OperatorToken: token,
+		Addr:     "127.0.0.1:0",
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Accounts: sharedTestAccounts(),
+		Audit:    log,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, path
 }
 
 func getWith(t *testing.T, srv *httptest.Server, path string, headers map[string]string) (*http.Response, []byte) {
@@ -53,24 +109,70 @@ func getWith(t *testing.T, srv *httptest.Server, path string, headers map[string
 	return resp, body
 }
 
-// The console and the device view are what an operator sees, and they name every
-// device on the server. With an operator token configured they must be closed to
-// a request that does not carry it, in both the browser (Basic) and script
-// (Bearer) form, and a refusal must not leak the fleet.
-func TestConsoleAndDevicesRequireOperatorToken(t *testing.T) {
-	srv := newOperatorServer(t, testOperatorToken)
+// auditRecord is one line of the trail, read back for assertions.
+type auditRecord struct {
+	Time      time.Time `json:"time"`
+	Actor     string    `json:"actor"`
+	Role      string    `json:"role"`
+	Action    string    `json:"action"`
+	Target    string    `json:"target"`
+	Outcome   string    `json:"outcome"`
+	Detail    string    `json:"detail"`
+	Remote    string    `json:"remote"`
+	RequestID string    `json:"request_id"`
+}
+
+func readTrail(t *testing.T, path string) []auditRecord {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading the audit trail: %v", err)
+	}
+	var out []auditRecord
+	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec auditRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("decoding audit record %q: %v", line, err)
+		}
+		if rec.Time.IsZero() || rec.Remote == "" {
+			t.Errorf("audit record %+v is missing its time or remote address", rec)
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+// findRecord returns the first record matching actor, action and outcome.
+func findRecord(records []auditRecord, actor, action, outcome string) (auditRecord, bool) {
+	for _, rec := range records {
+		if rec.Actor == actor && rec.Action == action && rec.Outcome == outcome {
+			return rec, true
+		}
+	}
+	return auditRecord{}, false
+}
+
+// The console and the device view name every device on the server. With
+// accounts configured they are closed to a request that does not carry one, a
+// refusal must not leak the fleet, and both roles may read them.
+func TestConsoleAndDevicesRequireOperatorCredentials(t *testing.T) {
+	srv, _ := newOperatorServer(t)
 	if resp, payload := postSync(t, srv, ingestionBody()); resp.StatusCode != http.StatusOK {
 		t.Fatalf("seeding the fleet: %d: %s", resp.StatusCode, payload)
 	}
 	const deviceID = "0f5f2c1e-5b6a-4d7e-8f00-1234567890ab"
 
-	t.Run("console", func(t *testing.T) {
+	t.Run("refusals", func(t *testing.T) {
 		for name, headers := range map[string]map[string]string{
-			"no credential":  nil,
-			"wrong bearer":   {"Authorization": "Bearer wrong-operator-token-000"},
-			"wrong basic":    {"Authorization": basicAuth("operator", "wrong-operator-token-000")},
-			"empty basic":    {"Authorization": basicAuth("operator", "")},
-			"another scheme": {"Authorization": "Token " + testOperatorToken},
+			"no credential":      nil,
+			"wrong password":     {"Authorization": basicAuth(testAdminUser, "wrong-operator-password")},
+			"unknown user":       {"Authorization": basicAuth("nobody", testAdminPassword)},
+			"another scheme":     {"Authorization": "Token " + testAdminPassword},
+			"bearer is gone":     {"Authorization": "Bearer " + testAdminPassword},
+			"agent id as header": {"Authorization": "0f5f2c1e-5b6a-4d7e-8f00-1234567890ab"},
 		} {
 			resp, body := getWith(t, srv, "/", headers)
 			if resp.StatusCode != http.StatusUnauthorized {
@@ -83,59 +185,161 @@ func TestConsoleAndDevicesRequireOperatorToken(t *testing.T) {
 				t.Errorf("%s: the refusal leaked the fleet", name)
 			}
 		}
+	})
 
-		resp, body := getWith(t, srv, "/", map[string]string{
-			"Authorization": basicAuth("operator", testOperatorToken),
-		})
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("basic auth status = %d, want 200; body: %s", resp.StatusCode, body)
-		}
-		if !strings.Contains(string(body), deviceID) {
-			t.Error("the authenticated console does not show the device")
-		}
-		if csp := resp.Header.Get("Content-Security-Policy"); csp == "" {
-			t.Error("the authenticated console is served without a Content-Security-Policy")
+	t.Run("both roles may read", func(t *testing.T) {
+		for name, headers := range map[string]map[string]string{
+			"admin":  adminAuth(),
+			"viewer": viewerAuth(),
+		} {
+			resp, body := getWith(t, srv, "/", headers)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("%s: console status = %d, want 200; body: %s", name, resp.StatusCode, body)
+			}
+			if !strings.Contains(string(body), deviceID) {
+				t.Errorf("%s: the console does not show the device", name)
+			}
+			if csp := resp.Header.Get("Content-Security-Policy"); csp == "" {
+				t.Errorf("%s: the console is served without a Content-Security-Policy", name)
+			}
+
+			resp, payload := getWith(t, srv, "/api/v1/devices", headers)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("%s: devices status = %d, want 200; body: %s", name, resp.StatusCode, payload)
+			}
+			var view struct {
+				Devices []struct {
+					UUID string `json:"uuid"`
+				} `json:"devices"`
+			}
+			if err := json.Unmarshal(payload, &view); err != nil {
+				t.Fatalf("%s: decoding devices: %v", name, err)
+			}
+			if len(view.Devices) != 1 || view.Devices[0].UUID != deviceID {
+				t.Errorf("%s: devices = %+v, want the seeded device", name, view.Devices)
+			}
 		}
 	})
 
-	t.Run("devices api", func(t *testing.T) {
-		resp, payload := getWith(t, srv, "/api/v1/devices", nil)
-		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("status = %d, want 401; body: %s", resp.StatusCode, payload)
-		}
-		assertErrorCode(t, payload, protocol.CodeUnauthorized)
-
-		resp, payload = getWith(t, srv, "/api/v1/devices", map[string]string{
-			"Authorization": "Bearer " + testOperatorToken,
-		})
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("status = %d, want 200; body: %s", resp.StatusCode, payload)
-		}
-		var view struct {
-			Devices []struct {
-				UUID string `json:"uuid"`
-			} `json:"devices"`
-		}
-		if err := json.Unmarshal(payload, &view); err != nil {
-			t.Fatalf("decoding devices: %v", err)
-		}
-		if len(view.Devices) != 1 || view.Devices[0].UUID != deviceID {
-			t.Errorf("devices = %+v, want the seeded device", view.Devices)
-		}
-	})
-
-	// A load balancer cannot hold the credential, so health has to answer
-	// without it.
+	// A load balancer cannot hold a credential, so health has to answer without
+	// one.
 	if resp, body := getWith(t, srv, "/healthz", nil); resp.StatusCode != http.StatusOK {
 		t.Errorf("health status = %d, want 200; body: %s", resp.StatusCode, body)
 	}
 }
 
-// An operator token too short to be a secret is refused at configuration time,
-// the same way the enrollment token is.
-func TestOperatorTokenMustBeLongEnough(t *testing.T) {
-	if _, err := New(Config{OperatorToken: "short"}); err == nil {
-		t.Fatal("New accepted a short operator token")
+// Every authentication is attributed to an account, and no password reaches the
+// trail.
+func TestOperatorAuthenticationIsAudited(t *testing.T) {
+	srv, path := newOperatorServer(t)
+
+	if resp, body := getWith(t, srv, "/api/v1/devices", adminAuth()); resp.StatusCode != http.StatusOK {
+		t.Fatalf("admin devices status = %d; body: %s", resp.StatusCode, body)
+	}
+	if resp, _ := getWith(t, srv, "/", map[string]string{
+		"Authorization": basicAuth(testViewerUser, "not-the-viewer-password"),
+	}); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong password status = %d, want 401", resp.StatusCode)
+	}
+
+	records := readTrail(t, path)
+	if _, ok := findRecord(records, testAdminUser, audit.ActionAuthSucceeded, audit.OutcomeAllowed); !ok {
+		t.Errorf("no auth.succeeded record for %s: %+v", testAdminUser, records)
+	}
+	refused, ok := findRecord(records, testViewerUser, audit.ActionAuthRefused, audit.OutcomeRefused)
+	if !ok {
+		t.Fatalf("no auth.refused record for %s: %+v", testViewerUser, records)
+	}
+	if refused.Role != "" {
+		t.Errorf("a refused authentication recorded a role: %+v", refused)
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading the trail: %v", err)
+	}
+	for _, secret := range []string{testAdminPassword, testViewerPassword, "not-the-viewer-password"} {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("the audit trail contains a password")
+		}
+	}
+}
+
+// A viewer reads the fleet and nothing else: an administrative action is refused
+// with 403, recorded, and leaves the device alone.
+func TestViewerCannotAdminister(t *testing.T) {
+	srv, data, _, _, path := newEnrolledServerWith(t)
+	device := enrollDevice(t, srv)
+
+	revoke := `{"device_id":"` + device.ID + `","reason":"retired"}`
+	resp, payload := post(t, srv, v1.PathRevoke, revoke, viewerAuth())
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("viewer revoke status = %d, want 403; body: %s", resp.StatusCode, payload)
+	}
+	assertErrorCode(t, payload, protocol.CodeForbidden)
+
+	resp, payload = post(t, srv, "/api/v1/admin/jobs",
+		`{"device_id":"`+device.ID+`","kind":"collect"}`, viewerAuth())
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("viewer job status = %d, want 403; body: %s", resp.StatusCode, payload)
+	}
+	assertErrorCode(t, payload, protocol.CodeForbidden)
+
+	records := readTrail(t, path)
+	for _, action := range []string{audit.ActionDeviceRevoke, audit.ActionJobAssign} {
+		rec, ok := findRecord(records, testViewerUser, action, audit.OutcomeRefused)
+		if !ok {
+			t.Fatalf("no refused %s record for %s: %+v", action, testViewerUser, records)
+		}
+		if rec.Role != string(accounts.RoleViewer) {
+			t.Errorf("%s refusal recorded role %q, want %q", action, rec.Role, accounts.RoleViewer)
+		}
+	}
+
+	// The refusal must not have changed anything: the device is still enrolled.
+	for _, d := range data.Devices() {
+		if d.UUID == device.ID && d.Identity != nil && d.Identity.Revoked {
+			t.Fatal("a viewer's refused request revoked the device")
+		}
+	}
+	if resp, payload := syncAs(t, srv, device, syncBodyFor(device.ID)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the device can no longer sync after a refused revocation: %d: %s", resp.StatusCode, payload)
+	}
+}
+
+// An admin may revoke, and the trail names the account, the device and the
+// outcome.
+func TestAdminRevokeIsAudited(t *testing.T) {
+	srv, _, _, _, path := newEnrolledServerWith(t)
+	device := enrollDevice(t, srv)
+
+	resp, payload := post(t, srv, "/api/v1/admin/revoke",
+		`{"device_id":"`+device.ID+`","reason":"lost"}`, adminAuth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke status = %d, want 200; body: %s", resp.StatusCode, payload)
+	}
+
+	rec, ok := findRecord(readTrail(t, path), testAdminUser, audit.ActionDeviceRevoke, audit.OutcomeAllowed)
+	if !ok {
+		t.Fatalf("no allowed device.revoke record for %s", testAdminUser)
+	}
+	if rec.Target != device.ID || rec.Detail != "lost" || rec.Role != string(accounts.RoleAdmin) {
+		t.Errorf("revoke record = %+v, want the device, the reason and the admin role", rec)
+	}
+
+	if resp, payload := syncAs(t, srv, device, syncBodyFor(device.ID)); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("revoked device sync status = %d, want 403; body: %s", resp.StatusCode, payload)
+	}
+}
+
+// Accounts without a trail would authenticate operators and record nothing, which
+// is the state this increment replaces.
+func TestAccountsRequireAnAuditLog(t *testing.T) {
+	if _, err := New(Config{Accounts: sharedTestAccounts()}); err == nil {
+		t.Fatal("New accepted operator accounts with no audit log")
+	}
+	if _, err := New(Config{Accounts: accounts.New(), Audit: &audit.Log{}}); err == nil {
+		t.Fatal("New accepted an empty account set")
 	}
 }
 

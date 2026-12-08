@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"cscanner/internal/audit"
 	"cscanner/internal/enroll"
 	"cscanner/internal/protocol"
 	"cscanner/internal/protocol/v1"
@@ -49,9 +50,9 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleAssignJob assigns one unit of work to one enrolled device. It takes an
-// operator token, never an agent certificate: work assignment is an
-// administrative action. The default window starts now, lasts an hour and has
+// handleAssignJob assigns one unit of work to one enrolled device. It requires an
+// operator account with the admin role, never an agent certificate: work
+// assignment is an administrative action. The default window starts now, lasts an hour and has
 // its deadline at the end of the window; an explicit window must be ordered.
 func (s *Server) handleAssignJob(w http.ResponseWriter, r *http.Request) {
 	if s.enroll == nil {
@@ -59,10 +60,8 @@ func (s *Server) handleAssignJob(w http.ResponseWriter, r *http.Request) {
 			"job assignment needs enrollment: without it there is no device to assign work to")
 		return
 	}
-	if !s.authorizedOperator(r) {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeError(w, http.StatusUnauthorized, protocol.CodeUnauthorized,
-			"an operator token is required in the Authorization header")
+	operator, ok := s.requireAdmin(w, r, audit.ActionJobAssign, "")
+	if !ok {
 		return
 	}
 
@@ -113,6 +112,18 @@ func (s *Server) handleAssignJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec.ID = id
+	// Recorded before the change, like a revocation: work the trail cannot
+	// account for is not assigned.
+	if !s.auditOrRefuse(w, r, audit.Event{
+		Actor:   operator.Username,
+		Role:    string(operator.Role),
+		Action:  audit.ActionJobAssign,
+		Target:  id,
+		Outcome: audit.OutcomeAllowed,
+		Detail:  kind + " for device " + deviceID,
+	}) {
+		return
+	}
 	if _, err := s.data.CreateJob(store.Job{
 		ID:        id,
 		DeviceID:  deviceID,
@@ -125,10 +136,20 @@ func (s *Server) handleAssignJob(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: now,
 	}); err != nil {
 		if errors.Is(err, store.ErrUnknownDevice) {
+			s.appendAudit(w, r, audit.Event{
+				Actor: operator.Username, Role: string(operator.Role),
+				Action: audit.ActionJobAssign, Target: id,
+				Outcome: audit.OutcomeFailed, Detail: "unknown device",
+			})
 			writeError(w, http.StatusNotFound, protocol.CodeUnknownDevice, "no enrolled device has that id")
 			return
 		}
 		s.log.Error("recording job", "device_id", deviceID, "error", err)
+		s.appendAudit(w, r, audit.Event{
+			Actor: operator.Username, Role: string(operator.Role),
+			Action: audit.ActionJobAssign, Target: id,
+			Outcome: audit.OutcomeFailed, Detail: "the store refused the job",
+		})
 		writeError(w, http.StatusInternalServerError, protocol.CodeInternalError,
 			"the job could not be recorded; retry")
 		return

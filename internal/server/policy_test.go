@@ -143,9 +143,7 @@ func TestJobIsAssignedDispatchedAndCompleted(t *testing.T) {
 		t.Fatalf("unauthenticated assignment status = %d, want 401; body: %s", resp.StatusCode, payload)
 	}
 
-	resp, payload = post(t, srv, v1.PathJobs, assign, map[string]string{
-		"Authorization": "Bearer " + testOperatorToken,
-	})
+	resp, payload = post(t, srv, v1.PathJobs, assign, adminAuth())
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("assignment status = %d, want 201; body: %s", resp.StatusCode, payload)
 	}
@@ -218,7 +216,7 @@ func TestJobIsAssignedDispatchedAndCompleted(t *testing.T) {
 
 func TestJobAssignmentRejectsUnsupportedKindAndUnknownDevice(t *testing.T) {
 	srv, _, _, _ := newEnrolledServer(t)
-	headers := map[string]string{"Authorization": "Bearer " + testOperatorToken}
+	headers := adminAuth()
 
 	resp, payload := post(t, srv, v1.PathJobs, `{"device_id":"some-device","kind":"install"}`, headers)
 	if resp.StatusCode != http.StatusBadRequest {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"cscanner/internal/audit"
 	"cscanner/internal/enroll"
 	"cscanner/internal/protocol"
 	"cscanner/internal/protocol/v1"
@@ -163,19 +164,17 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleRevoke ends a device's identity. It takes an operator token, never an
-// agent certificate: revocation is an administrative action on the device, not
-// something a device does to itself.
+// handleRevoke ends a device's identity. It requires an operator account with the
+// admin role, never an agent certificate: revocation is an administrative action
+// on the device, not something a device does to itself.
 func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	if s.enroll == nil {
 		writeError(w, http.StatusNotImplemented, protocol.CodeNotImplemented,
 			"enrollment is not configured on this server")
 		return
 	}
-	if !s.authorizedOperator(r) {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeError(w, http.StatusUnauthorized, protocol.CodeUnauthorized,
-			"an operator token is required in the Authorization header")
+	operator, ok := s.requireAdmin(w, r, audit.ActionDeviceRevoke, "")
+	if !ok {
 		return
 	}
 
@@ -190,14 +189,37 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Recorded before the change: a revocation the trail cannot account for is
+	// not performed.
+	if !s.auditOrRefuse(w, r, audit.Event{
+		Actor:   operator.Username,
+		Role:    string(operator.Role),
+		Action:  audit.ActionDeviceRevoke,
+		Target:  deviceID,
+		Outcome: audit.OutcomeAllowed,
+		Detail:  strings.TrimSpace(req.Reason),
+	}) {
+		return
+	}
+
 	revokedAt, err := s.data.Revoke(deviceID, strings.TrimSpace(req.Reason), time.Now().UTC())
 	switch {
 	case errors.Is(err, store.ErrUnknownDevice):
+		s.appendAudit(w, r, audit.Event{
+			Actor: operator.Username, Role: string(operator.Role),
+			Action: audit.ActionDeviceRevoke, Target: deviceID,
+			Outcome: audit.OutcomeFailed, Detail: "unknown device",
+		})
 		writeError(w, http.StatusNotFound, protocol.CodeUnknownDevice,
 			"no enrolled device has that id")
 		return
 	case err != nil:
 		s.log.Error("revoking device identity", "device_id", deviceID, "error", err)
+		s.appendAudit(w, r, audit.Event{
+			Actor: operator.Username, Role: string(operator.Role),
+			Action: audit.ActionDeviceRevoke, Target: deviceID,
+			Outcome: audit.OutcomeFailed, Detail: "the store refused the revocation",
+		})
 		writeError(w, http.StatusInternalServerError, protocol.CodeInternalError,
 			"the revocation could not be recorded; retry")
 		return

@@ -111,13 +111,13 @@ and no support window changes.
 | --- | --- |
 | `POST /api/v1/enroll` (`token`, `agent`, `csr`) | New endpoint. It is additive: a server with enrollment disabled answers `501 not_implemented`, and an enrolled agent's sync batch keeps exactly the §4 shape. |
 | `device_id`, `certificate`, `ca`, `expires_at` in the enrollment response | The server issues the device id; a request's `agent.uuid` is informational and never an identity claim. |
-| `POST /api/v1/admin/revoke` | Operator surface, bearer-token authenticated. Never called by an agent. |
+| `POST /api/v1/admin/revoke` | Operator surface, HTTP Basic with an `admin` operator account. Never called by an agent, so the change from the earlier shared bearer credential does not affect any agent version. |
 | `policy_key` in the enrollment response | Optional additive field: the PEM public half of the policy signing key the agent pins. A server that omits it publishes no verifiable policy, and an agent then refuses all policy revisions. |
 | `GET /api/v1/policy/{revision}` and the sync response's `policy` reference | Additive. Only the current revision is served; an agent that asks for another revision gets `404 policy_not_found` and fetches the one its sync response named. The document is served in the canonical (compact) form the signature covers. |
 | `POST /api/v1/admin/jobs` and the sync response's `jobs` list | Additive operator surface. The only kind is `collect`. Results travel in the existing `job_results` batch field; no new request shape. |
 | Error codes `policy_not_found`, `policy_unverifiable`, `unknown_job`, `job_already_completed` | Stable v1 vocabulary; never renamed or repurposed. |
 | Mutual TLS with the issued certificate, and `X-CScanner-Device`/`-Timestamp`/`-Nonce`/`-Signature` headers on `/api/v1/sync` | Added within protocol `1` when enrollment is enabled. The sync body is unchanged; the envelope signs the bytes already sent. |
-| Error codes `enroll_token_invalid`, `enroll_csr_invalid`, `device_not_enrolled`, `device_revoked`, `client_certificate_required`, `device_mismatch`, `signature_invalid`, `replay_detected`, `unauthorized`, `unknown_device` | Stable v1 vocabulary; an existing code is never renamed or repurposed. |
+| Error codes `enroll_token_invalid`, `enroll_csr_invalid`, `device_not_enrolled`, `device_revoked`, `client_certificate_required`, `device_mismatch`, `signature_invalid`, `replay_detected`, `unauthorized`, `forbidden`, `unknown_device` | Stable v1 vocabulary; an existing code is never renamed or repurposed. `forbidden` is additive and answers an authenticated operator whose role does not allow an administrative action; it is never returned to an agent. |
 
 Rules:
 

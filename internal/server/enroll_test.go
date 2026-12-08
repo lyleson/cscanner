@@ -43,6 +43,14 @@ type testDevice struct {
 // temporary CA, so both the server and the client certificates are real.
 func newEnrolledServer(t *testing.T) (*httptest.Server, *store.Store, *enroll.Authority, *policy.SigningKey) {
 	t.Helper()
+	srv, data, authority, key, _ := newEnrolledServerWith(t)
+	return srv, data, authority, key
+}
+
+// newEnrolledServerWith is newEnrolledServer plus the path of the audit trail the
+// operator requests in the test were recorded in.
+func newEnrolledServerWith(t *testing.T) (*httptest.Server, *store.Store, *enroll.Authority, *policy.SigningKey, string) {
+	t.Helper()
 	tokens, err := enroll.LoadTokens(strings.NewReader(
 		`{"tokens": [{"token": "` + testEnrollToken + `", "label": "test", "expires_at": "2028-01-01T00:00:00Z"}]}`))
 	if err != nil {
@@ -64,13 +72,15 @@ func newEnrolledServer(t *testing.T) (*httptest.Server, *store.Store, *enroll.Au
 	if err != nil {
 		t.Fatalf("encoding the policy public key: %v", err)
 	}
+	auditLog, auditPath := testAuditLog(t)
 	s, err := New(Config{
 		Addr:            "127.0.0.1:0",
 		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		TLSCertFile:     certFile,
 		TLSKeyFile:      keyFile,
 		PolicyPublicKey: policyPublicKey,
-		OperatorToken:   testOperatorToken,
+		Accounts:        sharedTestAccounts(),
+		Audit:           auditLog,
 		Enrollment: &Enrollment{
 			Tokens:    tokens,
 			Authority: authority,
@@ -94,7 +104,7 @@ func newEnrolledServer(t *testing.T) (*httptest.Server, *store.Store, *enroll.Au
 	}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	return srv, s.data, authority, signingKey
+	return srv, s.data, authority, signingKey, auditPath
 }
 
 // keyPEM encodes the agent's private key as the credential file holds it.
@@ -428,7 +438,7 @@ func TestRevokedDeviceCannotSync(t *testing.T) {
 
 	resp, payload := post(t, srv, v1.PathRevoke,
 		`{"device_id":"`+device.ID+`","reason":"lost"}`,
-		map[string]string{"Authorization": "Bearer " + testOperatorToken})
+		adminAuth())
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("revoke status = %d, want 200; body: %s", resp.StatusCode, payload)
 	}
@@ -448,19 +458,21 @@ func TestRevokedDeviceCannotSync(t *testing.T) {
 	assertErrorCode(t, payload, protocol.CodeDeviceRevoked)
 }
 
-func TestRevokeRequiresOperatorToken(t *testing.T) {
+func TestRevokeRequiresOperatorCredentials(t *testing.T) {
 	srv, _, _, _ := newEnrolledServer(t)
 	device := enrollDevice(t, srv)
 	body := `{"device_id":"` + device.ID + `"}`
 
-	for _, headers := range []map[string]string{
-		nil,
-		{"Authorization": "Bearer wrong-token-000000000000"},
-		{"Authorization": device.ID},
+	for name, headers := range map[string]map[string]string{
+		"no credentials": nil,
+		"wrong password": {"Authorization": basicAuth(testAdminUser, "wrong-operator-password")},
+		"unknown user":   {"Authorization": basicAuth("nobody", testAdminPassword)},
+		"agent identity": {"Authorization": device.ID},
+		"bearer is gone": {"Authorization": "Bearer " + testAdminPassword},
 	} {
 		resp, payload := post(t, srv, v1.PathRevoke, body, headers)
 		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("status = %d, want 401; body: %s", resp.StatusCode, payload)
+			t.Fatalf("%s: status = %d, want 401; body: %s", name, resp.StatusCode, payload)
 		}
 		assertErrorCode(t, payload, protocol.CodeUnauthorized)
 	}
@@ -469,8 +481,7 @@ func TestRevokeRequiresOperatorToken(t *testing.T) {
 func TestRevokeUnknownDevice(t *testing.T) {
 	srv, _, _, _ := newEnrolledServer(t)
 
-	resp, payload := post(t, srv, v1.PathRevoke, `{"device_id":"nope"}`,
-		map[string]string{"Authorization": "Bearer " + testOperatorToken})
+	resp, payload := post(t, srv, v1.PathRevoke, `{"device_id":"nope"}`, adminAuth())
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404; body: %s", resp.StatusCode, payload)
 	}
@@ -521,10 +532,11 @@ func TestEnrollmentConfigRequiresRevocationAndTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading tokens: %v", err)
 	}
+	auditLog, _ := testAuditLog(t)
 	if _, err := New(Config{Enrollment: &Enrollment{Tokens: tokens, Authority: authority}}); err == nil {
-		t.Fatal("New accepted enrollment with no operator token")
+		t.Fatal("New accepted enrollment with no operator accounts")
 	}
-	if _, err := New(Config{OperatorToken: testOperatorToken, Enrollment: &Enrollment{Tokens: tokens}}); err == nil {
+	if _, err := New(Config{Accounts: sharedTestAccounts(), Audit: auditLog, Enrollment: &Enrollment{Tokens: tokens}}); err == nil {
 		t.Fatal("New accepted enrollment with no certificate authority")
 	}
 
@@ -533,15 +545,17 @@ func TestEnrollmentConfigRequiresRevocationAndTLS(t *testing.T) {
 		t.Fatalf("generating TLS material: %v", err)
 	}
 	if _, err := New(Config{
-		OperatorToken: testOperatorToken,
-		Enrollment:    &Enrollment{Tokens: tokens, Authority: authority},
+		Accounts:   sharedTestAccounts(),
+		Audit:      auditLog,
+		Enrollment: &Enrollment{Tokens: tokens, Authority: authority},
 	}); err == nil {
 		t.Fatal("New accepted enrollment with no TLS certificate")
 	}
 	if _, err := New(Config{
-		TLSCertFile:   certFile,
-		TLSKeyFile:    keyFile,
-		OperatorToken: testOperatorToken,
+		TLSCertFile: certFile,
+		TLSKeyFile:  keyFile,
+		Accounts:    sharedTestAccounts(),
+		Audit:       auditLog,
 		Enrollment: &Enrollment{
 			Tokens: tokens, Authority: authority,
 		},

@@ -25,7 +25,7 @@ const PathSync = "/api/v1/sync"
 const PathEnroll = "/api/v1/enroll"
 
 // PathRevoke is the operator endpoint that revokes a device identity. It takes
-// an operator token, never an agent certificate.
+// an operator account, never an agent certificate.
 const PathRevoke = "/api/v1/admin/revoke"
 
 // PathPolicyPrefix prefixes the policy fetch endpoint: GET /api/v1/policy/{revision}.

@@ -1,0 +1,110 @@
+// Package audit writes the server's append-only audit trail.
+//
+// Every record is one JSON object on its own line, appended to a single file
+// opened with O_APPEND and flushed to disk before Append returns. Nothing in this
+// package rewrites, truncates or deletes a record: the file only grows, which is
+// what lets an operator answer who did what and when (SECURITY.md §3.4). The file
+// lives in the data directory, so -backup archives it with the rest of the server
+// state.
+//
+// Append-only is a property of how the file is written, not of the filesystem: an
+// attacker with write access to the data directory could still edit it. Keeping
+// the trail out of reach is the host's job (DEPLOYMENT.md §5).
+package audit
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Actions recorded today.
+const (
+	// ActionAuthSucceeded is a request that authenticated as an operator.
+	ActionAuthSucceeded = "auth.succeeded"
+	// ActionAuthRefused is a request that presented credentials the server
+	// refused. The attempted user name is recorded; the password never is.
+	ActionAuthRefused = "auth.refused"
+	// ActionDeviceRevoke is a device identity being revoked.
+	ActionDeviceRevoke = "device.revoke"
+	// ActionJobAssign is work being assigned to a device.
+	ActionJobAssign = "job.assign"
+)
+
+// Outcomes. Allowed means the server authorised the action and carried it out;
+// a later failure is a second record with OutcomeFailed and the reason.
+const (
+	OutcomeAllowed = "allowed"
+	OutcomeRefused = "refused"
+	OutcomeFailed  = "failed"
+	fileName       = "audit.jsonl"
+)
+
+// Event is one audit record. Actor is the operator account, empty when the
+// request never authenticated as one.
+type Event struct {
+	Time      time.Time `json:"time"`
+	Actor     string    `json:"actor,omitempty"`
+	Role      string    `json:"role,omitempty"`
+	Action    string    `json:"action"`
+	Target    string    `json:"target,omitempty"`
+	Outcome   string    `json:"outcome"`
+	Detail    string    `json:"detail,omitempty"`
+	Remote    string    `json:"remote,omitempty"`
+	RequestID string    `json:"request_id,omitempty"`
+}
+
+// Log is an open audit trail. It is safe for concurrent use: each record is one
+// write under a mutex, so records never interleave.
+type Log struct {
+	mu   sync.Mutex
+	file *os.File
+	path string
+}
+
+// Open creates the directory if needed and opens (or extends) the trail inside
+// it. The file is 0600 inside a 0700 directory.
+func Open(dir string) (*Log, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("creating the audit directory: %w", err)
+	}
+	path := filepath.Join(dir, fileName)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("opening %s: %w", path, err)
+	}
+	return &Log{file: f, path: path}, nil
+}
+
+// Path is where the trail is written.
+func (l *Log) Path() string { return l.path }
+
+// Append writes one record and flushes it. A record that cannot be written is an
+// error the caller must not ignore: an action the trail cannot account for is an
+// action the server should not have taken.
+func (l *Log) Append(ev Event) error {
+	if ev.Time.IsZero() {
+		ev.Time = time.Now().UTC()
+	}
+	line, err := json.Marshal(ev)
+	if err != nil {
+		return fmt.Errorf("encoding the audit record: %w", err)
+	}
+	line = append(line, '\n')
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, err := l.file.Write(line); err != nil {
+		return fmt.Errorf("writing %s: %w", l.path, err)
+	}
+	if err := l.file.Sync(); err != nil {
+		return fmt.Errorf("flushing %s: %w", l.path, err)
+	}
+	return nil
+}
+
+// Close closes the trail.
+func (l *Log) Close() error { return l.file.Close() }

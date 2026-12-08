@@ -139,13 +139,19 @@ the other.
 - `api`: `POST /api/v1/enroll`, `POST /api/v1/sync`, `POST /api/v1/admin/revoke`,
   `GET /healthz`, `GET /api/v1/devices`, and a read-only server-rendered console at `/`
   with no external assets.
-- `console auth` (`SECURITY.md` §3.4): one shared operator token (`-admin-token-file`)
-  guards the console and `GET /api/v1/devices`, and authorises revocation and job
-  assignment. A browser gets a Basic challenge, a script sends `Authorization: Bearer`; both
-  are compared in constant time, and a refusal never serves the fleet or echoes the token.
-  `/healthz` stays open for a load balancer. The surfaces behind it are GET-only, so there is
-  no session cookie and no CSRF surface. Because it is a single shared credential there are
-  no accounts, roles or per-user audit trail.
+- `console auth` (`SECURITY.md` §3.4): per-user operator accounts (`-users-file`) guard the
+  console, `GET /api/v1/devices` and the two administrative endpoints. Each account has an
+  `admin` or `viewer` role and a PBKDF2-HMAC-SHA256 password hash; credentials are presented
+  as HTTP Basic, which a browser answers by itself and a script passes with `-u`, and are
+  verified in constant time. A `viewer` reads the fleet, an `admin` may also revoke a device
+  and assign work, and a role refusal is `403 forbidden`. `/healthz` stays open for a load
+  balancer. The read surfaces are GET-only, so there is no session cookie and no CSRF surface.
+- `audit`: every operator authentication attempt, refusal and administrative decision is
+  appended to `<data-dir>/audit/audit.jsonl` with the account, role, target, outcome, remote
+  address and request id. Records are one JSON object per line written with `O_APPEND` and
+  flushed before the call returns; the file only grows, and an action the trail cannot record
+  is refused before it is applied. It carries no password, and `-backup` archives it with the
+  rest of the data directory.
 - Ingestion: protocol negotiation, structural validation, idempotency on `item_id`,
   content-addressed inventory deduplication, finding upsert on `source`+`identifier`, and
   out-of-order patch items ignored in favour of the newest `collected_at`. A batch is
@@ -210,12 +216,13 @@ the other.
   ledger, reported items and derived findings. Every other package depends on
   `internal/store`'s interface, not on its format, so a shared-database implementation can
   replace it.
-- Not implemented: per-user accounts, RBAC and the append-only audit trail behind the shared
-  operator token, `rollout` (including release approval for agent updates), `audit`,
-  `notify`, job expiry/cancellation, catalogue import tooling (§6.1.1 leaves import to the
-  operator for now), and the agent's diagnostics/health surface. A non-loopback bind requires
-  both enrollment and an operator token, because otherwise either the agent API or the fleet
-  view would be open; `-allow-unauthenticated-nonloopback` accepts that exposure explicitly.
+- Not implemented: sign-in throttling or lockout (failures are audited, but nothing limits
+  attempts), per-object authorization beyond the `admin`/`viewer` roles, `rollout`
+  (including release approval for agent updates), `notify`, job expiry/cancellation,
+  catalogue import tooling (§6.1.1 leaves import to the operator for now), and the agent's
+  diagnostics/health surface. A non-loopback bind requires both enrollment and operator
+  accounts, because otherwise either the agent API or the fleet view would be open;
+  `-allow-unauthenticated-nonloopback` accepts that exposure explicitly.
 
 ## 5. Agent architecture
 

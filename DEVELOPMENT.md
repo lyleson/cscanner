@@ -44,11 +44,15 @@ go run ./cmd/cscanner-server --addr 127.0.0.1:8443 --data-dir ./cscanner-data
 go run ./cmd/cscanner-agent --server http://127.0.0.1:8443 --insecure-dev-tls \
   --state-dir ./cscanner-agent-state --once
 
-# enrollment is opt-in; both files are required together (one-time token, operator token)
+# enrollment is opt-in; both files are required together (one-time tokens, operator accounts).
+# -add-operator reads the password from stdin and writes the account file 0600.
 echo '{"tokens":[{"token":"local-dev-token-0123456789","label":"dev","expires_at":"2027-01-01T00:00:00Z"}]}' > ./enroll-tokens.json
-echo 'local-dev-operator-token-0123456789' > ./admin-token
+read -rs OPERATOR_PASSWORD
+printf '%s' "$OPERATOR_PASSWORD" | go run ./cmd/cscanner-server -add-operator alice -users-file ./users.json
 go run ./cmd/cscanner-server --addr 127.0.0.1:8443 --data-dir ./cscanner-data \
-  --enroll-token-file ./enroll-tokens.json --admin-token-file ./admin-token
+  --enroll-token-file ./enroll-tokens.json --users-file ./users.json
+# the console and the device view answer to that account
+curl -u "alice:$OPERATOR_PASSWORD" http://127.0.0.1:8443/api/v1/devices
 go run ./cmd/cscanner-agent --server http://127.0.0.1:8443 --insecure-dev-tls \
   --state-dir ./cscanner-agent-state --enroll-token local-dev-token-0123456789 --once
 ```
@@ -498,7 +502,8 @@ runs, then stop. Do not start a later increment in the same change.
 | 12 | TUF update client, staged install, health check and rollback | done |
 | 13 | Packaging: MSI for the agent, `.deb`/`.rpm` and a container image for the server | done (MSI builds; `.deb`/`.rpm` and image are recipes only, see §4) |
 | 14 | Backup/restore and upgrade test across one version boundary; retention | done |
-| 15 | Operator authentication for the console and device view | done |
+| 15 | Operator authentication for the console and device view | done (superseded by 16) |
+| 16 | Per-user operator accounts, admin/viewer roles and an append-only audit trail | done |
 
 ### Release blockers
 
@@ -510,7 +515,7 @@ and do not publish a package, binary or image, while one is open.
 | --- | --- | --- |
 | 1 | **Only the MSI has been built, and nothing installed** | The MSI builds with WiX 5.0.2: `packaging/windows/build-msi.ps1` installs the pinned `WixToolset.Util.wixext/5.0.2` itself, so the host needs only the WiX tool. Its service row and recovery actions were read back out of the built package, and the recovery policy the MSI installs and the unit policy the `.deb`/`.rpm` install are now asserted from the shipped files by `TestShippedWindowsRecoveryPolicy` and `TestShippedLinuxUnitPolicy`, in an ordinary `go test ./...` on any host. All of that is artifact-level: the `.deb`, `.rpm` and container image still need `dpkg-deb`, `rpmbuild` and a container engine, which this host does not have; none of the four has been installed on a clean endpoint or server; and no supervisor has yet been watched retrying a crashed agent. §4 lists the commands and the host each needs. |
 | 2 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. Needs the owner's code-signing certificate and a signing step in §8's release procedure. Owner-only decision. |
-| 3 | **One shared console credential, no per-user accounts or audit trail** | The console and `GET /api/v1/devices` are closed by a single operator token and a non-loopback bind now requires it, so the server can leave loopback. What is still missing is accountability and least privilege: every operator shares the credential, there is no role separation, and no append-only audit records who revoked a device or assigned a job. `ARCHITECTURE.md` §4.4, `SECURITY.md` §3.4. |
+| 3 | **No sign-in throttling or lockout for operator accounts** | Each operator now has their own PBKDF2-hashed password and a role, and every authentication attempt and administrative decision is appended to the audit trail, so the shared credential and the missing accountability are closed. What is still missing is a limit on guessing: nothing backs off, locks an account or caps attempts per source, so a reachable console can be tried at network speed against an account nobody is watching. Needs the bounded failure counter and the lockout/backoff policy in `THREAT_MODEL.md` TB1. `ARCHITECTURE.md` §4.4, `SECURITY.md` §3.4. |
 | 4 | **No server-side release approval or rollout** | AGENTS.md §2.5 promises approval gates, channels, canary and staged rollout with progress and failure review. The agent verifies a repository it is pointed at; the server cannot approve, schedule, monitor or report a rollout, so central update orchestration does not exist yet. `AGENT_SPEC.md` §9. |
 | 5 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
 | 6 | **No release tag, and packaging and signing are manual** | `.github/workflows/ci.yml`
@@ -570,16 +575,16 @@ served the same device. What is still not verified is the operational path: no r
 clean host with enrolled agents and TLS material, and no released (rather than dev-stamped)
 builds (§10 item 5).
 
-Increment 15 is done: one shared operator token (`-admin-token-file`) closes the console and
+Increment 15 was done as one shared operator token (`-admin-token-file`), which closed the console and
 `GET /api/v1/devices` and authorises revocation and job assignment. A browser is challenged
 for Basic credentials, a script sends a bearer token, both are compared in constant time, and
 a refusal logs the path without the token and serves no device data; `/healthz` stays open for
-a load balancer. A non-loopback bind now requires enrollment and an operator token together —
+a load balancer. A non-loopback bind required enrollment and an operator token together —
 otherwise either the agent API or the fleet view would be open — and passing only one of the
 two files is refused. `TestConsoleAndDevicesRequireOperatorToken` covers the refusals, the
 Basic and bearer successes, the CSP on the authenticated page and the open health endpoint;
-the CLI refusals were run against the built binary. What remains open is per-user
-accountability (§10 item 3).
+the CLI refusals were run against the built binary. Increment 16 replaced that single
+credential; the bearer form went with it.
 
 The backup/restore review in the same change found two defects, both now covered by tests: a
 backup destination inside the data directory made the walk archive the archive it was writing,
@@ -587,6 +592,25 @@ so it is refused before anything is written (`TestBackupRefusesADestinationInsid
 and a restore unpacked the archive before checking its target, so a populated data directory is
 now reported first (`TestRestoreChecksTheTargetBeforeTheArchive`) and the final swap removes the
 empty directory before renaming over it.
+
+Increment 16 is done: the shared console credential is gone. Each operator has an account in
+`-users-file` — a user name, an `admin` or `viewer` role and a PBKDF2-HMAC-SHA256 hash (600000
+iterations, 16-byte salt) — presented as HTTP Basic credentials, which a browser prompts for
+and a script passes with `curl -u`. Passwords are verified in constant time, and an unknown
+user name costs the same PBKDF2 work as a wrong password, so neither the trail nor the timing
+says which accounts exist. A `viewer` may read the console and `GET /api/v1/devices`; only an
+`admin` may revoke a device or assign work, and that refusal is `403 forbidden`. Every
+authentication attempt, refusal and administrative decision is appended to
+`<data-dir>/audit/audit.jsonl` — one JSON object per line, written with `O_APPEND` and flushed
+before the call returns — naming the account, the role, the target, the outcome and the request
+id; no password is ever written. An action the trail cannot record is refused before it is
+applied, and accounts cannot be configured without a trail. `-add-operator` writes the account
+file `0600`, reading the password from stdin. `TestOperatorAuthenticationIsAudited`,
+`TestViewerCannotAdminister` and `TestAdminRevokeIsAudited` cover the attribution, the role
+refusal and the audit content; `internal/audit` asserts that reopening the file extends it and
+that concurrent writers never split a record; `internal/accounts` checks PBKDF2 against vectors
+from an independent implementation (the first two are also RFC 7914 §11). What is still
+missing is sign-in throttling and lockout (§10 item 3).
 
 The agent must keep reporting `missing`/`installed` exactly as its update stack reports
 them; assessment stays server-side.

@@ -91,14 +91,18 @@ referenced from [`ARCHITECTURE.md`](ARCHITECTURE.md), [`AGENT_SPEC.md`](AGENT_SP
 | Brute force / credential stuffing | Spoofing | Rate limiting, lockout/backoff, audited failures, strong password policy |
 | Missing accountability | Repudiation | Append-only audit with actor, object, outcome |
 
-**Status.** The console and `GET /api/v1/devices` are closed by one shared operator token: a
-browser is challenged for Basic credentials, a script sends a bearer token, both are compared
-in constant time, and a refusal serves neither the fleet nor the token. The routes are
-GET-only, so there is no session cookie to steal (row 1) and no mutating request to forge (row
-2). This does not satisfy the rest of the table: one credential for every operator means no
-role separation (row 3), no per-user accountability (row 6), and no rate limiting or lockout
-(row 5). Console XSS is constrained by the escaping and CSP of the served page (row 4), not by
-an import-time sanitiser.
+**Status.** The console and `GET /api/v1/devices` require a per-user operator account, and
+revoking a device or assigning work additionally requires the `admin` role: a browser is
+challenged for Basic credentials, a script passes `-u`, and the password is verified against a
+PBKDF2 hash in constant time (row 3, at the granularity of two roles). Every authentication
+attempt, every refusal and every administrative decision is appended to an append-only audit
+trail naming the account (row 6). The read routes are GET-only and no session cookie exists,
+so there is no cookie to steal (row 1) and no mutating request to forge (row 2); a token in a
+URL or cookie is not part of the design. What remains open is row 5: failures are audited and
+passwords have a 16-character minimum and a 600000-iteration hash, but nothing rate-limits,
+backs off or locks an account, so the control against guessing is the password and hash cost
+alone (`DEVELOPMENT.md` §10 item 3). Console XSS is constrained by the escaping and CSP of the
+served page (row 4), not by an import-time sanitiser.
 
 ### TB5 — Release workstation ↔ Repository
 

@@ -389,8 +389,10 @@ and signs the envelope of §5; the certificate's subject is the device id the se
 and the value of `X-CScanner-Device`.
 
 The operator endpoint `POST /api/v1/admin/revoke` takes
-`{"device_id": "…", "reason": "…"}` with `Authorization: Bearer <operator token>` and
-answers `200 {"protocol":1,"device_id":…,"revoked_at":…}`. It is not part of the agent
+`{"device_id": "…", "reason": "…"}` with HTTP Basic credentials for an operator account
+whose role is `admin` (the browser and `curl -u` form; there is no bearer credential) and
+answers `200 {"protocol":1,"device_id":…,"revoked_at":…}`. A `viewer` account receives
+`403 forbidden`, an absent or wrong credential `401 unauthorized`. It is not part of the agent
 surface and an agent certificate is never sufficient to call it.
 
 ## 7. Offline-first behaviour
@@ -672,7 +674,7 @@ Codes are stable and documented; unknown codes are logged verbatim rather than d
 Standard codes include `server_unreachable`, `tls_failure`, `auth_failed`,
 `client_certificate_required`, `device_mismatch`, `device_not_enrolled`, `device_revoked`,
 `signature_invalid`, `replay_detected`, `enroll_token_invalid`, `enroll_csr_invalid`,
-`incompatible_agent`, `schema_invalid`, `metadata_expired`,
+`incompatible_agent`, `schema_invalid`, `unauthorized`, `forbidden`, `metadata_expired`,
 `rollback_detected`, `downgrade_blocked`, `update_verify_failed`, `health_check_failed`,
 `recovery_required`, `storage_pressure`, `clock_skew`, `assessment_incomplete`,
 `not_implemented`, `internal_error`.

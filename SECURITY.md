@@ -77,8 +77,12 @@ These are permanent requirements from the project's architectural mandates.
   hash, with a five-minute freshness window and a per-process nonce cache.
 - Server secrets (DB credentials, session keys, TLS keys, policy signing key) come from the
   environment or a secret store, never from committed files.
-- Passwords are hashed with Argon2id (or the platform's current best practice) and never
-  logged. Session tokens are opaque, rotated, and stored only where required.
+- Operator passwords are hashed with PBKDF2-HMAC-SHA256 (600000 iterations, a random
+  16-byte salt per account, a 32-byte digest) and never logged; the iteration count travels
+  in the encoded hash so the work factor can be raised without invalidating accounts. Argon2id
+  would be preferable, but it needs a dependency the authentication path does not otherwise
+  have, and PBKDF2 is implemented in-tree against published vectors. There are no session
+  tokens: each request carries its own credentials.
 
 ### 3.4 Authorization
 
@@ -87,15 +91,24 @@ These are permanent requirements from the project's architectural mandates.
 - Agent identity is used only for agent-scoped routes; an agent cannot read other devices'
   data, policy, or releases beyond its channel.
 - Enrollment is token-authorised, single-use and expiring, and the server issues the device
-  id: an agent cannot assert an identity it was not given. Revocation is an operator-token
-  action, and a revoked device's sync is refused before any data is applied. The issued
-  certificate is enforced on the transport (`THREAT_MODEL.md` §3, TB6). The read-only console
-  and `GET /api/v1/devices` are authenticated by one shared operator token, sent as Basic
-  authentication by a browser or as a bearer credential by a script and compared in constant
-  time; the surfaces are GET-only, so the credential rides the TLS connection rather than a
-  session cookie. What is not implemented yet: per-user accounts and role separation behind
-  that token, and an append-only audit log.
-- All security-relevant actions are written to an append-only audit log.
+  id: an agent cannot assert an identity it was not given. Revocation is an administrative
+  action taken with an `admin` operator account, and a revoked device's sync is refused before
+  any data is applied. The issued certificate is enforced on the transport (`THREAT_MODEL.md`
+  §3, TB6).
+- Operators authenticate with their own account (`-users-file`): a user name, a PBKDF2 hash
+  and an `admin` or `viewer` role, presented as HTTP Basic credentials on every request and
+  verified in constant time. An unknown user name costs the same PBKDF2 work as a wrong
+  password. A `viewer` may read the console and `GET /api/v1/devices`; revoking a device or
+  assigning work requires `admin` and is otherwise `403 forbidden`. The read surfaces are
+  GET-only, so the credential rides the TLS connection rather than a session cookie, and
+  there is no CSRF surface. What is not implemented yet: throttling or lockout on repeated
+  failures, and authorization finer than the two roles.
+- All security-relevant actions are written to an append-only audit log:
+  `<data-dir>/audit/audit.jsonl`, one JSON object per line, appended with `O_APPEND` and
+  flushed before the request completes. It records the account, role, action, target,
+  outcome, remote address and request id for every authentication attempt, every refused
+  action and every administrative decision; it never records a password. An action the trail
+  cannot record is refused before it is applied.
 
 ### 3.5 Input handling
 

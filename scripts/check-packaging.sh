@@ -74,7 +74,7 @@ has "$dockerfile" "CGO_ENABLED=0" "server is built static"
 has "$dockerfile" "gcr.io/distroless/static-debian12:nonroot" "runtime image is distroless non-root"
 has "$dockerfile" 'CMD ["-addr", "0.0.0.0:8443"' "image binds its container address"
 has "$dockerfile" '"-enroll-token-file", "/etc/cscanner/enroll-tokens.json"' "image requires enrollment"
-has "$dockerfile" '"-admin-token-file", "/etc/cscanner/admin-token"' "image requires the operator token for revocation"
+has "$dockerfile" '"-users-file", "/etc/cscanner/users.json"' "image requires operator accounts for the console and revocation"
 
 echo
 echo "XML well-formedness"

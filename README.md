@@ -119,14 +119,15 @@ Implemented today:
   batch, so one sync costs one write.
 - Enrollment: `POST /api/v1/enroll` spends a single-use token and returns a device id the
   server chose plus a client certificate signed by the server's agent CA;
-  `POST /api/v1/admin/revoke` ends an identity with the operator token. With enrollment
+  `POST /api/v1/admin/revoke` ends an identity for an `admin` operator account. With enrollment
   configured the server serves TLS, requires that certificate on every sync and verifies a
   per-request signature, so an unenrolled, revoked or impersonating device is refused before
   any item is applied.
 - `GET /healthz`, `GET /api/v1/devices` (JSON) and `GET /` (read-only HTML console).
-  `/healthz` stays open; the device view and the console require the operator token from
-  `-admin-token-file`, which a browser supplies through a Basic challenge and a script as
-  `Authorization: Bearer`.
+  `/healthz` stays open; the device view and the console require an operator account from
+  `-users-file`, presented as HTTP Basic credentials (a browser prompts, a script passes
+  `-u`). Accounts carry an `admin` or `viewer` role, and every authentication attempt and
+  administrative action is appended to `audit/audit.jsonl` in the data directory.
 - Agent: persisted identity, Windows inventory (OS build identity plus installed
   software) and patch state (Windows Update Agent search for applicable-and-missing
   updates, the servicing stack's installed-update list, pending reboot). A failed
@@ -186,8 +187,8 @@ Implemented today:
 Not implemented yet, and deliberately not faked: release approval and rollout orchestration
 (the agent verifies a repository it is pointed at, but the server cannot approve, schedule or
 report a rollout), job expiry/cancellation, catalogue import tooling (the catalogue is a JSON
-file the operator maintains), per-user accounts, role separation and an audit trail behind the
-shared console credential, and MSIX
+file the operator maintains), throttling and lockout for repeated operator sign-in failures
+(failures are audited, but nothing limits attempts), and MSIX
 packaging (an MSIX service cannot carry the SCM recovery actions and its immutable install
 path defeats in-place update — see [`DEVELOPMENT.md`](DEVELOPMENT.md) §10). CScanner assesses
 and coordinates; the agent updates only its own verified binary.
@@ -204,9 +205,10 @@ go run ./cmd/cscanner-server -addr 127.0.0.1:8443 -data-dir ./cscanner-data
 # Without -tls-cert/-tls-key it generates a self-signed development certificate once under
 # <data-dir>/tls; a dev-build agent accepts it with -insecure-dev-tls.
 printf '{"tokens":[{"token":"dev-enrollment-token-0001","expires_at":"2027-06-01T00:00:00Z"}]}' > tokens.json
-printf 'dev-operator-token-0001' > admin-token
+read -rs OPERATOR_PASSWORD
+printf '%s' "$OPERATOR_PASSWORD" | go run ./cmd/cscanner-server -add-operator alice -users-file ./users.json
 go run ./cmd/cscanner-server -addr 127.0.0.1:8443 -data-dir ./cscanner-data \
-  -enroll-token-file ./tokens.json -admin-token-file ./admin-token
+  -enroll-token-file ./tokens.json -users-file ./users.json
 
 # one collection, enrollment and sync
 go run ./cmd/cscanner-agent -server https://127.0.0.1:8443 -insecure-dev-tls \
@@ -214,11 +216,12 @@ go run ./cmd/cscanner-agent -server https://127.0.0.1:8443 -insecure-dev-tls \
 ```
 
 The server refuses to bind a non-loopback address unless both `-enroll-token-file` and
-`-admin-token-file` are configured, because otherwise either agent sync or the console would
+`-users-file` are configured, because otherwise either agent sync or the console would
 be open; `-allow-unauthenticated-nonloopback` accepts that exposure explicitly. With them the
-console and `GET /api/v1/devices` require the operator token, and agent sync requires mutual
-TLS and a signed envelope. One shared credential means one administrator, so see
-[`SECURITY.md`](SECURITY.md) §3 before exposing it.
+console and `GET /api/v1/devices` require an operator account and agent sync requires mutual
+TLS and a signed envelope. Accounts are per-operator and carry a role, so see
+[`SECURITY.md`](SECURITY.md) §3 for what is still missing before exposing it: nothing throttles
+repeated sign-in failures yet.
 
 A patch catalogue is optional: pass `-catalogue <file>` to load one. Its shape is the
 `patch_entry` and `os_release_baseline` entities of [`ARCHITECTURE.md`](ARCHITECTURE.md)
@@ -227,9 +230,9 @@ can assess against before replacing it with vendor data. Without one, every devi
 `catalogue_gap` rather than a verdict.
 
 Enrollment is opt-in and takes two files: `-enroll-token-file` (the single-use tokens, see
-[`AGENT_SPEC.md`](AGENT_SPEC.md) §6.5) and `-admin-token-file` (the operator token that
-revokes a device). Both are required together, because an identity that cannot be revoked is
-not an identity. The agent passes `-enroll-token` once; it stores the issued identity at
+[`AGENT_SPEC.md`](AGENT_SPEC.md) §6.5) and `-users-file` (the operator accounts, one of which
+must be an `admin`, because an identity that cannot be revoked is not an identity). Both are
+required together. The agent passes `-enroll-token` once; it stores the issued identity at
 `0600` in `-state-dir` and reuses it from then on.
 
 Policy is optional and requires enrollment: pass `-policy <file>` to publish a revision. Its

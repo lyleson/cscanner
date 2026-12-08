@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"time"
 
+	"cscanner/internal/accounts"
+	"cscanner/internal/audit"
 	"cscanner/internal/buildinfo"
 	"cscanner/internal/enroll"
 	"cscanner/internal/patch"
@@ -44,11 +46,14 @@ type Config struct {
 	// trusted by network position alone, which is why cmd/cscanner-server
 	// refuses a non-loopback bind in that mode.
 	Enrollment *Enrollment
-	// OperatorToken guards the console and GET /api/v1/devices, and authorises
-	// device revocation and job assignment (operator.go). Empty means the
-	// documented local mode: the fleet view is open, which is why a
-	// non-loopback bind also requires it.
-	OperatorToken string
+	// Accounts are the operator accounts that close the console and
+	// GET /api/v1/devices and authorise device revocation and job assignment
+	// (operator.go). nil means the documented local mode: the fleet view is
+	// open, which is why a non-loopback bind also requires accounts.
+	Accounts *accounts.Set
+	// Audit receives the append-only record of every operator authentication and
+	// administrative action. It is required whenever Accounts is set.
+	Audit *audit.Log
 	// PolicyPublicKey is the PEM public half of the policy signing key. It is
 	// returned at enrollment so the agent can pin it and verify every policy
 	// revision; empty means policy is published unsigned, and an agent then
@@ -57,8 +62,8 @@ type Config struct {
 }
 
 // Enrollment is the enrollment authority: the single-use tokens that may enroll
-// a device, the CA that signs its identity certificate, and the operator token
-// that may revoke it.
+// a device and the CA that signs its identity certificate. Revocation is an
+// operator action (operator.go), not part of this authority.
 type Enrollment struct {
 	Tokens    *enroll.TokenSet
 	Authority *enroll.Authority
@@ -71,7 +76,8 @@ type Server struct {
 	data      *store.Store
 	catalogue *patch.Catalogue
 	enroll    *Enrollment
-	operator  string
+	accounts  *accounts.Set
+	audit     *audit.Log
 	policyKey string
 	replay    *replayCache
 }
@@ -98,14 +104,20 @@ func New(cfg Config) (*Server, error) {
 			return nil, errors.New("enrollment requires a token set and a certificate authority")
 		}
 	}
-	if cfg.OperatorToken != "" && len(cfg.OperatorToken) < 16 {
-		return nil, errors.New("the operator token must be at least 16 characters")
+	if cfg.Accounts != nil && cfg.Accounts.Len() == 0 {
+		return nil, errors.New("operator accounts are configured but none were loaded")
 	}
-	if cfg.Enrollment != nil && cfg.OperatorToken == "" {
+	if cfg.Accounts != nil && cfg.Audit == nil {
+		// Accountability is why the accounts exist: a server that authenticates
+		// operators but records nothing is the state this replaces, not a mode
+		// to support.
+		return nil, errors.New("operator accounts require an audit log, so every action is attributed to the account that took it")
+	}
+	if cfg.Enrollment != nil && cfg.Accounts == nil {
 		// Revocation must be possible whenever enrollment is enabled, and a
 		// server that authenticates agents but not its own console is the
 		// half-open case the non-loopback rule exists to prevent.
-		return nil, errors.New("enrollment requires an operator token of at least 16 characters, so a device can be revoked and the console can be closed")
+		return nil, errors.New("enrollment requires at least one operator account, so a device can be revoked and the console can be closed")
 	}
 	if (cfg.TLSCertFile == "") != (cfg.TLSKeyFile == "") {
 		return nil, errors.New("TLS needs both a certificate and a key")
@@ -123,34 +135,28 @@ func New(cfg Config) (*Server, error) {
 		data:      data,
 		catalogue: catalogue,
 		enroll:    cfg.Enrollment,
-		operator:  cfg.OperatorToken,
+		accounts:  cfg.Accounts,
+		audit:     cfg.Audit,
 		policyKey: cfg.PolicyPublicKey,
 		replay:    newReplayCache(),
 	}
 
 	mux := http.NewServeMux()
-	// The console and the device view name every device, so with an operator
-	// token configured they sit behind operator authentication. Without one the
-	// server is in its documented local mode and they stay open.
-	var console, devices http.Handler
-	if s.operator != "" {
-		console = s.withOperatorAuth(http.HandlerFunc(s.handleConsole))
-		devices = s.withOperatorAuth(http.HandlerFunc(s.handleDevices))
-	} else {
-		console = http.HandlerFunc(s.handleConsole)
-		devices = http.HandlerFunc(s.handleDevices)
-	}
+	// The console, the device view and the two administrative endpoints require
+	// an operator account, and each handler then checks the role it needs.
+	// Without accounts the server is in its documented local mode and the fleet
+	// view stays open.
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	// {$} matches only the exact root, so a request for another path (including
 	// GET /api/v1/sync) is not swallowed by the console route and still gets its
 	// own 404 or 405.
-	mux.Handle("GET /{$}", console)
-	mux.Handle("GET /api/v1/devices", devices)
+	mux.Handle("GET /{$}", s.operatorRoute(s.handleConsole))
+	mux.Handle("GET /api/v1/devices", s.operatorRoute(s.handleDevices))
 	mux.HandleFunc("POST "+v1.PathEnroll, s.handleEnroll)
-	mux.HandleFunc("POST "+v1.PathRevoke, s.handleRevoke)
+	mux.Handle("POST "+v1.PathRevoke, s.operatorRoute(s.handleRevoke))
 	mux.HandleFunc("POST "+v1.PathSync, s.handleSync)
 	mux.HandleFunc("GET "+v1.PathPolicyPrefix+"{revision}", s.handlePolicy)
-	mux.HandleFunc("POST "+v1.PathJobs, s.handleAssignJob)
+	mux.Handle("POST "+v1.PathJobs, s.operatorRoute(s.handleAssignJob))
 
 	s.http = &http.Server{
 		Addr:              cfg.Addr,

@@ -7,12 +7,13 @@
 # nothing in the image can be edited by an attacker who reaches it.
 #
 # The default command deliberately binds 0.0.0.0 with enrollment configured:
-# -enroll-token-file and -admin-token-file make agent sync require mutual TLS and a
-# signed envelope, and close the console and GET /api/v1/devices behind the operator
-# token; without those files the server exits instead of serving an unauthenticated
-# non-loopback listener (cmd/cscanner-server/main.go). The console has one shared
-# credential and no per-user accounts (DEVELOPMENT.md section 10), so publish the port
-# to the management network only.
+# -enroll-token-file and -users-file make agent sync require mutual TLS and a signed
+# envelope, and close the console and GET /api/v1/devices behind the operator accounts;
+# without those files the server exits instead of serving an unauthenticated
+# non-loopback listener (cmd/cscanner-server/main.go). Each account has its own password
+# hash and role, and every sign-in and administrative action is appended to
+# /data/audit/audit.jsonl. Nothing throttles repeated sign-in failures yet
+# (DEVELOPMENT.md section 10), so publish the port to the management network only.
 # syntax=docker/dockerfile:1
 
 FROM golang:1.22-bookworm AS build
@@ -46,6 +47,6 @@ ENTRYPOINT ["/usr/local/bin/cscanner-server"]
 CMD ["-addr", "0.0.0.0:8443", \
      "-data-dir", "/data", \
      "-enroll-token-file", "/etc/cscanner/enroll-tokens.json", \
-     "-admin-token-file", "/etc/cscanner/admin-token", \
+     "-users-file", "/etc/cscanner/users.json", \
      "-tls-cert", "/etc/cscanner/tls/server.crt", \
      "-tls-key", "/etc/cscanner/tls/server.key"]
