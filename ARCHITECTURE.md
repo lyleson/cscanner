@@ -153,8 +153,10 @@ the other.
   account and per peer address: the fifth consecutive one starts a cooldown of thirty seconds
   that doubles with each further failure to a five-minute cap, during which that account or
   address is answered `429 rate_limited` without hashing anything, even with the right
-  password. A success clears both counts, an attempt during a cooldown does not extend it, and
-  the counters are a bounded in-memory table, so the limit cannot become a permanent lockout.
+  password. A success clears both counts, and an attempt during a cooldown does not extend it:
+  the lock state is re-checked before a failure is counted, so an attempt already in flight when
+  the cooldown began cannot lengthen it either. The counters are a bounded in-memory table, so
+  the limit cannot become a permanent lockout.
 - `audit`: a refused operator authentication and every administrative decision is appended to
   `<data-dir>/audit/audit.jsonl` with the account, role, target, outcome, remote address and
   request id. A lockout is one record when it starts (`auth.locked`), not one per probe made

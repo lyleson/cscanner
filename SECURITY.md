@@ -110,9 +110,10 @@ These are permanent requirements from the project's architectural mandates.
   cooldown of thirty seconds that doubles with each further failure to a cap of five minutes,
   during which that account or address is answered `429 rate_limited` with `Retry-After`
   before any password is hashed, even when the password is right. A success clears both counts,
-  an attempt made during a cooldown does not extend it, and the counter table is bounded and
-  evicted least-recently-used, so guessing is slow and the control cannot become a permanent
-  lockout. Two costs are accepted: a client that keeps the hashing slot busy can still make
+  an attempt made during a cooldown does not extend it (the lock state is re-checked before a
+  failure is counted, so a request already in flight when the cooldown began cannot either), and
+  the counter table is bounded and evicted least-recently-used, so guessing is slow and the
+  control cannot become a permanent lockout. Two costs are accepted: a client that keeps the hashing slot busy can still make
   the console answer `503` (that attempt is not counted, because nothing was checked), and
   anyone who knows a user name can delay that account by up to five minutes at a time. What is
   not implemented yet: authorization finer than the two roles, and a per-source limit that

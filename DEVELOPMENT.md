@@ -631,6 +631,7 @@ that reopening the file extends it and that concurrent writers never split a rec
 checked against vectors from an independent implementation (the first two are also RFC 7914
 §11). Increment 17's coverage is `TestVerifierLocksAnAccountOut`,
 `TestVerifierLocksOutASourceWithoutLockingTheAccount`, `TestVerifierBacksOffAndCapsTheCooldown`,
+`TestVerifierAFailureInFlightWhenACooldownStartsDoesNotExtendIt`,
 `TestVerifierDoesNotCountABusyAnswerAsAFailure`, `TestVerifierClearsFailuresOnSuccess`,
 `TestVerifierFailureTableIsBounded` and `TestRepeatedSignInFailuresLockTheAccountOut` for the
 count, the cooldown and the `429 rate_limited` answer, and
@@ -644,7 +645,9 @@ reaches the limit is answered `429 rate_limited` (a new additive protocol code),
 attempt taken while it holds, even with the correct password, without a password being hashed.
 A success clears both counts, an attempt during the cooldown does not extend it, and the counter
 table is bounded and evicted least-recently-used, so the control cannot be turned into a
-permanent lockout. The source is the connection's own peer address, never a forwarded header,
+permanent lockout. The lock state is re-checked under the counter's lock before a failure is
+counted, so two requests that passed the check before either had hashed cannot lengthen the
+cooldown the first of them started. The source is the connection's own peer address, never a forwarded header,
 because a header would let a client choose its own bucket. Because a refused probe would
 otherwise write a record per request, only the failure that starts a cooldown is audited
 (`auth.locked`); the probes during it are logged. The verifier also gives its single hashing slot

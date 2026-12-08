@@ -33,7 +33,10 @@ import (
 //     is hashed, for a cooldown that starts at LockoutBase, doubles with each
 //     further failure and is capped at LockoutMax. A success clears both counts,
 //     and an attempt made during a cooldown does not extend it, so the limit
-//     cannot be turned into a permanent denial of an account.
+//     cannot be turned into a permanent denial of an account. The lock state is
+//     re-checked under the counter's lock before a failure is counted, so that
+//     holds for a request that was already being verified when the cooldown
+//     began as well as for one refused at the door.
 //
 // None of these is an authentication bypass. The cache is process-local, expires,
 // is size-bounded and never records a failure; the counters are process-local,
@@ -201,11 +204,13 @@ func (v *Verifier) Authenticate(source, username, password string) (Account, boo
 
 	acct, ok := v.set.Verify(username, password)
 	if !ok {
-		retry, bySource := v.recordFailure(akey, skey, haveSource)
+		retry, started, bySource := v.recordFailure(akey, skey, haveSource)
 		if retry <= 0 {
 			return Account{}, false, nil
 		}
-		return Account{}, false, &LockoutError{Retry: retry, Started: true, BySource: bySource}
+		// started is false when another request had already started the cooldown
+		// while this one was hashing, so the caller records the transition once.
+		return Account{}, false, &LockoutError{Retry: retry, Started: started, BySource: bySource}
 	}
 	v.remember(ckey)
 	v.clearFailures(akey, skey, haveSource)
@@ -233,38 +238,54 @@ func (v *Verifier) lockedOut(akey, skey [32]byte, haveSource bool) (time.Duratio
 }
 
 // recordFailure counts a refusal against both keys and reports the cooldown this
-// failure started, if it reached the limit. Zero means the attempt is answered
-// as refused credentials and nothing is locked yet.
-func (v *Verifier) recordFailure(akey, skey [32]byte, haveSource bool) (time.Duration, bool) {
+// failure is answered with, if either key is or becomes locked, whether this
+// failure is the one that started it, and which key is responsible. Zero means
+// the attempt is answered as refused credentials and nothing is locked yet.
+func (v *Verifier) recordFailure(akey, skey [32]byte, haveSource bool) (time.Duration, bool, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	now := v.now()
 	var retry time.Duration
-	var bySource bool
-	if until := v.bump(akey, now); until.After(now) {
-		retry = until.Sub(now)
+	var bySource, started bool
+	if until, began := v.bump(akey, now); now.Before(until) {
+		retry, started = until.Sub(now), began
 	}
 	if haveSource {
-		if until := v.bump(skey, now); until.After(now) {
+		until, began := v.bump(skey, now)
+		started = started || began
+		if now.Before(until) {
 			if d := until.Sub(now); d > retry {
 				retry, bySource = d, true
 			}
 		}
 	}
-	// Any cooldown that ends in the future was started by this failure: a key
-	// already in cooldown is refused before its password is hashed, so it never
-	// reaches this function.
-	return retry, bySource
+	return retry, started, bySource
 }
 
-// bump records one failure for key and returns the end of its cooldown, or the
-// zero time while it is still under the limit.
-func (v *Verifier) bump(key [32]byte, now time.Time) time.Time {
+// bump records one failure for key and returns the end of its cooldown and
+// whether this failure started it, or the zero time while it is still under the
+// limit.
+//
+// A key that is already in cooldown is left as it is. Two requests can pass the
+// lockout check before either has hashed, and the one that finishes second must
+// not lengthen a cooldown the first one started: the promise that an attempt made
+// during a cooldown does not extend it has to hold for the attempts that were
+// already in flight when it began.
+func (v *Verifier) bump(key [32]byte, now time.Time) (time.Time, bool) {
 	a, ok := v.lock[key]
 	if !ok {
 		v.evict(now)
 		a = &attempts{}
 		v.lock[key] = a
+	}
+	if now.Before(a.until) {
+		// Another request reached the limit for this key after this one passed the
+		// check. Its cooldown stands and this failure is neither counted nor
+		// extended, because it was refused for a reason that already applied. Only
+		// the entry's age moves, so a live cooldown is not the first candidate for
+		// eviction.
+		a.last = now
+		return a.until, false
 	}
 	if now.Sub(a.last) > v.idle {
 		// The count is stale: a failure a quarter of an hour ago is not part of
@@ -274,7 +295,7 @@ func (v *Verifier) bump(key [32]byte, now time.Time) time.Time {
 	a.fails++
 	a.last = now
 	if a.fails < v.limit {
-		return time.Time{}
+		return time.Time{}, false
 	}
 	cool := v.base
 	for i := v.limit; i < a.fails && cool < v.max; i++ {
@@ -284,7 +305,7 @@ func (v *Verifier) bump(key [32]byte, now time.Time) time.Time {
 		cool = v.max
 	}
 	a.until = now.Add(cool)
-	return a.until
+	return a.until, true
 }
 
 // clearFailures forgets the counts for a key that just signed in correctly.

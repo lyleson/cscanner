@@ -108,7 +108,8 @@ at five consecutive failures the key is locked out with a cooldown of thirty sec
 doubles per further failure and stops at five minutes. A locked key is refused `429
 rate_limited` with `Retry-After` before any password is hashed, even when the password is
 correct; a success clears both counts, and an attempt made during a cooldown does not extend
-it, so a lockout always ends on its own. The failure that starts a cooldown is one audit record
+it — the lock state is re-checked before a failure is counted, so one already in flight when the
+cooldown began does not either — so a lockout always ends on its own. The failure that starts a cooldown is one audit record
 (`auth.locked`); the probes refused while it holds are logged but not recorded, so a refused
 client cannot grow the trail at network speed (row 6). The counters are in memory, bounded and
 evicted least-recently-used, so they are lost on restart and an attacker able to make very many

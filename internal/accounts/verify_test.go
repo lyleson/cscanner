@@ -306,6 +306,79 @@ func TestVerifierBacksOffAndCapsTheCooldown(t *testing.T) {
 	}
 }
 
+// Two requests can both pass the lockout check before either failure has been
+// counted. The one that finishes hashing after another has started the cooldown
+// must not extend it: the lock state is re-checked under the counter's lock, so
+// overlapping attempts cannot lengthen their own lockout past LockoutBase.
+func TestVerifierAFailureInFlightWhenACooldownStartsDoesNotExtendIt(t *testing.T) {
+	// A slower hash than testVerifierSet's keeps the first request working while
+	// the others pass the lockout check, which is the overlap this test is about.
+	hash, err := hashPassword("operator-password-0001", 60000)
+	if err != nil {
+		t.Fatalf("hashPassword: %v", err)
+	}
+	set := New()
+	if err := set.Add(Account{Username: "alice", Role: RoleAdmin, PasswordHash: hash}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	v := NewVerifier(set)
+	v.wait = 30 * time.Second // the work is bounded here, not the test's patience
+	v.base = time.Second
+	v.max = 4 * time.Second
+
+	const source = "192.0.2.10"
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var retries []time.Duration
+	var trips int
+	for i := 0; i < 2*FailureLimit; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, ok, err := v.Authenticate(source, "alice", "wrong-operator-password")
+			if ok {
+				t.Error("a wrong password was accepted")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			var lock *LockoutError
+			switch {
+			case err == nil:
+			case errors.As(err, &lock):
+				if lock.Started {
+					trips++
+				}
+				retries = append(retries, lock.Retry)
+			default:
+				t.Errorf("Authenticate error = %v", err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	// Exactly one failure reached the limit, and every refusal reports a cooldown
+	// no longer than the one that failure started.
+	if trips != 1 {
+		t.Errorf("%d failures claimed to start the cooldown, want 1", trips)
+	}
+	for _, retry := range retries {
+		if retry > v.base {
+			t.Errorf("a refusal reports %v, past the %v the first failure started", retry, v.base)
+		}
+	}
+
+	// The stored cooldown agrees: it ends no later than one started just now.
+	v.mu.Lock()
+	remaining := v.lock[v.failureKey(keyAccount, "alice")].until.Sub(v.now())
+	v.mu.Unlock()
+	if remaining > v.base {
+		t.Errorf("the account's cooldown still runs %v, past the %v it should have started with", remaining, v.base)
+	}
+}
+
 // The failure table is size-bounded, so a client sending many distinct user names
 // or addresses cannot grow the process's memory.
 func TestVerifierFailureTableIsBounded(t *testing.T) {
