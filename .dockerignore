@@ -1,5 +1,5 @@
-# Build context for packaging/server/Dockerfile: only go.mod, cmd/ and internal/ are
-# copied by it, so everything else stays out of the context.
+# Build context for packaging/server/Dockerfile: only go.mod, cmd/, internal/ and LICENSE
+# are copied by it, so everything else stays out of the context.
 .toolchain/
 .git/
 dist/

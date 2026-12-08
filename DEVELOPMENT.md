@@ -461,7 +461,9 @@ Release procedure: version bump → changelog → reproducible build → tests �
 with the offline release key → publish TUF metadata → record release in the server as
 *unapproved* → operator approves into channels. `VERSION=1.0.0 scripts/build-release.sh` is the
 reproducible-build step: it writes the per-product binaries and `SHA256SUMS` under
-`dist/release/`, and stops there — packaging, signing and publication are separate steps. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
+`dist/release/`, and stops there — packaging, signing and publication are separate steps.
+`.github/workflows/ci.yml` runs that step, with the tests, on every push and pull request;
+it does not tag, package or publish. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
 and [`UPGRADE.md`](UPGRADE.md) §3.
 
 Versioning: SemVer per product. Pre-1.0, minor bumps may change behaviour; protocol and schema
@@ -511,10 +513,12 @@ and do not publish a package, binary or image, while one is open.
 | 3 | **One shared console credential, no per-user accounts or audit trail** | The console and `GET /api/v1/devices` are closed by a single operator token and a non-loopback bind now requires it, so the server can leave loopback. What is still missing is accountability and least privilege: every operator shares the credential, there is no role separation, and no append-only audit records who revoked a device or assigned a job. `ARCHITECTURE.md` §4.4, `SECURITY.md` §3.4. |
 | 4 | **No server-side release approval or rollout** | AGENTS.md §2.5 promises approval gates, channels, canary and staged rollout with progress and failure review. The agent verifies a repository it is pointed at; the server cannot approve, schedule, monitor or report a rollout, so central update orchestration does not exist yet. `AGENT_SPEC.md` §9. |
 | 5 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
-| 6 | **No release tag or CI build job** | `CHANGELOG.md` records every increment and `scripts/build-release.sh` builds the eight static
-binaries and their `SHA256SUMS` reproducibly on any host, but nothing is tagged, no CI job runs
-that script, and packaging and signing are still manual, so §8's release procedure has no
-release to name. |
+| 6 | **No release tag, and packaging and signing are manual** | `.github/workflows/ci.yml`
+runs the tests and `scripts/build-release.sh` on every push and pull request, so the build no
+longer depends on one machine, and a repeat build of the same version was checked to produce
+identical `SHA256SUMS` on the development host. That job builds version `0.0.0-ci.N` and
+publishes nothing: no product is tagged, it builds no package and signs nothing, so §8's
+release procedure still has no release to name. |
 | 7 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision

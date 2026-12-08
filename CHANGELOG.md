@@ -47,3 +47,8 @@ product is tagged, its entries move under that version.
 - Windows MSI, Linux `.deb` and `.rpm`, and a distroless server container image, each
   installing the supervisor retry policy the rollback depends on and carrying the MIT licence
   notice.
+
+### Build
+
+- CI (`.github/workflows/ci.yml`) runs the tests and the reproducible release build on every
+  push and pull request; it neither tags nor publishes.

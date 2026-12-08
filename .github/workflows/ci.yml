@@ -1,0 +1,57 @@
+# Continuous integration: the tests and the reproducible release build, so neither
+# depends on one developer machine (DEVELOPMENT.md section 4 and 8).
+#
+# This builds and discards. It does not tag a product, build a package, sign anything
+# or publish an artifact: DEVELOPMENT.md section 10 keeps those as manual steps behind
+# the release blockers. The version is deliberately not a release version.
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+
+  release-build:
+    name: Release build (not published)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build the release binaries
+        env:
+          VERSION: "0.0.0-ci.${{ github.run_number }}"
+        run: bash scripts/build-release.sh
+      # A build that produced no binaries, or a checksum file that does not match
+      # them, is a failed release build. Nothing is uploaded.
+      - name: Verify the checksums
+        run: |
+          set -euo pipefail
+          for dir in dist/release/*/; do
+            echo "verifying $dir"
+            (cd "$dir" && sha256sum -c --strict SHA256SUMS)
+          done

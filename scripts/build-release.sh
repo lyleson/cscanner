@@ -18,6 +18,15 @@ if [ -z "$version" ]; then
     echo "VERSION is required, for example: VERSION=1.0.0 scripts/build-release.sh" >&2
     exit 1
 fi
+# The version names a directory under dist/release that is removed before it is
+# rebuilt, so it must not be able to name any other path: a slash, a leading dot
+# or any other character outside a version is refused before anything is touched.
+case $version in
+    *[!0-9A-Za-z.+-]* | .*)
+        echo "VERSION must be a version such as 1.0.0, not '$version'" >&2
+        exit 1
+        ;;
+esac
 
 go_exe=${GO_EXE:-}
 if [ -z "$go_exe" ]; then
@@ -26,6 +35,10 @@ if [ -z "$go_exe" ]; then
     else
         go_exe=go
     fi
+fi
+if ! "$go_exe" version >/dev/null 2>&1; then
+    echo "$go_exe was not found or is not runnable; install Go or set GO_EXE." >&2
+    exit 1
 fi
 if ! command -v sha256sum >/dev/null 2>&1; then
     echo "sha256sum was not found; it is needed for the checksum file." >&2
