@@ -137,8 +137,12 @@ func (a *Agent) rollbackRestart(ctx context.Context, pending *update.PendingRest
 // release, and TUF still verifies it, so the server can hold an update back but
 // cannot ship one (AGENT_SPEC.md §9).
 func (a *Agent) checkForUpdate(ctx context.Context, directive *v1.UpdateDirective) {
-	if a.updateClient == nil {
-		return
+	check := a.checkApproved
+	if check == nil {
+		if a.updateClient == nil {
+			return
+		}
+		check = a.updateClient.CheckApproved
 	}
 	var approved *update.Approval
 	if directive != nil && directive.Release != "" {
@@ -147,7 +151,7 @@ func (a *Agent) checkForUpdate(ctx context.Context, directive *v1.UpdateDirectiv
 			SHA256:  directive.SHA256,
 		}
 	}
-	staged, err := a.updateClient.CheckApproved(ctx, approved)
+	staged, err := check(ctx, approved)
 	if err != nil {
 		a.log.Error("update check failed", "code", update.CodeOf(err), "error", err)
 		a.updateEvent("error", "update check failed ("+update.CodeOf(err)+"): "+err.Error())

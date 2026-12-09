@@ -142,6 +142,11 @@ type Agent struct {
 	// configured.
 	updateClient *update.Client
 	installer    *update.Installer
+	// checkApproved is the update check SyncOnce performs. Production leaves it
+	// nil, so updateClient.CheckApproved runs; a test sets it to see what the
+	// sync hands the check, because a gate that is never applied looks exactly
+	// like a repository with nothing new to offer.
+	checkApproved func(context.Context, *update.Approval) (*update.Staged, error)
 	// reportedUpdateVersion is the staged version already reported, so a staged
 	// update that is not installed does not queue the same log every sync.
 	reportedUpdateVersion string

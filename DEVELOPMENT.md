@@ -550,8 +550,9 @@ does not gate updates. A rejection, or a `not_before` that has not arrived, offe
 Covered by `TestReleaseApprovalGatesAChannel`, `TestReleaseDecisionIsValidated`,
 `TestOpenMigratesAVersionOneDocument`, `TestOpenRefusesAnUnsupportedSchema`,
 `TestSyncCarriesTheApprovedRelease`, `TestReleaseDecisionIsAdminOnlyAndAudited`,
-`TestCheckRefusesAReleaseTheServerHasNotApproved` and
-`TestCheckRefusesAnApprovalWithAnotherHash`.
+`TestCheckRefusesAReleaseTheServerHasNotApproved`,
+`TestCheckRefusesAnApprovalWithAnotherHash` and
+`TestSyncOnceHandsTheApprovedReleaseToTheUpdateCheck`.
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision
