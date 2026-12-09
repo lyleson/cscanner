@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,12 +20,13 @@ func approvedFor(t *testing.T, s *Store, channel, version string, at time.Time) 
 	}
 }
 
-// deviceInWave returns a device id that the rollout places in wave want.
+// deviceInWave returns a device id that the rollout places in wave want, and
+// that no wave names explicitly.
 func deviceInWave(t *testing.T, r Rollout, want int) string {
 	t.Helper()
 	for i := 0; i < 20000; i++ {
 		id := "device-" + strconv.Itoa(i)
-		if r.waveIndex(id) == want {
+		if r.waveIndex(id, "") == want {
 			return id
 		}
 	}
@@ -271,6 +273,235 @@ func TestRolloutProgressKeepsWavesApart(t *testing.T) {
 	status = s.Progress(roll, now.Add(2*time.Hour))
 	if len(status.Waves[1].Failed) != 1 || status.Waves[1].Failed[0].DeviceID != late {
 		t.Errorf("failed = %+v, want the device once its wave opened", status.Waves[1].Failed)
+	}
+}
+
+// A wave can name devices and groups instead of a share of the channel: the
+// names decide first, so an explicit selection is not also placed by a bucket.
+func TestRolloutTargetsDevicesAndGroupsExplicitly(t *testing.T) {
+	s := NewMemory()
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	approvedFor(t, s, "stable", "0.3.0", now)
+
+	syncAs(t, s, "dev-canary", "stable", "0.2.0", nil, now)
+	syncAs(t, s, "dev-ring", "stable", "0.2.0", nil, now)
+	for i := 0; i < 40; i++ {
+		syncAs(t, s, "dev-fleet-"+strconv.Itoa(i), "stable", "0.2.0", nil, now)
+	}
+	if got, err := s.SetDeviceGroup("dev-ring", "ring-1"); err != nil || got != "ring-1" {
+		t.Fatalf("SetDeviceGroup = %q, %v; want ring-1", got, err)
+	}
+
+	roll, err := s.CreateRollout(Rollout{
+		ID: "r-1", Channel: "stable",
+		Waves: []Wave{
+			{Devices: []string{"dev-canary"}},
+			{Groups: []string{"ring-1"}, StartsAfter: time.Minute},
+			{Percent: 100, StartsAfter: 2 * time.Minute},
+		},
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateRollout: %v", err)
+	}
+	if strings.Join(roll.Waves[0].Devices, ",") != "dev-canary" || roll.Waves[0].Percent != 0 {
+		t.Fatalf("wave one = %+v, want the canary named and no share", roll.Waves[0])
+	}
+	if strings.Join(roll.Waves[1].Groups, ",") != "ring-1" {
+		t.Fatalf("wave two = %+v, want the ring named", roll.Waves[1])
+	}
+
+	// The named device installs with its wave, the group with its own, and the
+	// rest of the channel with the share.
+	fleet := deviceInWave(t, roll, 2)
+	if _, ok := s.ApprovedRelease("stable", "dev-canary", now); !ok {
+		t.Error("the wave that names the device did not offer it the release")
+	}
+	if _, ok := s.ApprovedRelease("stable", "dev-ring", now); ok {
+		t.Error("a device in a group was offered the release before that wave started")
+	}
+	if _, ok := s.ApprovedRelease("stable", fleet, now.Add(time.Minute)); ok {
+		t.Error("a device in the share was offered the release before that wave started")
+	}
+	if _, ok := s.ApprovedRelease("stable", "dev-ring", now.Add(time.Minute)); !ok {
+		t.Error("the wave that names the group did not offer its devices the release")
+	}
+	if _, ok := s.ApprovedRelease("stable", fleet, now.Add(2*time.Minute)); !ok {
+		t.Error("the share did not offer the release once its window opened")
+	}
+
+	// Progress counts the named device in its own wave, not in the share.
+	status := s.Progress(roll, now)
+	if status.Waves[0].Devices != 1 || status.Waves[1].Devices != 1 {
+		t.Errorf("waves = %d and %d devices, want one each", status.Waves[0].Devices, status.Waves[1].Devices)
+	}
+}
+
+// A wave that promotes on health waits at its window until the wave before it is
+// complete and reported no failures, so a bad first wave stops the plan.
+func TestRolloutWaitsForTheWaveBeforeItToBeHealthy(t *testing.T) {
+	s := NewMemory()
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	approvedFor(t, s, "stable", "0.3.0", now)
+	syncAs(t, s, "dev-first", "stable", "0.2.0", nil, now)
+	syncAs(t, s, "dev-second", "stable", "0.2.0", nil, now)
+
+	plan := func(id string) Rollout {
+		return Rollout{
+			ID: id, Channel: "stable",
+			Waves: []Wave{
+				{Devices: []string{"dev-first"}},
+				{Devices: []string{"dev-second"}, PromoteOnHealth: true, StartsAfter: time.Minute},
+			},
+		}
+	}
+	roll, err := s.CreateRollout(plan("r-1"), now)
+	if err != nil {
+		t.Fatalf("CreateRollout: %v", err)
+	}
+	opened := now.Add(time.Minute)
+	if _, ok := s.ApprovedRelease("stable", "dev-first", now); !ok {
+		t.Error("the first wave was withheld while its window was open")
+	}
+
+	// The second wave's window is open but the first wave has not finished, so
+	// it is blocked and its devices are withheld.
+	if _, ok := s.ApprovedRelease("stable", "dev-second", opened); ok {
+		t.Error("a wave was offered the release before the wave before it was healthy")
+	}
+	wave := s.Progress(roll, opened).Waves[1]
+	if !wave.WindowOpen || !wave.Blocked || wave.Started {
+		t.Fatalf("wave two = %+v, want its window open, blocked and not started", wave)
+	}
+	if s.Progress(roll, now).Waves[1].Blocked {
+		t.Error("a wave whose window has not opened is reported blocked, not pending")
+	}
+
+	// The first wave reports the release, which promotes the second one.
+	syncAs(t, s, "dev-first", "stable", "0.3.0", nil, opened)
+	if _, ok := s.ApprovedRelease("stable", "dev-second", opened); !ok {
+		t.Error("the second wave was not promoted when the first one completed")
+	}
+	if wave := s.Progress(roll, opened).Waves[1]; !wave.Started || wave.Blocked {
+		t.Errorf("wave two = %+v, want it promoted", wave)
+	}
+
+	// A first wave that reports a failure holds the second one instead.
+	if _, err := s.SetRolloutState("r-1", RolloutCancelled); err != nil {
+		t.Fatalf("cancelling: %v", err)
+	}
+	syncAs(t, s, "dev-first", "stable", "0.2.0", []v1.LogEntry{{
+		ItemID: "log-1", Level: "error", Module: "update", At: now.Add(time.Second),
+		Message: "update install failed",
+	}}, now.Add(time.Second))
+	failed, err := s.CreateRollout(plan("r-2"), now)
+	if err != nil {
+		t.Fatalf("CreateRollout: %v", err)
+	}
+	status := s.Progress(failed, opened)
+	if !status.Waves[1].Blocked {
+		t.Error("a wave was promoted over a failure in the wave before it")
+	}
+	if len(status.Waves[0].Failed) != 1 {
+		t.Errorf("wave one failures = %+v, want the device's own report", status.Waves[0].Failed)
+	}
+	if _, ok := s.ApprovedRelease("stable", "dev-second", opened); ok {
+		t.Error("a failed first wave still offered the release to the second one")
+	}
+}
+
+// A wave that reached nobody proves nothing about the release, so it does not
+// promote the wave after it: a group that emptied after the plan was made must
+// not pass as a canary that succeeded.
+func TestRolloutDoesNotPromoteOverAWaveThatReachedNobody(t *testing.T) {
+	s := NewMemory()
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	approvedFor(t, s, "stable", "0.3.0", now)
+	syncAs(t, s, "dev-ring", "stable", "0.2.0", nil, now)
+	syncAs(t, s, "dev-next", "stable", "0.2.0", nil, now)
+	if _, err := s.SetDeviceGroup("dev-ring", "ring-1"); err != nil {
+		t.Fatalf("SetDeviceGroup: %v", err)
+	}
+	roll, err := s.CreateRollout(Rollout{
+		ID: "r-1", Channel: "stable",
+		Waves: []Wave{
+			{Groups: []string{"ring-1"}},
+			{Devices: []string{"dev-next"}, PromoteOnHealth: true, StartsAfter: time.Minute},
+		},
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateRollout: %v", err)
+	}
+	// The ring empties before its wave opens.
+	if _, err := s.SetDeviceGroup("dev-ring", ""); err != nil {
+		t.Fatalf("clearing the group: %v", err)
+	}
+
+	opened := now.Add(time.Minute)
+	status := s.Progress(roll, opened)
+	if status.Waves[0].Devices != 0 || !status.Waves[0].Complete {
+		t.Fatalf("wave one = %+v, want it complete over no device", status.Waves[0])
+	}
+	if !status.Waves[1].Blocked || status.Waves[1].Started {
+		t.Errorf("wave two = %+v, want it held back by a wave that reached nobody", status.Waves[1])
+	}
+	if _, ok := s.ApprovedRelease("stable", "dev-next", opened); ok {
+		t.Error("a wave that reached nobody still offered the release to the next one")
+	}
+}
+
+// A plan that names a device or a group the channel does not have is refused at
+// plan time, so a typo cannot become a wave that reaches nobody.
+func TestRolloutRefusesTargetsTheChannelDoesNotHave(t *testing.T) {
+	s := NewMemory()
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	approvedFor(t, s, "stable", "0.3.0", now)
+	approvedFor(t, s, "beta", "0.3.0", now)
+	syncAs(t, s, "dev-stable", "stable", "0.2.0", nil, now)
+	syncAs(t, s, "dev-beta", "beta", "0.2.0", nil, now)
+	if _, err := s.SetDeviceGroup("dev-stable", "ring-1"); err != nil {
+		t.Fatalf("SetDeviceGroup: %v", err)
+	}
+	if _, err := s.SetDeviceGroup("dev-stable", "not a group"); !errors.Is(err, ErrInvalidGroup) {
+		t.Errorf("group name \"not a group\" = %v, want ErrInvalidGroup", err)
+	}
+	if _, err := s.SetDeviceGroup("dev-ghost", "ring-1"); !errors.Is(err, ErrUnknownDevice) {
+		t.Errorf("grouping an unknown device = %v, want ErrUnknownDevice", err)
+	}
+
+	cases := []struct {
+		name  string
+		waves []Wave
+	}{
+		{"a device that never synced", []Wave{{Devices: []string{"dev-ghost"}}}},
+		{"a device on another channel", []Wave{{Devices: []string{"dev-beta"}}}},
+		{"a group no device is in", []Wave{{Groups: []string{"ring-9"}}}},
+		{"a device in two waves", []Wave{{Devices: []string{"dev-stable"}}, {
+			Devices: []string{"dev-stable"}, StartsAfter: time.Minute}}},
+		{"a group in two waves", []Wave{{Groups: []string{"ring-1"}}, {
+			Groups: []string{"ring-1"}, StartsAfter: time.Minute}}},
+		{"promotion on the first wave", []Wave{{Devices: []string{"dev-stable"}, PromoteOnHealth: true}}},
+		{"a wave that names nothing", []Wave{{Percent: 0}}},
+	}
+	for i, tc := range cases {
+		if _, err := s.CreateRollout(Rollout{
+			ID: "r-" + strconv.Itoa(i), Channel: "stable", Waves: tc.waves,
+		}, now); err == nil {
+			t.Errorf("%s was accepted", tc.name)
+		}
+	}
+	if got := len(s.Rollouts()); got != 0 {
+		t.Fatalf("%d rollouts were recorded for refused plans", got)
+	}
+
+	// Clearing the group takes the device out of the name, so a plan that
+	// targets it is refused again.
+	if _, err := s.SetDeviceGroup("dev-stable", ""); err != nil {
+		t.Fatalf("clearing the group: %v", err)
+	}
+	if _, err := s.CreateRollout(Rollout{
+		ID: "r-ok", Channel: "stable", Waves: []Wave{{Groups: []string{"ring-1"}}},
+	}, now); !errors.Is(err, ErrRolloutTarget) {
+		t.Errorf("a plan for a cleared group = %v, want ErrRolloutTarget", err)
 	}
 }
 

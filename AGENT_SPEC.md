@@ -580,6 +580,17 @@ names no release of its own — it takes the channel's approved version and hash
 can delay an update for part of a fleet but can never offer one that was not approved. A
 halted plan withholds the release from every device until it is resumed or cancelled.
 
+A wave targets its devices in one of three ways: by device id, by the group an operator put the
+device in, or by a share of the channel placed by a stable hash. An explicit selection decides
+before the share, so a named device is not also placed by a bucket, and a device belongs to at
+most one wave. The group is the server's record, set through `POST
+/api/v1/admin/device-group`, so a device cannot move itself into a wave. A wave can also
+promote on health: its window opens only once the wave before it is complete and reported no
+failures, so a bad canary stops the plan instead of the next wave inheriting it. A wave that
+reached no device has reported nothing about the release, so it does not promote the next wave
+either: a group that emptied must not pass as a canary. A wave held back that way is `blocked`,
+not `pending`, and its devices are withheld until the wave before it is healthy.
+
 `-update-install` keeps a verified target: the running binary is moved to
 `<binary>.previous`, the staged file takes its place, and `<binary> -selftest` (bounded at 5
 minutes) checks the state directory, stored identity, policy and queue. A failed self-test
@@ -651,12 +662,11 @@ build: a build that cannot start at all is retried the same way and then left fa
 (`StartLimitBurst`) or stopped (the SCM's final `none` action) for the operator, because the retry
 starts the very bytes that do not run.
 
-Not implemented: rollout targeting by device or group (a wave covers a share of the channel),
-promotion on wave health (waves advance on their schedule, and an operator halts or cancels a
-plan), per-wave maintenance windows, and a console view (release approval, rollouts and their
-progress are API-only). Release approval and staged rollouts themselves are implemented: the
-server names the release and hash an agent may install, decides when each wave may install it,
-and anything else is refused in `blocked(approval)`. Also not implemented: the packaging that
+Not implemented: per-wave maintenance windows and a console view (release approval, rollouts,
+their targets and their progress are API-only). Release approval and staged rollouts are
+implemented: the server names the release and hash an agent may install, decides which devices
+may install it and when — by device id, by group, by share of the channel, and by the health of
+the wave before it — and anything else is refused in `blocked(approval)`. Also not implemented: the packaging that
 installs the service definitions and
 starts the agent with `-service` (the systemd unit with its `Restart=` policy, the SCM service
 with its recovery actions; `DEVELOPMENT.md` §10), detached package signatures and OS package

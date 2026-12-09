@@ -42,6 +42,9 @@ const (
 	ActionDeviceRevoke = "device.revoke"
 	// ActionJobAssign is work being assigned to a device.
 	ActionJobAssign = "job.assign"
+	// ActionDeviceGroup puts a device in a group, which a rollout wave targets
+	// instead of a share of the channel (AGENT_SPEC.md §9).
+	ActionDeviceGroup = "device.group"
 	// ActionReleaseApprove is one release becoming a channel's install pointer.
 	// The approval names the package hash, so the record says exactly which
 	// artifact the fleet may install (AGENT_SPEC.md §9).

@@ -157,6 +157,14 @@ directive, and it takes its release from the channel's approval, so an agent can
 staged rollout from a slow administrator. The rollout endpoints are operator-only and no agent
 calls them.
 
+That holds for the plan's selection as well: a wave names its devices with `device_ids`, their
+`groups`, or a `percent` share, and can set `promote_on_health`, so a wave waits for the one
+before it. `POST /api/v1/admin/device-group` sets a device's group. All of these are operator
+surface — additive fields on a request an agent never sends — and the sync response is
+unchanged, so no support window moves. The device group and the wave targets are stored in the
+state document, which is schema 4; a schema 3 document has neither and is read as-is, so the
+upgrade needs no manual migration.
+
 ## 5. Deprecation and migration policy
 
 1. A version axis is never removed in a patch release.

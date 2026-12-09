@@ -181,3 +181,98 @@ func TestRolloutDecisionsAreAdminOnlyAndAudited(t *testing.T) {
 		}
 	}
 }
+
+// A wave can name a device and a group, and a wave that promotes on health waits
+// until the wave before it reports the release.
+func TestRolloutTargetsAGroupAndPromotesOnHealth(t *testing.T) {
+	srv, s, _ := newOperatorServerWith(t)
+	now := time.Now().UTC()
+	if _, err := s.data.DecideRelease(store.Release{
+		Channel: "stable", Version: "0.3.0", SHA256: testApprovalSHA, State: store.ReleaseApproved,
+	}, now); err != nil {
+		t.Fatalf("DecideRelease: %v", err)
+	}
+	for _, uuid := range []string{"device-canary", "device-ring"} {
+		syncAgent(t, srv, uuid, "stable", "0.2.0", nil)
+	}
+	group := `{"device_id":"device-ring","group":"ring-1"}`
+	if resp, payload := post(t, srv, v1.PathDeviceGroup, group, adminAuth()); resp.StatusCode != http.StatusOK {
+		t.Fatalf("group status = %d, want 200: %s", resp.StatusCode, payload)
+	}
+
+	roll := postRollout(t, srv, `{"channel":"stable","waves":[`+
+		`{"percent":0,"device_ids":["device-canary"]},`+
+		`{"percent":0,"groups":["ring-1"],"promote_on_health":true,"starts_after_seconds":1}]}`)
+	if len(roll.Waves) != 2 {
+		t.Fatalf("waves = %d, want 2", len(roll.Waves))
+	}
+	if strings.Join(roll.Waves[0].DeviceIDs, ",") != "device-canary" || roll.Waves[0].Percent != 0 {
+		t.Fatalf("wave one = %+v, want the canary named and no share", roll.Waves[0])
+	}
+	if strings.Join(roll.Waves[1].Groups, ",") != "ring-1" || !roll.Waves[1].PromoteOnHealth {
+		t.Fatalf("wave two = %+v, want the ring named and promoted on health", roll.Waves[1])
+	}
+
+	// The named device installs with its wave; the group waits for the clock
+	// and then for the canary's health.
+	if out := syncAgent(t, srv, "device-canary", "stable", "0.2.0", nil); out.Update == nil {
+		t.Fatal("the wave that names the device did not offer it the release")
+	}
+	if out := syncAgent(t, srv, "device-ring", "stable", "0.2.0", nil); out.Update != nil {
+		t.Fatalf("the ring got %+v before its wave started", out.Update)
+	}
+
+	time.Sleep(1100 * time.Millisecond)
+	view := getRollout(t, srv, roll.ID)
+	if view.Waves[1].State != "blocked" {
+		t.Fatalf("wave two state = %q, want blocked until the canary reports", view.Waves[1].State)
+	}
+	if out := syncAgent(t, srv, "device-ring", "stable", "0.2.0", nil); out.Update != nil {
+		t.Fatalf("the ring got %+v while its wave was blocked", out.Update)
+	}
+
+	// The canary reports the release, which promotes the ring.
+	syncAgent(t, srv, "device-canary", "stable", "0.3.0", nil)
+	view = getRollout(t, srv, roll.ID)
+	if view.Waves[1].State != "active" {
+		t.Fatalf("wave two state = %q, want active once the canary was healthy", view.Waves[1].State)
+	}
+	if out := syncAgent(t, srv, "device-ring", "stable", "0.2.0", nil); out.Update == nil || out.Update.Release != "0.3.0" {
+		t.Fatalf("the promoted wave did not offer the release: %+v", out.Update)
+	}
+}
+
+// A device group is an administrative decision: a viewer cannot set one, and the
+// change is audited before it applies.
+func TestDeviceGroupIsAdminOnlyAndAudited(t *testing.T) {
+	srv, _, path := newOperatorServerWith(t)
+	syncAgent(t, srv, "device-a", "stable", "0.2.0", nil)
+
+	group := `{"device_id":"device-a","group":"ring-1"}`
+	if resp, _ := post(t, srv, v1.PathDeviceGroup, group, viewerAuth()); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("viewer group status = %d, want 403", resp.StatusCode)
+	}
+	if resp, payload := post(t, srv, v1.PathDeviceGroup, group, adminAuth()); resp.StatusCode != http.StatusOK {
+		t.Fatalf("group status = %d, want 200: %s", resp.StatusCode, payload)
+	}
+	if resp, _ := post(t, srv, v1.PathDeviceGroup, `{"device_id":"nope","group":"ring-1"}`, adminAuth()); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown device status = %d, want 404", resp.StatusCode)
+	}
+	if resp, _ := post(t, srv, v1.PathDeviceGroup, `{"device_id":"device-a","group":"not a group"}`, adminAuth()); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("invalid group status = %d, want 400", resp.StatusCode)
+	}
+	if resp, payload := post(t, srv, v1.PathDeviceGroup, `{"device_id":"device-a","group":""}`, adminAuth()); resp.StatusCode != http.StatusOK || !strings.Contains(string(payload), `"group":""`) {
+		t.Errorf("clearing the group = %d: %s", resp.StatusCode, payload)
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading the audit trail: %v", err)
+	}
+	trail := string(raw)
+	for _, want := range []string{`"action":"device.group"`, `"target":"device-a"`} {
+		if !strings.Contains(trail, want) {
+			t.Errorf("the audit trail does not contain %s:\n%s", want, trail)
+		}
+	}
+}

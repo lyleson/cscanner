@@ -56,6 +56,13 @@ product is tagged, its entries move under that version.
   opened; a plan is refused without an approved release, for a channel that already has one, or
   when its waves do not fit in the channel. `rollout.start`/`rollout.halt`/`rollout.resume`/
   `rollout.cancel` are audited, and a halt withholds the release from the whole channel.
+- Rollout targeting and promotion: a wave covers the devices an admin names (`device_ids`), the
+  group they are in (`POST /api/v1/admin/device-group`, audited as `device.group`) or a share of
+  the channel, and an explicit selection decides before the share. A plan that names a device or
+  group the channel does not have is refused at plan time. A wave with `promote_on_health` waits
+  at its window until the wave before it has completed a device with no failure — a wave that
+  reached no device promotes nothing — is shown as `blocked` while it waits, and withholds the
+  release until then. The state document is schema 4.
 - Backup and restore of the whole data directory as one archive, refusing links, escaping
   paths, unsupported schema versions, a populated target, and a destination inside the
   directory being archived.

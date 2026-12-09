@@ -68,8 +68,11 @@ func (s *Server) handleCreateRollout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		waves = append(waves, store.Wave{
-			Percent:     wave.Percent,
-			StartsAfter: time.Duration(wave.StartsAfterSeconds) * time.Second,
+			Percent:         wave.Percent,
+			Devices:         trimmedNames(wave.DeviceIDs),
+			Groups:          trimmedNames(wave.Groups),
+			PromoteOnHealth: wave.PromoteOnHealth,
+			StartsAfter:     time.Duration(wave.StartsAfterSeconds) * time.Second,
 		})
 	}
 	plan := store.Rollout{
@@ -197,6 +200,18 @@ func (s *Server) handleSetRolloutState(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// trimmedNames trims a selection and drops the empty entries, so a request that
+// names nothing selects nothing instead of naming a device called "".
+func trimmedNames(names []string) []string {
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // rolloutTransition maps a requested state to the audit action that records it.
 func rolloutTransition(state string) (store.RolloutState, string, bool) {
 	switch strings.ToLower(strings.TrimSpace(state)) {
@@ -218,6 +233,8 @@ func rolloutErrorStatus(err error) int {
 	case errors.Is(err, store.ErrNoApprovedRelease), errors.Is(err, store.ErrRolloutInProgress),
 		errors.Is(err, store.ErrRolloutFinished):
 		return http.StatusConflict
+	case errors.Is(err, store.ErrUnknownDevice), errors.Is(err, store.ErrRolloutTarget):
+		return http.StatusBadRequest
 	}
 	return http.StatusInternalServerError
 }
@@ -231,6 +248,10 @@ func rolloutErrorCode(err error) string {
 		return protocol.CodeSchemaInvalid
 	case errors.Is(err, store.ErrRolloutFinished):
 		return protocol.CodeUnknownRollout
+	case errors.Is(err, store.ErrUnknownDevice):
+		return protocol.CodeUnknownDevice
+	case errors.Is(err, store.ErrRolloutTarget):
+		return protocol.CodeSchemaInvalid
 	}
 	return protocol.CodeInternalError
 }
@@ -240,7 +261,17 @@ func rolloutErrorCode(err error) string {
 func rolloutPlanDetail(r store.Rollout) string {
 	parts := make([]string, 0, len(r.Waves))
 	for i, w := range r.Waves {
-		parts = append(parts, fmt.Sprintf("[%d:%d%%+%s]", i+1, w.Percent, w.StartsAfter))
+		part := fmt.Sprintf("[%d:%d%%+%s", i+1, w.Percent, w.StartsAfter)
+		if len(w.Devices) > 0 {
+			part += " devices " + strings.Join(w.Devices, ",")
+		}
+		if len(w.Groups) > 0 {
+			part += " groups " + strings.Join(w.Groups, ",")
+		}
+		if w.PromoteOnHealth {
+			part += " promote_on_health"
+		}
+		parts = append(parts, part+"]")
 	}
 	return "release " + r.Version + " sha256 " + r.SHA256 + " waves " + strings.Join(parts, " ")
 }
@@ -263,8 +294,12 @@ func (s *Server) rolloutView(roll store.Rollout, now time.Time) v1.RolloutView {
 		Waves:      make([]v1.RolloutWaveView, 0, len(status.Waves)),
 	}
 	for _, w := range status.Waves {
+		selection := roll.Waves[w.Index]
 		view := v1.RolloutWaveView{
 			Percent:            w.Percent,
+			DeviceIDs:          selection.Devices,
+			Groups:             selection.Groups,
+			PromoteOnHealth:    w.PromoteOnHealth,
 			StartsAfterSeconds: int(w.StartsAfter / time.Second),
 			StartsAt:           w.StartsAt,
 			State:              waveState(w),
@@ -282,9 +317,13 @@ func (s *Server) rolloutView(roll store.Rollout, now time.Time) v1.RolloutView {
 }
 
 // waveState names a wave for the operator: pending until its window opens,
-// complete once every device in it reports the release, active in between.
+// blocked while it waits for the wave before it to become healthy (including a
+// wave before it that reached no device), complete once every device in it
+// reports the release, active in between.
 func waveState(w store.WaveProgress) string {
 	switch {
+	case w.Blocked:
+		return "blocked"
 	case !w.Started:
 		return "pending"
 	case w.Complete:

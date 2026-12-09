@@ -154,7 +154,13 @@ docker run -d --name cscanner-server -p 8443:8443 \
   the sync response offers the release only to the devices whose wave has started.
   `GET /api/v1/admin/rollouts/{id}` shows each wave's progress and the devices that reported a
   failed update, and `POST /api/v1/admin/rollouts/{id}` with `{"state":"halted"}` withholds
-  the release from the whole channel. Publish 8443 to the management network only
+  the release from the whole channel. A wave can name the devices it covers instead of a share,
+  by id or by group:
+  `{"channel":"stable","waves":[{"device_ids":["<id>"]},{"groups":["ring-1"],"promote_on_health":true,"starts_after_seconds":600}]}`.
+  `POST /api/v1/admin/device-group` with `{"device_id":"<id>","group":"ring-1"}` puts a
+  device in a group; an empty `group` takes it out. A wave with `promote_on_health` stays
+  `blocked` until the wave before it is complete and reported no failure, and its devices are
+  not offered the release until then. Publish 8443 to the management network only
   ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10).
 
 ## 3. Update origin

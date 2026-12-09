@@ -17,6 +17,15 @@ import (
 // silently never applying to it.
 const DefaultChannel = "stable"
 
+// deviceChannel is the channel a device belongs to: the one it reports, or the
+// default when it reports none.
+func deviceChannel(d *Device) string {
+	if d.Channel == "" {
+		return DefaultChannel
+	}
+	return d.Channel
+}
+
 // maxWaves bounds one rollout. A longer list is no longer a staged rollout an
 // operator can read at a glance.
 const maxWaves = 10
@@ -49,14 +58,36 @@ var (
 	// ErrRolloutFinished is a decision about a cancelled rollout, which is
 	// final: a new plan is the way to roll the release out again.
 	ErrRolloutFinished = errors.New("the rollout is cancelled")
+	// ErrRolloutTarget is a plan that names a group the channel has no device
+	// in, so the wave would silently reach nobody.
+	ErrRolloutTarget = errors.New("the rollout names a target the channel does not have")
+	// ErrInvalidGroup is a group name no wave could name, refused where the
+	// group is set rather than where it is used.
+	ErrInvalidGroup = errors.New("the group name is not valid")
 )
 
 // Wave is one stage of a rollout.
+//
+// A wave names the devices it covers in one of three ways, and a device belongs
+// to the first wave that names it: by device id, by the group the device is in,
+// or by the share of the channel whose bucket contains it. The three are
+// disjoint in that order, so no device is counted or gated twice and a wave that
+// names an explicit selection is not also decided by a hash.
 type Wave struct {
-	// Percent is the share of the channel this wave covers, 1-100. Waves are
-	// disjoint: a device belongs to the wave whose cumulative share contains its
-	// bucket, so no device is counted or gated twice.
+	// Percent is the share of the channel this wave covers, 1-100. It may be 0
+	// when the wave names devices or groups, which are selected explicitly.
 	Percent int `json:"percent"`
+	// Devices are the device ids this wave covers, whatever their group or
+	// bucket. A device id appears in at most one wave of a plan.
+	Devices []string `json:"devices,omitempty"`
+	// Groups are the device groups this wave covers. A group appears in at most
+	// one wave of a plan, so one device cannot be gated by two waves.
+	Groups []string `json:"groups,omitempty"`
+	// PromoteOnHealth holds this wave at its window until the wave before it has
+	// completed a device with no failure, so a bad first wave stops the plan
+	// instead of the next wave inheriting it (AGENTS.md §2.5). A wave before it
+	// that reached no device proves nothing and does not promote it.
+	PromoteOnHealth bool `json:"promote_on_health,omitempty"`
 	// StartsAfter delays this wave from the rollout's StartsAt. A later wave
 	// must start after the one before it.
 	StartsAfter time.Duration `json:"starts_after"`
@@ -119,15 +150,47 @@ func (r Rollout) ValidatePlan() error {
 		return fmt.Errorf("a rollout has at most %d waves, got %d", maxWaves, len(r.Waves))
 	}
 	total := 0
+	devices := map[string]int{}
+	groups := map[string]int{}
 	for i, w := range r.Waves {
-		if w.Percent < 1 || w.Percent > 100 {
-			return fmt.Errorf("wave %d covers %d%%, which is not between 1 and 100", i+1, w.Percent)
+		if w.Percent < 0 || w.Percent > 100 {
+			return fmt.Errorf("wave %d covers %d%%, which is not between 0 and 100", i+1, w.Percent)
+		}
+		if w.Percent == 0 && len(w.Devices) == 0 && len(w.Groups) == 0 {
+			return fmt.Errorf("wave %d names no devices, groups or share of the channel", i+1)
 		}
 		if w.StartsAfter < 0 {
 			return fmt.Errorf("wave %d starts %s before the rollout", i+1, -w.StartsAfter)
 		}
 		if i > 0 && w.StartsAfter <= r.Waves[i-1].StartsAfter {
 			return fmt.Errorf("wave %d must start after wave %d", i+1, i)
+		}
+		if i == 0 && w.PromoteOnHealth {
+			return errors.New("wave 1 promotes on health but has no wave before it to wait for")
+		}
+		for _, id := range w.Devices {
+			if !validName(id) {
+				return fmt.Errorf("wave %d names %q, which is not a valid device id", i+1, id)
+			}
+			if seen, dup := devices[id]; dup {
+				if seen == i {
+					continue
+				}
+				return fmt.Errorf("device %s is in wave %d and wave %d", id, seen+1, i+1)
+			}
+			devices[id] = i
+		}
+		for _, g := range w.Groups {
+			if !validName(g) {
+				return fmt.Errorf("wave %d names %q, which is not a valid group name", i+1, g)
+			}
+			if seen, dup := groups[g]; dup {
+				if seen == i {
+					continue
+				}
+				return fmt.Errorf("group %s is in wave %d and wave %d", g, seen+1, i+1)
+			}
+			groups[g] = i
 		}
 		total += w.Percent
 	}
@@ -145,9 +208,37 @@ func rolloutBucket(rolloutID, deviceID string) int {
 	return int(binary.BigEndian.Uint32(sum[:4]) % 100)
 }
 
-// waveIndex reports the wave a device belongs to, or -1 when the waves do not
-// cover it (they total less than 100%).
-func (r Rollout) waveIndex(deviceID string) int {
+// targets reports whether this wave names the device itself or a group it
+// belongs to. An explicit selection decides the wave before any share of the
+// channel does.
+func (w Wave) targets(deviceID, group string) bool {
+	for _, id := range w.Devices {
+		if id == deviceID {
+			return true
+		}
+	}
+	if group == "" {
+		return false
+	}
+	for _, g := range w.Groups {
+		if g == group {
+			return true
+		}
+	}
+	return false
+}
+
+// waveIndex reports the wave a device belongs to, or -1 when no wave covers it:
+// the first wave that names the device or its group, then the wave whose
+// cumulative share contains the device's bucket. The device cannot influence
+// which wave the share places it in, and an explicit selection cannot be
+// overridden by it.
+func (r Rollout) waveIndex(deviceID, group string) int {
+	for i, w := range r.Waves {
+		if w.targets(deviceID, group) {
+			return i
+		}
+	}
 	bucket := rolloutBucket(r.ID, deviceID)
 	ceiling := 0
 	for i, w := range r.Waves {
@@ -157,23 +248,6 @@ func (r Rollout) waveIndex(deviceID string) int {
 		}
 	}
 	return -1
-}
-
-// MayInstall reports whether the rollout lets a device install its release now.
-// A device outside every wave is untouched, so the pointer applies to it as it
-// would without the plan.
-func (r Rollout) MayInstall(deviceID string, now time.Time) bool {
-	switch r.State {
-	case RolloutCancelled:
-		return true
-	case RolloutHalted:
-		return false
-	}
-	i := r.waveIndex(deviceID)
-	if i < 0 {
-		return true
-	}
-	return !now.Before(r.Waves[i].start(r.StartsAt))
 }
 
 // start is when a wave's window opens.
@@ -193,8 +267,19 @@ type WaveProgress struct {
 	Percent     int
 	StartsAfter time.Duration
 	StartsAt    time.Time
-	Started     bool
-	Complete    bool
+	// PromoteOnHealth reports that the wave waits for the one before it, which
+	// is why a wave whose window has opened can still be Blocked.
+	PromoteOnHealth bool
+	// WindowOpen reports that the clock has reached StartsAt.
+	WindowOpen bool
+	// Blocked reports a wave that may wait for the wave before it to become
+	// healthy, and is held because that wave reached no device, is not complete
+	// or reported a failure. Its devices are still withheld.
+	Blocked bool
+	// Started reports that the wave's window is open and its promotion gate, if
+	// any, is met: the devices in it may install the release.
+	Started  bool
+	Complete bool
 	// Devices is the number of devices on the channel that belong to this wave,
 	// Completed the number of those reporting the release, and Failed the ones
 	// still on another version that reported an update error since it started.
@@ -233,6 +318,12 @@ func (s *Store) CreateRollout(r Rollout, at time.Time) (Rollout, error) {
 	r.StartsAt = r.StartsAt.UTC()
 	r.CreatedAt = at.UTC()
 	if err := r.Validate(); err != nil {
+		return Rollout{}, err
+	}
+	// The targets are checked against the fleet here, so a plan that names a
+	// device or a group the channel does not have is refused now instead of
+	// becoming a wave that silently reaches nobody.
+	if err := s.validateTargets(r); err != nil {
 		return Rollout{}, err
 	}
 	for _, existing := range s.state.Rollouts {
@@ -323,51 +414,120 @@ func (s *Store) Rollouts() []Rollout {
 func (s *Store) Progress(r Rollout, now time.Time) RolloutStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.progressLocked(r, now)
+}
 
+// progressLocked is Progress under the store's lock, so that gating a device and
+// showing an operator the same wave cannot disagree. Waves are counted in order
+// because a wave that promotes on health is decided by the wave before it.
+func (s *Store) progressLocked(r Rollout, now time.Time) RolloutStatus {
 	out := RolloutStatus{Waves: make([]WaveProgress, len(r.Waves))}
 	pointer, ok := s.state.Releases[r.Channel]
 	out.Superseded = !ok || pointer.State != ReleaseApproved ||
 		pointer.Version != r.Version || !strings.EqualFold(pointer.SHA256, r.SHA256)
 	for i, w := range r.Waves {
 		out.Waves[i] = WaveProgress{
-			Index:       i,
-			Percent:     w.Percent,
-			StartsAfter: w.StartsAfter,
-			StartsAt:    w.start(r.StartsAt),
-			Started:     !now.Before(w.start(r.StartsAt)),
+			Index:           i,
+			Percent:         w.Percent,
+			StartsAfter:     w.StartsAfter,
+			StartsAt:        w.start(r.StartsAt),
+			PromoteOnHealth: w.PromoteOnHealth,
+			WindowOpen:      !now.Before(w.start(r.StartsAt)),
 		}
 	}
 
+	buckets := make([][]*Device, len(r.Waves))
 	for _, d := range s.state.Devices {
-		channel := d.Channel
-		if channel == "" {
-			channel = DefaultChannel
-		}
-		if channel != r.Channel {
+		if deviceChannel(d) != r.Channel {
 			continue
 		}
-		i := r.waveIndex(d.UUID)
-		if i < 0 {
-			continue
-		}
-		wave := &out.Waves[i]
-		wave.Devices++
-		if d.AgentVersion == r.Version {
-			wave.Completed++
-			continue
-		}
-		if failure, ok := updateFailure(d, wave.StartsAt); ok {
-			wave.Failed = append(wave.Failed, DeviceFailure{
-				DeviceID: d.UUID, At: failure.At, Message: failure.Message,
-			})
+		if i := r.waveIndex(d.UUID, d.Group); i >= 0 {
+			buckets[i] = append(buckets[i], d)
 		}
 	}
+
 	for i := range out.Waves {
 		w := &out.Waves[i]
+		if i > 0 && w.PromoteOnHealth {
+			previous := out.Waves[i-1]
+			// A wave that reached no device reports nothing about the release,
+			// so it is not evidence that the next wave may follow: a group that
+			// emptied must not pass as a canary. Only a wave that started, held
+			// a device, completed it and reported no failure is healthy.
+			healthy := previous.Started && previous.Devices > 0 &&
+				previous.Complete && len(previous.Failed) == 0
+			w.Blocked = w.WindowOpen && !healthy
+		}
+		w.Started = w.WindowOpen && !w.Blocked
+		for _, d := range buckets[i] {
+			w.Devices++
+			if d.AgentVersion == r.Version {
+				w.Completed++
+				continue
+			}
+			if failure, ok := updateFailure(d, w.StartsAt); ok {
+				w.Failed = append(w.Failed, DeviceFailure{
+					DeviceID: d.UUID, At: failure.At, Message: failure.Message,
+				})
+			}
+		}
 		w.Complete = w.Started && w.Completed == w.Devices
 		sort.Slice(w.Failed, func(a, b int) bool { return w.Failed[a].DeviceID < w.Failed[b].DeviceID })
 	}
 	return out
+}
+
+// validateTargets refuses a plan that names a device or a group the channel does
+// not have. A plan is made against a fleet an operator can see, so a name that
+// matches nothing there is a mistake the store answers with an error.
+func (s *Store) validateTargets(r Rollout) error {
+	for i, w := range r.Waves {
+		for _, id := range w.Devices {
+			d, ok := s.state.Devices[id]
+			if !ok {
+				return fmt.Errorf("%w: %s", ErrUnknownDevice, id)
+			}
+			if deviceChannel(d) != r.Channel {
+				return fmt.Errorf("%w: device %s is on channel %s", ErrRolloutTarget, id, deviceChannel(d))
+			}
+		}
+		for _, g := range w.Groups {
+			if !s.groupOnChannel(g, r.Channel) {
+				return fmt.Errorf("%w: wave %d names group %s, which no device on %s is in",
+					ErrRolloutTarget, i+1, g, r.Channel)
+			}
+		}
+	}
+	return nil
+}
+
+// groupOnChannel reports whether any device on the channel is in the group.
+func (s *Store) groupOnChannel(group, channel string) bool {
+	for _, d := range s.state.Devices {
+		if d.Group == group && deviceChannel(d) == channel {
+			return true
+		}
+	}
+	return false
+}
+
+// allowsInstall reports whether a live rollout lets one device install now. It
+// reads the same progress the API shows, so a wave held back by the one before
+// it withholds the release here as well. A device outside every wave is
+// untouched, so the pointer applies to it as it would without the plan.
+func (s *Store) allowsInstall(r Rollout, deviceID, group string, now time.Time) bool {
+	switch r.State {
+	case RolloutCancelled:
+		return true
+	case RolloutHalted:
+		return false
+	}
+	i := r.waveIndex(deviceID, group)
+	if i < 0 {
+		return true
+	}
+	progress := s.progressLocked(r, now)
+	return i < len(progress.Waves) && progress.Waves[i].Started
 }
 
 // updateFailure is the latest update-module error a device logged at or after

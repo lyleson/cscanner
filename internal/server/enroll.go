@@ -164,6 +164,81 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleSetDeviceGroup puts a device in a group, which a rollout wave can target
+// by name. It requires an admin account, never an agent certificate: the group is
+// the server's record, so a device cannot move itself into a wave.
+func (s *Server) handleSetDeviceGroup(w http.ResponseWriter, r *http.Request) {
+	operator, ok := s.requireAdmin(w, r, audit.ActionDeviceGroup, "")
+	if !ok {
+		return
+	}
+	var req v1.DeviceGroupRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, err.Error())
+		return
+	}
+	deviceID := strings.TrimSpace(req.DeviceID)
+	if deviceID == "" {
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, "device_id is required")
+		return
+	}
+	group := strings.TrimSpace(req.Group)
+
+	detail := "group \"\""
+	if group != "" {
+		detail = "group " + group
+	}
+	if !s.auditOrRefuse(w, r, audit.Event{
+		Actor:   operator.Username,
+		Role:    string(operator.Role),
+		Action:  audit.ActionDeviceGroup,
+		Target:  deviceID,
+		Outcome: audit.OutcomeAllowed,
+		Detail:  detail,
+	}) {
+		return
+	}
+
+	stored, err := s.data.SetDeviceGroup(deviceID, group)
+	switch {
+	case errors.Is(err, store.ErrUnknownDevice):
+		s.appendAudit(w, r, audit.Event{
+			Actor: operator.Username, Role: string(operator.Role),
+			Action: audit.ActionDeviceGroup, Target: deviceID,
+			Outcome: audit.OutcomeFailed, Detail: "unknown device",
+		})
+		writeError(w, http.StatusNotFound, protocol.CodeUnknownDevice, "no device has that id")
+		return
+	case errors.Is(err, store.ErrInvalidGroup):
+		s.appendAudit(w, r, audit.Event{
+			Actor: operator.Username, Role: string(operator.Role),
+			Action: audit.ActionDeviceGroup, Target: deviceID,
+			Outcome: audit.OutcomeFailed, Detail: err.Error(),
+		})
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, err.Error())
+		return
+	case err != nil:
+		s.log.Error("setting the device group", "device_id", deviceID, "error", err)
+		s.appendAudit(w, r, audit.Event{
+			Actor: operator.Username, Role: string(operator.Role),
+			Action: audit.ActionDeviceGroup, Target: deviceID,
+			Outcome: audit.OutcomeFailed, Detail: "the store refused the change",
+		})
+		writeError(w, http.StatusInternalServerError, protocol.CodeInternalError,
+			"the group could not be recorded; retry")
+		return
+	}
+
+	s.log.Info("device group set",
+		"device_id", deviceID, "group", stored,
+		"request_id", w.Header().Get("X-Request-Id"))
+	writeJSON(w, http.StatusOK, v1.DeviceGroupResponse{
+		Protocol: protocol.Current,
+		DeviceID: deviceID,
+		Group:    stored,
+	})
+}
+
 // handleRevoke ends a device's identity. It requires an operator account with the
 // admin role, never an agent certificate: revocation is an administrative action
 // on the device, not something a device does to itself.

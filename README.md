@@ -14,8 +14,8 @@ hosted service.
 > authentication (mutual TLS with signed sync envelopes), signed policy delivery, job
 > dispatch and TUF-verified agent self-update with staged install and rollback, and packages
 > that install the service definitions and their supervisor retry policy (Windows MSI, Linux
-> `.deb`/`.rpm`, server container image). Rollout targeting beyond a share of a channel,
-> health-gated promotion and per-wave maintenance windows are still missing: [`DEVELOPMENT.md`](DEVELOPMENT.md)
+> `.deb`/`.rpm`, server container image). Per-wave maintenance windows and a console for
+> releases and rollouts are still missing: [`DEVELOPMENT.md`](DEVELOPMENT.md)
 > §10 lists every release blocker. The documents below are normative: implementation work must
 > comply with them. See [`AGENTS.md`](AGENTS.md) for the change-control rules that protect them.
 
@@ -134,9 +134,12 @@ Implemented today:
   install, per channel and by package hash; a viewer may read the decisions, each one is
   audited, and the agent still verifies the package through TUF, so the server can withhold a
   release but never ship one. A rollout narrows that release to one wave at a time
-  (`POST /api/v1/admin/rollouts`), and `GET /api/v1/admin/rollouts/{id}` shows each wave's
-  progress and the devices that reported a failed update; a halt withholds the release from the
-  whole channel. Like the rest of the update surface it is API-only for now.
+  (`POST /api/v1/admin/rollouts`): a wave covers the devices an admin names, the group an admin
+  puts them in (`POST /api/v1/admin/device-group`) or a share of the channel, and a wave can
+  wait (`promote_on_health`) until the wave before it is complete with no failure.
+  `GET /api/v1/admin/rollouts/{id}` shows each wave's progress and the devices that reported a
+  failed update; a halt withholds the release from the whole channel. Like the rest of the
+  update surface it is API-only for now.
 - Agent: persisted identity, Windows inventory (OS build identity plus installed
   software) and patch state (Windows Update Agent search for applicable-and-missing
   updates, the servicing stack's installed-update list, pending reboot). A failed
@@ -193,9 +196,8 @@ Implemented today:
   escape the target and a `schema_version` the build does not support. Stored history stays
   bounded per device (log entries, job results, the idempotency ledger).
 
-Not implemented yet, and deliberately not faked: rollout scheduling and progress (release
-approval exists — an operator approves a release per channel and agents refuse any target that
-is not exactly it — but the server cannot schedule, stage or report a rollout),
+Not implemented yet, and deliberately not faked: per-wave maintenance windows and a console for
+release approval and rollouts (the API decides and reports them, but no page renders them),
 job expiry/cancellation, catalogue import tooling (the catalogue is a JSON
 file the operator maintains), and MSIX
 packaging (an MSIX service cannot carry the SCM recovery actions and its immutable install

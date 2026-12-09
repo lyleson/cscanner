@@ -126,7 +126,7 @@ func TestOpenMigratesAVersionOneDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the migrated document: %v", err)
 	}
-	if !strings.Contains(string(raw), `"schema_version": 3`) {
+	if !strings.Contains(string(raw), `"schema_version": 4`) {
 		t.Errorf("the document was not written in the current shape: %s", raw)
 	}
 }

@@ -173,6 +173,8 @@ func New(cfg Config) (*Server, error) {
 	mux.Handle("GET "+v1.PathRollouts, s.operatorRoute(s.handleRollouts))
 	mux.Handle("POST "+v1.PathRollouts, s.operatorRoute(s.handleCreateRollout))
 	mux.Handle("GET "+v1.PathRolloutPrefix+"{id}", s.operatorRoute(s.handleRollout))
+	// A rollout wave can target a device group, which an admin sets.
+	mux.Handle("POST "+v1.PathDeviceGroup, s.operatorRoute(s.handleSetDeviceGroup))
 	mux.Handle("POST "+v1.PathRolloutPrefix+"{id}", s.operatorRoute(s.handleSetRolloutState))
 
 	s.http = &http.Server{

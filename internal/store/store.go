@@ -32,11 +32,12 @@ import (
 // schemaVersion is the on-disk state format. Bump it when the document shape
 // changes and add a migration; never change the meaning of an existing field.
 //
-// Version 2 added the release approvals (`releases`) and version 3 the rollouts
-// (`rollouts`). An older document has neither, so it is read as-is, migrated in
-// memory and written back in the current shape on the next change; no existing
-// field is reinterpreted.
-const schemaVersion = 3
+// Version 2 added the release approvals (`releases`), version 3 the rollouts
+// (`rollouts`) and version 4 the device group each device belongs to and the
+// wave targets that name devices and groups. An older document has none of the
+// added fields, so it is read as-is, migrated in memory and written back in the
+// current shape on the next change; no existing field is reinterpreted.
+const schemaVersion = 4
 
 // minStateVersion is the oldest format this build can read. A document newer
 // than schemaVersion is refused rather than half-understood, because a server
@@ -121,11 +122,15 @@ func (i Identity) Revoked() bool { return i.RevokedAt != nil }
 
 // Device is one enrolled-by-use endpoint record.
 type Device struct {
-	UUID            string `json:"uuid"`
-	Platform        string `json:"platform"`
-	Arch            string `json:"arch"`
-	AgentVersion    string `json:"agent_version"`
-	Channel         string `json:"channel"`
+	UUID         string `json:"uuid"`
+	Platform     string `json:"platform"`
+	Arch         string `json:"arch"`
+	AgentVersion string `json:"agent_version"`
+	Channel      string `json:"channel"`
+	// Group is the group an operator put the device in, which a rollout wave
+	// can target by name instead of a share of the channel (AGENT_SPEC.md §9).
+	// It is the server's record, not the agent's claim.
+	Group           string `json:"group,omitempty"`
 	ProtocolVersion int    `json:"protocol_version"`
 	// PolicyRevision is the revision the agent last reported holding, so the
 	// server can show policy drift instead of assuming a push succeeded.
@@ -398,8 +403,14 @@ func (s *Store) ApprovedRelease(channel, deviceID string, now time.Time) (Releas
 	// A live rollout narrows the pointer to the devices whose wave has started.
 	// A plan for another release is stale: the pointer has moved on, so it gates
 	// nothing rather than installing an older version.
-	if roll, ok := s.liveRollout(channel, r); ok && !roll.MayInstall(deviceID, now) {
-		return Release{}, false
+	if roll, ok := s.liveRollout(channel, r); ok {
+		group := ""
+		if d, ok := s.state.Devices[deviceID]; ok {
+			group = d.Group
+		}
+		if !s.allowsInstall(roll, deviceID, group, now) {
+			return Release{}, false
+		}
 	}
 	return r, true
 }
@@ -899,6 +910,32 @@ func (s *Store) Identity(deviceID string) (Identity, bool) {
 		return Identity{}, false
 	}
 	return *dev.Identity, true
+}
+
+// SetDeviceGroup records the group a device belongs to, which a rollout wave can
+// target by name. An empty group removes it. The group is server-side metadata:
+// an agent cannot choose it, so a device cannot move itself into a wave.
+func (s *Store) SetDeviceGroup(deviceID, group string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if group != "" && !validName(group) {
+		return "", fmt.Errorf("%w: %q", ErrInvalidGroup, group)
+	}
+	dev, ok := s.state.Devices[deviceID]
+	if !ok {
+		return "", fmt.Errorf("%w: %s", ErrUnknownDevice, deviceID)
+	}
+	previous := dev.Group
+	dev.Group = group
+	if s.dir == "" {
+		return group, nil
+	}
+	if err := s.persist(); err != nil {
+		dev.Group = previous
+		return "", err
+	}
+	return group, nil
 }
 
 // Revoke ends a device's identity. The certificate stays on record, so the

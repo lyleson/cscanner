@@ -387,6 +387,25 @@ const (
 	PathRolloutPrefix = "/api/v1/admin/rollouts/"
 )
 
+// PathDeviceGroup is the operator endpoint that puts a device in a group, which
+// a rollout wave can target by name. It takes an admin account, never an agent
+// certificate: a device cannot move itself into a wave.
+const PathDeviceGroup = "/api/v1/admin/device-group"
+
+// DeviceGroupRequest is the body of POST /api/v1/admin/device-group. An empty
+// group removes the device from its group.
+type DeviceGroupRequest struct {
+	DeviceID string `json:"device_id"`
+	Group    string `json:"group"`
+}
+
+// DeviceGroupResponse confirms the group a device is now in.
+type DeviceGroupResponse struct {
+	Protocol int    `json:"protocol"`
+	DeviceID string `json:"device_id"`
+	Group    string `json:"group"`
+}
+
 // UpdateDirective is the release an operator approved for the agent's channel.
 // It is a pointer, not a trust decision: the agent still requires a verified TUF
 // target and refuses anything that is not exactly this release at this hash
@@ -446,12 +465,19 @@ type RolloutRequest struct {
 	StartsAt *time.Time    `json:"starts_at,omitempty"`
 }
 
-// RolloutWave is one stage of a planned rollout. Percent is the share of the
-// channel the wave covers and StartsAfterSeconds delays it from the rollout's
-// start; waves are listed in order and start in order.
+// RolloutWave is one stage of a planned rollout. A wave covers its devices by id
+// (DeviceIDs), by the group they are in (Groups), or by a share of the channel
+// (Percent); an explicit selection decides first, so the three are disjoint.
+// Percent may be 0 when the wave names devices or groups. PromoteOnHealth holds
+// the wave at its window until the wave before it is complete with no failure.
+// StartsAfterSeconds delays the wave from the rollout's start; waves are listed
+// in order and start in order.
 type RolloutWave struct {
-	Percent            int `json:"percent"`
-	StartsAfterSeconds int `json:"starts_after_seconds"`
+	Percent            int      `json:"percent"`
+	DeviceIDs          []string `json:"device_ids,omitempty"`
+	Groups             []string `json:"groups,omitempty"`
+	PromoteOnHealth    bool     `json:"promote_on_health,omitempty"`
+	StartsAfterSeconds int      `json:"starts_after_seconds"`
 }
 
 // RolloutStateRequest is the body of POST /api/v1/admin/rollouts/{id}: halt,
@@ -468,11 +494,15 @@ type RolloutFailure struct {
 	Message  string    `json:"message"`
 }
 
-// RolloutWaveView is one wave's schedule and progress. State is pending before
-// its window opens, active while devices still report another version, and
+// RolloutWaveView is one wave's selection, schedule and progress. State is
+// pending before its window opens, blocked while it waits for the wave before it
+// to become healthy, active while devices still report another version, and
 // complete once all of them report the release.
 type RolloutWaveView struct {
 	Percent            int              `json:"percent"`
+	DeviceIDs          []string         `json:"device_ids,omitempty"`
+	Groups             []string         `json:"groups,omitempty"`
+	PromoteOnHealth    bool             `json:"promote_on_health,omitempty"`
 	StartsAfterSeconds int              `json:"starts_after_seconds"`
 	StartsAt           time.Time        `json:"starts_at"`
 	State              string           `json:"state"`
