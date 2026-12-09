@@ -148,7 +148,13 @@ docker run -d --name cscanner-server -p 8443:8443 \
   `{"channel":"stable","release":"0.3.0","sha256":"<hex>"}`, and
   `GET /api/v1/admin/releases` lists the decisions. A viewer may read the list; deciding needs
   `admin` and is audited. The agent still verifies the package through TUF, so an approval can
-  withhold a release but never ship one. Publish 8443 to the management network only
+  withhold a release but never ship one. Roll it out in stages with `POST
+  /api/v1/admin/rollouts` and
+  `{"channel":"stable","waves":[{"percent":10},{"percent":90,"starts_after_seconds":3600}]}`:
+  the sync response offers the release only to the devices whose wave has started.
+  `GET /api/v1/admin/rollouts/{id}` shows each wave's progress and the devices that reported a
+  failed update, and `POST /api/v1/admin/rollouts/{id}` with `{"state":"halted"}` withholds
+  the release from the whole channel. Publish 8443 to the management network only
   ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10).
 
 ## 3. Update origin

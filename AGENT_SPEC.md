@@ -574,6 +574,12 @@ release — it never authorises a package the TUF metadata above did not sign �
 server can freeze an update but cannot ship one. A server that sends no approval does not gate
 updates, which keeps an older server working with a newer agent.
 
+A rollout narrows that pointer without changing anything here: the server offers the release
+only to the devices whose wave has started, so an agent sees the same directive, later. A plan
+names no release of its own — it takes the channel's approved version and hash — so a rollout
+can delay an update for part of a fleet but can never offer one that was not approved. A
+halted plan withholds the release from every device until it is resumed or cancelled.
+
 `-update-install` keeps a verified target: the running binary is moved to
 `<binary>.previous`, the staged file takes its place, and `<binary> -selftest` (bounded at 5
 minutes) checks the state directory, stored identity, policy and queue. A failed self-test
@@ -645,9 +651,12 @@ build: a build that cannot start at all is retried the same way and then left fa
 (`StartLimitBurst`) or stopped (the SCM's final `none` action) for the operator, because the retry
 starts the very bytes that do not run.
 
-Not implemented: the rollout that schedules and stages a release across waves, with progress and
-failure review (release approval itself is implemented: the server names the release and hash an
-agent may install, and anything else is refused in `blocked(approval)`), the packaging that
+Not implemented: rollout targeting by device or group (a wave covers a share of the channel),
+promotion on wave health (waves advance on their schedule, and an operator halts or cancels a
+plan), per-wave maintenance windows, and a console view (release approval, rollouts and their
+progress are API-only). Release approval and staged rollouts themselves are implemented: the
+server names the release and hash an agent may install, decides when each wave may install it,
+and anything else is refused in `blocked(approval)`. Also not implemented: the packaging that
 installs the service definitions and
 starts the agent with `-service` (the systemd unit with its `Restart=` policy, the SCM service
 with its recovery actions; `DEVELOPMENT.md` §10), detached package signatures and OS package

@@ -33,7 +33,7 @@ func TestReleaseApprovalGatesAChannel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open after the decision: %v", err)
 	}
-	rel, ok := again.ApprovedRelease("stable", now)
+	rel, ok := again.ApprovedRelease("stable", "dev-1", now)
 	if !ok {
 		t.Fatal("the approved release was not offered after a restart")
 	}
@@ -41,7 +41,7 @@ func TestReleaseApprovalGatesAChannel(t *testing.T) {
 		t.Errorf("release = %+v, want the recorded approval", rel)
 	}
 	// Another channel has no pointer, so the approval does not leak across them.
-	if _, ok := again.ApprovedRelease("beta", now); ok {
+	if _, ok := again.ApprovedRelease("beta", "dev-1", now); ok {
 		t.Error("a channel with no decision offered a release")
 	}
 
@@ -53,10 +53,10 @@ func TestReleaseApprovalGatesAChannel(t *testing.T) {
 	}, now); err != nil {
 		t.Fatalf("DecideRelease with a window: %v", err)
 	}
-	if _, ok := again.ApprovedRelease("stable", now); ok {
+	if _, ok := again.ApprovedRelease("stable", "dev-1", now); ok {
 		t.Error("a release was offered before its not_before")
 	}
-	if rel, ok := again.ApprovedRelease("stable", now.Add(2*time.Hour)); !ok || rel.Version != "0.4.0" {
+	if rel, ok := again.ApprovedRelease("stable", "dev-1", now.Add(2*time.Hour)); !ok || rel.Version != "0.4.0" {
 		t.Errorf("release after the window = %+v, ok %v", rel, ok)
 	}
 
@@ -67,7 +67,7 @@ func TestReleaseApprovalGatesAChannel(t *testing.T) {
 	}, now); err != nil {
 		t.Fatalf("rejecting: %v", err)
 	}
-	if _, ok := again.ApprovedRelease("stable", now.Add(2*time.Hour)); ok {
+	if _, ok := again.ApprovedRelease("stable", "dev-1", now.Add(2*time.Hour)); ok {
 		t.Error("a rejected release was still offered")
 	}
 	decisions := again.Releases()
@@ -114,7 +114,7 @@ func TestOpenMigratesAVersionOneDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open of a version 1 document: %v", err)
 	}
-	if _, ok := s.ApprovedRelease("stable", time.Now().UTC()); ok {
+	if _, ok := s.ApprovedRelease("stable", "dev-1", time.Now().UTC()); ok {
 		t.Error("a migrated document offered a release it never recorded")
 	}
 	if _, err := s.DecideRelease(Release{
@@ -126,7 +126,7 @@ func TestOpenMigratesAVersionOneDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the migrated document: %v", err)
 	}
-	if !strings.Contains(string(raw), `"schema_version": 2`) {
+	if !strings.Contains(string(raw), `"schema_version": 3`) {
 		t.Errorf("the document was not written in the current shape: %s", raw)
 	}
 }

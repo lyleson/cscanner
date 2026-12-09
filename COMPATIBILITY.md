@@ -152,6 +152,11 @@ withhold a release, because the agent still verifies the package through TUF, an
 sends none does not gate updates at all. Neither case can make an unverified package
 installable, so no compatibility row above changes.
 
+A rollout needs no wire change at all. It decides when the server sends the same `update`
+directive, and it takes its release from the channel's approval, so an agent cannot tell a
+staged rollout from a slow administrator. The rollout endpoints are operator-only and no agent
+calls them.
+
 ## 5. Deprecation and migration policy
 
 1. A version axis is never removed in a patch release.

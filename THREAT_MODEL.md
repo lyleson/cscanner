@@ -56,7 +56,7 @@ referenced from [`ARCHITECTURE.md`](ARCHITECTURE.md), [`AGENT_SPEC.md`](AGENT_SP
 
 | Threat | STRIDE | Mitigation |
 | --- | --- | --- |
-| Server points agents at attacker-chosen package | Tampering | TUF `targets` signed offline; server cannot mint trust. An approved release is a pointer by version and hash, so it can withhold a target but never substitute one |
+| Server points agents at attacker-chosen package | Tampering | TUF `targets` signed offline; server cannot mint trust. An approved release is a pointer by version and hash, so it can withhold a target but never substitute one. A rollout narrows that pointer wave by wave and takes its release from the pointer, so it can delay a release but never substitute one |
 | Update origin serves modified package | Tampering | Hash/length pinning in `targets.json`, plus detached package signature |
 | Replay old signed metadata/package | Tampering | Rollback protection (metadata versions), downgrade protection (installed version, verified against the installed binary's hash) |
 | Freeze attack (serve nothing new) | DoS | Timestamp expiry forces failure rather than indefinite stale trust; operators alerted |

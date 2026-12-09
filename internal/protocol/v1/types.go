@@ -378,6 +378,15 @@ type JobAssignResponse struct {
 // §9). Reading it takes a viewer, deciding takes an admin.
 const PathReleases = "/api/v1/admin/releases"
 
+// PathRollouts is the operator endpoint for staged rollouts, and
+// PathRolloutPrefix prefixes one rollout: GET or POST
+// /api/v1/admin/rollouts/{id}. Reading takes a viewer, planning and changing
+// state take an admin.
+const (
+	PathRollouts      = "/api/v1/admin/rollouts"
+	PathRolloutPrefix = "/api/v1/admin/rollouts/"
+)
+
 // UpdateDirective is the release an operator approved for the agent's channel.
 // It is a pointer, not a trust decision: the agent still requires a verified TUF
 // target and refuses anything that is not exactly this release at this hash
@@ -426,6 +435,78 @@ type ReleaseDecisionResponse struct {
 type ReleaseListResponse struct {
 	Protocol int           `json:"protocol"`
 	Releases []ReleaseView `json:"releases"`
+}
+
+// RolloutRequest is the body of POST /api/v1/admin/rollouts. It names the
+// channel whose approved release is being rolled out; the version and hash come
+// from that approval, so a rollout cannot offer a release that was not approved.
+type RolloutRequest struct {
+	Channel  string        `json:"channel"`
+	Waves    []RolloutWave `json:"waves"`
+	StartsAt *time.Time    `json:"starts_at,omitempty"`
+}
+
+// RolloutWave is one stage of a planned rollout. Percent is the share of the
+// channel the wave covers and StartsAfterSeconds delays it from the rollout's
+// start; waves are listed in order and start in order.
+type RolloutWave struct {
+	Percent            int `json:"percent"`
+	StartsAfterSeconds int `json:"starts_after_seconds"`
+}
+
+// RolloutStateRequest is the body of POST /api/v1/admin/rollouts/{id}: halt,
+// resume or cancel one rollout. Reason is recorded in the audit trail.
+type RolloutStateRequest struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// RolloutFailure is one device that reported a failed update during a wave.
+type RolloutFailure struct {
+	DeviceID string    `json:"device_id"`
+	At       time.Time `json:"at"`
+	Message  string    `json:"message"`
+}
+
+// RolloutWaveView is one wave's schedule and progress. State is pending before
+// its window opens, active while devices still report another version, and
+// complete once all of them report the release.
+type RolloutWaveView struct {
+	Percent            int              `json:"percent"`
+	StartsAfterSeconds int              `json:"starts_after_seconds"`
+	StartsAt           time.Time        `json:"starts_at"`
+	State              string           `json:"state"`
+	Devices            int              `json:"devices"`
+	Completed          int              `json:"completed"`
+	Failed             []RolloutFailure `json:"failed,omitempty"`
+}
+
+// RolloutView is one rollout as the API shows it.
+type RolloutView struct {
+	ID        string    `json:"id"`
+	Channel   string    `json:"channel"`
+	Release   string    `json:"release"`
+	SHA256    string    `json:"sha256"`
+	State     string    `json:"state"`
+	StartsAt  time.Time `json:"starts_at"`
+	CreatedAt time.Time `json:"created_at"`
+	CreatedBy string    `json:"created_by,omitempty"`
+	// Superseded reports that the channel's pointer no longer offers this
+	// release, so the plan is gating nothing.
+	Superseded bool              `json:"superseded,omitempty"`
+	Waves      []RolloutWaveView `json:"waves"`
+}
+
+// RolloutResponse is the body of one rollout and of the record it creates.
+type RolloutResponse struct {
+	Protocol int         `json:"protocol"`
+	Rollout  RolloutView `json:"rollout"`
+}
+
+// RolloutListResponse is the body of GET /api/v1/admin/rollouts.
+type RolloutListResponse struct {
+	Protocol int           `json:"protocol"`
+	Rollouts []RolloutView `json:"rollouts"`
 }
 
 // SyncLimits tells the agent how to pace the next sync.

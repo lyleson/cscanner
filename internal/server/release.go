@@ -11,11 +11,6 @@ import (
 	"cscanner/internal/store"
 )
 
-// defaultReleaseChannel is the channel an agent that reports none belongs to, so
-// an approval gates a fleet that has no policy-set channel yet instead of
-// silently never applying.
-const defaultReleaseChannel = "stable"
-
 // handleReleases lists the recorded decisions. Reading them is a read of the
 // server's configuration, so a viewer may see them; deciding is an
 // administrative action (handleDecideRelease).

@@ -286,7 +286,7 @@ no independently downloadable executable plugin exists in the initial release.
 | `policy` | id, revision, schema_version, document, signature, status | Versioned, immutable once published |
 | `job` | id, device/group, kind, schedule, window, state, attempts | Retained with outcome for audit |
 | `release` | channel, version, sha256, state (approved/rejected), not_before, decided_at, decided_by | The channel's install pointer. Approval is a server decision; authenticity is a TUF decision |
-| `rollout` | id, release, waves, targeting, window, progress, failures | Canary and staged waves |
+| `rollout` | id, channel, version, sha256, waves (percent, starts_after), starts_at, state (active/halted/cancelled), created_at, created_by | Narrows the channel's pointer wave by wave; progress and failures are derived from device reports, not stored |
 | `audit_event` | actor, action, object, before/after digest, timestamp | Append-only |
 
 Local agent tables mirror the subset the agent needs to queue results and hold policy.
@@ -494,6 +494,16 @@ response names the version and the package's SHA-256, and a verified target that
 that release is refused with `release_not_approved` before it is downloaded. Approval is a
 server decision and authenticity remains a TUF decision, so the management server can withhold
 a release but cannot ship one — the property AGENTS.md §2.4 requires.
+
+Rolling a release out is a server-side plan: waves covering a share of the channel, each with a
+start offset, taken one after another. The sync response offers the release only to the devices
+whose wave has started, so the fleet moves in stages and an agent cannot tell a rollout from a
+late approval. A plan takes the release from the channel's approval rather than naming one, so
+it can delay an approved release but never substitute one, and a plan for a release the channel
+no longer offers gates nothing. Progress is counted from what the agents report — the version
+they run, and the update errors they logged since their wave opened — and an operator can halt
+a plan, which withholds the release from the whole channel, resume it, or cancel it, which
+returns the channel to its pointer.
 
 Identity, enrollment credential and configuration are stored outside the replaced files and
 survive upgrades. A failed update must never leave an endpoint with a broken agent: if

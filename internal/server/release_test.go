@@ -22,12 +22,20 @@ const testApprovalSHA = "8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c9
 // response, so a test can read what the server told that agent.
 func syncDevice(t *testing.T, srv *httptest.Server, uuid, channel string) v1.SyncResponse {
 	t.Helper()
+	return syncAgent(t, srv, uuid, channel, "0.2.0", nil)
+}
+
+// syncAgent performs one sync as a device that reports version and logs, so a
+// test can describe what a device says about its update.
+func syncAgent(t *testing.T, srv *httptest.Server, uuid, channel, version string, logs []v1.LogEntry) v1.SyncResponse {
+	t.Helper()
 	body, err := json.Marshal(v1.SyncRequest{
 		Protocol: v1.Version,
 		Agent: v1.AgentInfo{
-			UUID: uuid, Version: "0.2.0", Platform: "windows", Arch: "amd64", Channel: channel,
+			UUID: uuid, Version: version, Platform: "windows", Arch: "amd64", Channel: channel,
 		},
 		SentAt: time.Now().UTC(),
+		Logs:   logs,
 	})
 	if err != nil {
 		t.Fatalf("encoding the sync request: %v", err)

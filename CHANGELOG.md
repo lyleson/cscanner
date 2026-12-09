@@ -49,6 +49,13 @@ product is tagged, its entries move under that version.
   that channel. An agent verifies the package through TUF as before and refuses anything that
   is not exactly the approved release (`release_not_approved`), so the server can hold an
   update back but cannot ship one.
+- Staged release rollouts: an admin plans waves covering a share of the channel with start
+  offsets, and the sync response offers the approved release only to the devices whose wave has
+  started, so the fleet moves one stage at a time and no agent change is needed. Progress is
+  counted from the version each agent reports and the update errors it logged since its wave
+  opened; a plan is refused without an approved release, for a channel that already has one, or
+  when its waves do not fit in the channel. `rollout.start`/`rollout.halt`/`rollout.resume`/
+  `rollout.cancel` are audited, and a halt withholds the release from the whole channel.
 - Backup and restore of the whole data directory as one archive, refusing links, escaping
   paths, unsupported schema versions, a populated target, and a destination inside the
   directory being archived.

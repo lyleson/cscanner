@@ -28,9 +28,10 @@ Compatibility rules referenced here are defined in [`COMPATIBILITY.md`](COMPATIB
    step 2. One version boundary is exercised by
    `TestUpgradeFromTheShippedFormat` against a frozen document in the shipped format.
 
-   The state document moved from schema 1 to 2 when release approvals were added: a version 1
-   document opens unchanged and is written back as version 2 on the next change, so no manual
-   migration is needed; a downgrade to a build that reads only version 1 is not supported.
+   The state document moved from schema 1 to 2 when release approvals were added and to 3 when
+   staged rollouts were added: an older document opens unchanged and is written back in the
+   current shape on the next change, so no manual migration is needed; a downgrade to a build
+   that reads only an older schema is not supported.
 4. **Stop** the service, replace the binary and start it again against the same `-data-dir`.
    There is no separate migrate step: opening the data directory accepts the supported schema
    version and refuses a newer one.

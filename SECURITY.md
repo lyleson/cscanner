@@ -57,7 +57,9 @@ These are permanent requirements from the project's architectural mandates.
   operator approves names the version and the package's SHA-256, the agent refuses a verified
   target that is not exactly that release (`release_not_approved`) before downloading it, and
   the package is still verified through TUF, so the approval path adds no way to install code
-  the offline keys did not sign.
+  the offline keys did not sign. A rollout plan narrows that pointer further, takes its release
+  from the pointer, and can only delay an approved release for the devices whose wave has not
+  started.
 - Production signing keys live on an offline/isolated signing workstation or HSM, separate
   from application credentials and infrastructure credentials.
 - Root metadata is threshold-signed; root key rotation is planned and rehearsed

@@ -49,6 +49,16 @@ const (
 	// ActionReleaseReject is the same decision refusing a release, which leaves
 	// the channel with no install pointer.
 	ActionReleaseReject = "release.reject"
+	// ActionRolloutStart is a staged rollout being planned for a channel's
+	// approved release (AGENT_SPEC.md §9).
+	ActionRolloutStart = "rollout.start"
+	// ActionRolloutHalt stops a rollout from reaching more devices.
+	ActionRolloutHalt = "rollout.halt"
+	// ActionRolloutResume continues a halted rollout on its schedule.
+	ActionRolloutResume = "rollout.resume"
+	// ActionRolloutCancel ends a rollout, which returns the channel to its
+	// pointer for every device.
+	ActionRolloutCancel = "rollout.cancel"
 )
 
 // Outcomes. Allowed means the server authorised the action and carried it out;

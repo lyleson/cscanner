@@ -3,9 +3,10 @@
 // The first implementation is a single JSON document on disk, written
 // atomically. It is deliberately small: one process, one file, no dependencies,
 // so a self-hosted deployment is a binary plus a data directory. The exported
-// surface (Apply, EnrollDevice, Identity, Revoke, Devices, Totals) is the
-// boundary a future database-backed implementation must keep, and the on-disk
-// format carries a schema version so it can be migrated rather than guessed at.
+// surface (Apply, EnrollDevice, Identity, Revoke, Devices, Totals, DecideRelease,
+// CreateRollout) is the boundary a future database-backed implementation must
+// keep, and the on-disk format carries a schema version so it can be migrated
+// rather than guessed at.
 //
 // What it stores is exactly what agents report: devices, the latest inventory
 // snapshot, the latest patch state and current findings. Catalogue semantics
@@ -31,10 +32,11 @@ import (
 // schemaVersion is the on-disk state format. Bump it when the document shape
 // changes and add a migration; never change the meaning of an existing field.
 //
-// Version 2 added the release approvals (`releases`). A version 1 document has
-// none, so it is read as-is, migrated in memory and written back as version 2 on
-// the next change; no existing field is reinterpreted.
-const schemaVersion = 2
+// Version 2 added the release approvals (`releases`) and version 3 the rollouts
+// (`rollouts`). An older document has neither, so it is read as-is, migrated in
+// memory and written back in the current shape on the next change; no existing
+// field is reinterpreted.
+const schemaVersion = 3
 
 // minStateVersion is the oldest format this build can read. A document newer
 // than schemaVersion is refused rather than half-understood, because a server
@@ -86,6 +88,9 @@ type state struct {
 	// still verifies the package through TUF and refuses anything that is not
 	// exactly the approved release.
 	Releases map[string]Release `json:"releases,omitempty"`
+	// Rollouts are the staged plans that narrow a channel's pointer, keyed by
+	// rollout id (AGENT_SPEC.md §9).
+	Rollouts map[string]Rollout `json:"rollouts,omitempty"`
 }
 
 // TokenUse records which device an enrollment token was spent on.
@@ -181,6 +186,7 @@ func Open(dir string) (*Store, error) {
 			EnrollmentTokens: map[string]TokenUse{},
 			Jobs:             map[string]*Job{},
 			Releases:         map[string]Release{},
+			Rollouts:         map[string]Rollout{},
 		},
 	}
 	path := s.path()
@@ -218,6 +224,9 @@ func Open(dir string) (*Store, error) {
 	if s.state.Releases == nil {
 		s.state.Releases = map[string]Release{}
 	}
+	if s.state.Rollouts == nil {
+		s.state.Rollouts = map[string]Rollout{}
+	}
 	return s, nil
 }
 
@@ -234,6 +243,7 @@ func NewMemory() *Store {
 			EnrollmentTokens: map[string]TokenUse{},
 			Jobs:             map[string]*Job{},
 			Releases:         map[string]Release{},
+			Rollouts:         map[string]Rollout{},
 		},
 	}
 }
@@ -371,9 +381,10 @@ func (s *Store) DecideRelease(r Release, at time.Time) (Release, error) {
 }
 
 // ApprovedRelease returns the release an operator approved for a channel, once
-// its not_before has arrived. Before that the channel offers nothing, so an
-// approval scheduled into a maintenance window cannot install early.
-func (s *Store) ApprovedRelease(channel string, now time.Time) (Release, bool) {
+// its not_before has arrived and the device's turn in a rollout has come. Before
+// that the channel offers nothing, so an approval scheduled into a maintenance
+// window and a release that is still rolling out cannot install early.
+func (s *Store) ApprovedRelease(channel, deviceID string, now time.Time) (Release, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -384,7 +395,29 @@ func (s *Store) ApprovedRelease(channel string, now time.Time) (Release, bool) {
 	if !r.NotBefore.IsZero() && now.Before(r.NotBefore) {
 		return Release{}, false
 	}
+	// A live rollout narrows the pointer to the devices whose wave has started.
+	// A plan for another release is stale: the pointer has moved on, so it gates
+	// nothing rather than installing an older version.
+	if roll, ok := s.liveRollout(channel, r); ok && !roll.MayInstall(deviceID, now) {
+		return Release{}, false
+	}
 	return r, true
+}
+
+// liveRollout returns the rollout for a channel when it targets the release the
+// channel currently offers. A halted plan is still live: a halt is how an
+// operator withholds the release from the whole channel.
+func (s *Store) liveRollout(channel string, rel Release) (Rollout, bool) {
+	for _, roll := range s.state.Rollouts {
+		if roll.Channel != channel || roll.State == RolloutCancelled {
+			continue
+		}
+		if roll.Version != rel.Version || !strings.EqualFold(roll.SHA256, rel.SHA256) {
+			continue
+		}
+		return roll, true
+	}
+	return Rollout{}, false
 }
 
 // Releases returns every recorded decision, ordered by channel.

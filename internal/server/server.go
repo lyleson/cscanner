@@ -3,9 +3,9 @@
 // This is the skeleton described in ARCHITECTURE.md §4: health reporting,
 // request logging, protocol-version negotiation, a versioned route table,
 // enrollment, idempotent ingestion, the read-only fleet view, policy
-// publication, job assignment and the release approval an operator decides. The
-// rollout half of ARCHITECTURE.md §9 — scheduling and progress reporting — is not
-// implemented; endpoints are added to the route table as their behaviour lands.
+// publication, job assignment, the release approval an operator decides, and the
+// staged rollout that narrows it wave by wave with progress and failure review.
+// Endpoints are added to the route table as their behaviour lands.
 package server
 
 import (
@@ -168,6 +168,12 @@ func New(cfg Config) (*Server, error) {
 	// Release approvals: a viewer may read the decisions, an admin makes them.
 	mux.Handle("GET "+v1.PathReleases, s.operatorRoute(s.handleReleases))
 	mux.Handle("POST "+v1.PathReleases, s.operatorRoute(s.handleDecideRelease))
+	// Staged rollouts: a viewer may read a plan and its progress, an admin plans
+	// one and halts, resumes or cancels it.
+	mux.Handle("GET "+v1.PathRollouts, s.operatorRoute(s.handleRollouts))
+	mux.Handle("POST "+v1.PathRollouts, s.operatorRoute(s.handleCreateRollout))
+	mux.Handle("GET "+v1.PathRolloutPrefix+"{id}", s.operatorRoute(s.handleRollout))
+	mux.Handle("POST "+v1.PathRolloutPrefix+"{id}", s.operatorRoute(s.handleSetRolloutState))
 
 	s.http = &http.Server{
 		Addr:              cfg.Addr,
@@ -362,9 +368,11 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	// not exactly this release at this hash (ARCHITECTURE.md §9).
 	channel := strings.TrimSpace(req.Agent.Channel)
 	if channel == "" {
-		channel = defaultReleaseChannel
+		channel = store.DefaultChannel
 	}
-	if rel, ok := s.data.ApprovedRelease(channel, now); ok {
+	// The device id is part of the question: a live rollout offers the release
+	// only to the devices whose wave has started.
+	if rel, ok := s.data.ApprovedRelease(channel, req.Agent.UUID, now); ok {
 		resp.Update = &v1.UpdateDirective{
 			Channel:   rel.Channel,
 			Release:   rel.Version,

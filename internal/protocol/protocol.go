@@ -66,6 +66,9 @@ const (
 	// a credential decision.
 	CodeRateLimited   = "rate_limited"
 	CodeUnknownDevice = "unknown_device"
+	// CodeUnknownRollout answers a rollout decision for an id the server does
+	// not hold, so a script can tell it from a malformed request.
+	CodeUnknownRollout = "unknown_rollout"
 
 	// Policy and jobs (AGENT_SPEC.md §8, §10). An agent rejects a policy it
 	// cannot verify or that moves backwards, and the server rejects a job
