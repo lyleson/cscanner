@@ -162,6 +162,13 @@ func TestVerifierLocksAnAccountOut(t *testing.T) {
 	v := lockoutVerifier(t)
 	const source = "192.0.2.10"
 
+	// A pinned clock, because Retry is what is left of a cooldown that is already
+	// running: on a real clock a few microseconds pass between starting it and
+	// reading it back, so the comparison with LockoutBase would depend on the
+	// host's clock resolution rather than on the lockout.
+	clock := time.Now()
+	v.now = func() time.Time { return clock }
+
 	var trip *LockoutError
 	for i := 0; i < FailureLimit; i++ {
 		_, ok, err := v.Authenticate(source, "alice", "wrong-operator-password")
@@ -201,8 +208,7 @@ func TestVerifierLocksAnAccountOut(t *testing.T) {
 	}
 
 	// Past the cooldown the account works again, and the success clears the count.
-	base := time.Now()
-	v.now = func() time.Time { return base.Add(v.base + time.Second) }
+	clock = clock.Add(v.base + time.Second)
 	if _, ok, err := v.Authenticate(source, "alice", "operator-password-0001"); err != nil || !ok {
 		t.Fatalf("after the cooldown = ok %v, err %v", ok, err)
 	}
