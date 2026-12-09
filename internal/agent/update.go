@@ -145,7 +145,6 @@ func (a *Agent) checkForUpdate(ctx context.Context, directive *v1.UpdateDirectiv
 		approved = &update.Approval{
 			Version: directive.Release,
 			SHA256:  directive.SHA256,
-			Length:  directive.Length,
 		}
 	}
 	staged, err := a.updateClient.CheckApproved(ctx, approved)

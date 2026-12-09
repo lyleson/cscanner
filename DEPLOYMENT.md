@@ -145,7 +145,7 @@ docker run -d --name cscanner-server -p 8443:8443 \
   success — and repeated failures lock that account and address out with `429 rate_limited` for
   a cooldown capped at five minutes. A release is installable only after an admin approves it
   for its channel: `POST /api/v1/admin/releases` with
-  `{"channel":"stable","release":"0.3.0","sha256":"<hex>","length":<bytes>}`, and
+  `{"channel":"stable","release":"0.3.0","sha256":"<hex>"}`, and
   `GET /api/v1/admin/releases` lists the decisions. A viewer may read the list; deciding needs
   `admin` and is audited. The agent still verifies the package through TUF, so an approval can
   withhold a release but never ship one. Publish 8443 to the management network only

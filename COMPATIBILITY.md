@@ -139,12 +139,12 @@ Rules:
 ### 4.3 Update directive
 
 The sync response's `update` member carries the release an operator approved for the agent's
-channel (`AGENT_SPEC.md` §6.2, §9). `sha256` and `length` were added within protocol `1` as
-optional fields, so no support window changes:
+channel (`AGENT_SPEC.md` §6.2, §9). `sha256` was added within protocol `1` as an optional
+field, so no support window changes:
 
 | Addition | Compatibility rule |
 | --- | --- |
-| `update.sha256`, `update.length` | Optional. An agent that receives neither keeps the behaviour it had: the repository alone decides what is installed. |
+| `update.sha256` | Optional. An agent that receives no hash treats the directive as matching nothing, so an older server that sends only a version still gates updates. |
 | `release_not_approved` (agent error code) | Agent-side only. It is reported through the existing `update` log module, so a server needs no change to receive it. |
 
 An approval is additive in the direction that matters: a server that sends one can only

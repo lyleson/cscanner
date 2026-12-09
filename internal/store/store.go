@@ -85,7 +85,7 @@ type state struct {
 	// keyed by channel (AGENT_SPEC.md §9). It is a pointer, not trust: an agent
 	// still verifies the package through TUF and refuses anything that is not
 	// exactly the approved release.
-	Releases map[string]*Release `json:"releases,omitempty"`
+	Releases map[string]Release `json:"releases,omitempty"`
 }
 
 // TokenUse records which device an enrollment token was spent on.
@@ -180,7 +180,7 @@ func Open(dir string) (*Store, error) {
 			Devices:          map[string]*Device{},
 			EnrollmentTokens: map[string]TokenUse{},
 			Jobs:             map[string]*Job{},
-			Releases:         map[string]*Release{},
+			Releases:         map[string]Release{},
 		},
 	}
 	path := s.path()
@@ -216,7 +216,7 @@ func Open(dir string) (*Store, error) {
 		s.state.Jobs = map[string]*Job{}
 	}
 	if s.state.Releases == nil {
-		s.state.Releases = map[string]*Release{}
+		s.state.Releases = map[string]Release{}
 	}
 	return s, nil
 }
@@ -233,7 +233,7 @@ func NewMemory() *Store {
 			Devices:          map[string]*Device{},
 			EnrollmentTokens: map[string]TokenUse{},
 			Jobs:             map[string]*Job{},
-			Releases:         map[string]*Release{},
+			Releases:         map[string]Release{},
 		},
 	}
 }
@@ -277,7 +277,6 @@ type Release struct {
 	Channel   string       `json:"channel"`
 	Version   string       `json:"version"`
 	SHA256    string       `json:"sha256,omitempty"`
-	Length    int64        `json:"length,omitempty"`
 	State     ReleaseState `json:"state"`
 	NotBefore time.Time    `json:"not_before"`
 	DecidedAt time.Time    `json:"decided_at"`
@@ -299,9 +298,6 @@ func (r Release) Validate() error {
 	case ReleaseApproved:
 		if !validSHA256(r.SHA256) {
 			return fmt.Errorf("an approved release needs the package's SHA-256, got %q", r.SHA256)
-		}
-		if r.Length < 0 {
-			return fmt.Errorf("release length %d is not valid", r.Length)
 		}
 	case ReleaseRejected:
 	default:
@@ -355,14 +351,13 @@ func (s *Store) DecideRelease(r Release, at time.Time) (Release, error) {
 		return Release{}, err
 	}
 	if s.state.Releases == nil {
-		s.state.Releases = map[string]*Release{}
+		s.state.Releases = map[string]Release{}
 	}
 	r.DecidedAt = at.UTC()
 	previous, had := s.state.Releases[r.Channel]
-	stored := r
-	s.state.Releases[r.Channel] = &stored
+	s.state.Releases[r.Channel] = r
 	if s.dir == "" {
-		return stored, nil
+		return r, nil
 	}
 	if err := s.persist(); err != nil {
 		if had {
@@ -372,7 +367,7 @@ func (s *Store) DecideRelease(r Release, at time.Time) (Release, error) {
 		}
 		return Release{}, err
 	}
-	return stored, nil
+	return r, nil
 }
 
 // ApprovedRelease returns the release an operator approved for a channel, once
@@ -389,7 +384,7 @@ func (s *Store) ApprovedRelease(channel string, now time.Time) (Release, bool) {
 	if !r.NotBefore.IsZero() && now.Before(r.NotBefore) {
 		return Release{}, false
 	}
-	return *r, true
+	return r, true
 }
 
 // Releases returns every recorded decision, ordered by channel.
@@ -399,7 +394,7 @@ func (s *Store) Releases() []Release {
 
 	out := make([]Release, 0, len(s.state.Releases))
 	for _, r := range s.state.Releases {
-		out = append(out, *r)
+		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Channel < out[j].Channel })
 	return out

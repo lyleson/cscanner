@@ -22,7 +22,7 @@ func TestReleaseApprovalGatesAChannel(t *testing.T) {
 	now := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 
 	if _, err := s.DecideRelease(Release{
-		Channel: "stable", Version: "0.3.0", SHA256: testReleaseSHA, Length: 4096,
+		Channel: "stable", Version: "0.3.0", SHA256: testReleaseSHA,
 		State: ReleaseApproved, DecidedBy: "alice",
 	}, now); err != nil {
 		t.Fatalf("DecideRelease: %v", err)
@@ -37,7 +37,7 @@ func TestReleaseApprovalGatesAChannel(t *testing.T) {
 	if !ok {
 		t.Fatal("the approved release was not offered after a restart")
 	}
-	if rel.Version != "0.3.0" || rel.SHA256 != testReleaseSHA || rel.Length != 4096 || rel.DecidedBy != "alice" {
+	if rel.Version != "0.3.0" || rel.SHA256 != testReleaseSHA || rel.DecidedBy != "alice" {
 		t.Errorf("release = %+v, want the recorded approval", rel)
 	}
 	// Another channel has no pointer, so the approval does not leak across them.
@@ -91,7 +91,6 @@ func TestReleaseDecisionIsValidated(t *testing.T) {
 		{"a channel that is a path", Release{Channel: "../stable", Version: "1.0.0", SHA256: testReleaseSHA, State: ReleaseApproved}},
 		{"no release", Release{Channel: "stable", SHA256: testReleaseSHA, State: ReleaseApproved}},
 		{"an unknown state", Release{Channel: "stable", Version: "1.0.0", SHA256: testReleaseSHA, State: "maybe"}},
-		{"a negative length", Release{Channel: "stable", Version: "1.0.0", SHA256: testReleaseSHA, Length: -1, State: ReleaseApproved}},
 	}
 	for _, tc := range cases {
 		if _, err := s.DecideRelease(tc.release, now); err == nil {

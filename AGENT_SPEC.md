@@ -179,7 +179,7 @@ All paths are versioned. Breaking changes require `/api/v2`.
 | `POST` | `/api/v1/heartbeat` | Liveness, health, queue depth (lightweight) |
 | `GET` | `/api/v1/policy/{revision}` | Fetch a policy document and its signature |
 | `POST` | `/api/v1/jobs/{id}/result` | Report job outcome |
-| `GET` | `/api/v1/update/channel` | Approved release pointer for the agent's channel |
+| `GET` | `/api/v1/update/channel` | Approved release pointer for the agent's channel. Not implemented: the pointer is delivered in the sync response (§6.2, §9) |
 | `POST` | `/api/v1/diag/bundle` | Optional upload of a support bundle (operator-initiated) |
 
 ### 6.1 Sync request
@@ -263,7 +263,7 @@ Every sync is sent with the envelope headers of §5, which sign the body shown h
      "deadline": "2026-11-24T06:00:00Z"}
   ],
   "update": {"channel": "stable", "release": "1.3.0", "sha256": "5f0c...",
-             "length": 18350080, "metadata_version": 118,
+             "metadata_version": 118,
              "not_before": "2026-11-24T01:00:00Z"},
   "sync": {"next_after_seconds": 900, "max_batch_items": 500},
   "notices": [{"code": "policy_deprecated", "message": "policy schema v0 support ends 2027-01-01"}]

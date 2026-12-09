@@ -62,7 +62,6 @@ func (s *Server) handleDecideRelease(w http.ResponseWriter, r *http.Request) {
 		Channel: strings.TrimSpace(req.Channel),
 		Version: strings.TrimSpace(req.Release),
 		SHA256:  strings.TrimSpace(req.SHA256),
-		Length:  req.Length,
 		State:   state,
 		Reason:  strings.TrimSpace(req.Reason),
 	}
@@ -139,7 +138,6 @@ func releaseView(r store.Release) v1.ReleaseView {
 		Channel:   r.Channel,
 		Release:   r.Version,
 		SHA256:    r.SHA256,
-		Length:    r.Length,
 		State:     string(r.State),
 		DecidedAt: r.DecidedAt,
 		DecidedBy: r.DecidedBy,

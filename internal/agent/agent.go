@@ -11,8 +11,7 @@
 // job execution with results (§10), the TUF update client with staged install,
 // health check and rollback (§9), and the sync loop with its backoff.
 // Not implemented, and deliberately not faked: local assessment modules (§1) and
-// the server-side release approval and rollout that decide what a repository
-// publishes.
+// the rollout that schedules an approved release across waves.
 package agent
 
 import (

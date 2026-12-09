@@ -470,7 +470,7 @@ func TestCheckRefusesAReleaseTheServerHasNotApproved(t *testing.T) {
 	c := clientFor(t, r, "0.1.0")
 
 	_, err := c.CheckApproved(context.Background(), &Approval{
-		Version: "0.3.0", SHA256: sha256Hex([]byte("another release")), Length: 14,
+		Version: "0.3.0", SHA256: sha256Hex([]byte("another release")),
 	})
 	codeIs(t, err, CodeNotApproved)
 	if n := r.downloads.Load(); n != 0 {
@@ -479,7 +479,7 @@ func TestCheckRefusesAReleaseTheServerHasNotApproved(t *testing.T) {
 
 	// The approved release itself still goes through verification and staging.
 	staged, err := c.CheckApproved(context.Background(), &Approval{
-		Version: "0.2.0", SHA256: sha256Hex(r.targetBody), Length: int64(len(r.targetBody)),
+		Version: "0.2.0", SHA256: sha256Hex(r.targetBody),
 	})
 	if err != nil {
 		t.Fatalf("CheckApproved of the approved release: %v", err)
@@ -496,7 +496,7 @@ func TestCheckRefusesAnApprovalWithAnotherHash(t *testing.T) {
 	c := clientFor(t, r, "0.1.0")
 
 	_, err := c.CheckApproved(context.Background(), &Approval{
-		Version: "0.2.0", SHA256: sha256Hex([]byte("substituted package")), Length: int64(len(r.targetBody)),
+		Version: "0.2.0", SHA256: sha256Hex([]byte("substituted package")),
 	})
 	codeIs(t, err, CodeNotApproved)
 	if n := r.downloads.Load(); n != 0 {

@@ -381,14 +381,13 @@ const PathReleases = "/api/v1/admin/releases"
 // UpdateDirective is the release an operator approved for the agent's channel.
 // It is a pointer, not a trust decision: the agent still requires a verified TUF
 // target and refuses anything that is not exactly this release at this hash
-// (ARCHITECTURE.md §9). SHA256 and Length were added within protocol 1, so a
-// server that does not send them is read as before, and an approval the agent
-// cannot match is refused rather than installed.
+// (ARCHITECTURE.md §9). SHA256 was added within protocol 1 as an optional field,
+// so an older server sends a directive as before. A directive without a hash
+// matches nothing rather than approving whatever the origin publishes.
 type UpdateDirective struct {
 	Channel         string    `json:"channel"`
 	Release         string    `json:"release"`
 	SHA256          string    `json:"sha256,omitempty"`
-	Length          int64     `json:"length,omitempty"`
 	MetadataVersion int64     `json:"metadata_version"`
 	NotBefore       time.Time `json:"not_before"`
 }
@@ -400,7 +399,6 @@ type ReleaseDecisionRequest struct {
 	Channel   string     `json:"channel"`
 	Release   string     `json:"release"`
 	SHA256    string     `json:"sha256,omitempty"`
-	Length    int64      `json:"length,omitempty"`
 	State     string     `json:"state,omitempty"`
 	NotBefore *time.Time `json:"not_before,omitempty"`
 	Reason    string     `json:"reason,omitempty"`
@@ -411,7 +409,6 @@ type ReleaseView struct {
 	Channel   string     `json:"channel"`
 	Release   string     `json:"release"`
 	SHA256    string     `json:"sha256,omitempty"`
-	Length    int64      `json:"length,omitempty"`
 	State     string     `json:"state"`
 	NotBefore *time.Time `json:"not_before,omitempty"`
 	DecidedAt time.Time  `json:"decided_at"`

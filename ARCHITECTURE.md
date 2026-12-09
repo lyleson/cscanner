@@ -285,7 +285,7 @@ no independently downloadable executable plugin exists in the initial release.
 | `os_release_baseline` | os_product, os_release, build_prefix, minimum_build, cycle_at, support_end, track | Expected build floor per release; makes a stale device visible even with no outstanding KB (see §6.1) |
 | `policy` | id, revision, schema_version, document, signature, status | Versioned, immutable once published |
 | `job` | id, device/group, kind, schedule, window, state, attempts | Retained with outcome for audit |
-| `release` | channel, version, sha256, length, state (approved/rejected), not_before, decided_at, decided_by | The channel's install pointer. Approval is a server decision; authenticity is a TUF decision |
+| `release` | channel, version, sha256, state (approved/rejected), not_before, decided_at, decided_by | The channel's install pointer. Approval is a server decision; authenticity is a TUF decision |
 | `rollout` | id, release, waves, targeting, window, progress, failures | Canary and staged waves |
 | `audit_event` | actor, action, object, before/after digest, timestamp | Append-only |
 

@@ -67,7 +67,7 @@ func TestSyncCarriesTheApprovedRelease(t *testing.T) {
 	}
 
 	decide(store.Release{
-		Channel: "stable", Version: "0.3.0", SHA256: testApprovalSHA, Length: 4096,
+		Channel: "stable", Version: "0.3.0", SHA256: testApprovalSHA,
 		State: store.ReleaseApproved,
 	})
 	out := syncDevice(t, srv, "dev-1", "stable")
@@ -75,7 +75,7 @@ func TestSyncCarriesTheApprovedRelease(t *testing.T) {
 		t.Fatal("the approved release was not delivered")
 	}
 	if out.Update.Release != "0.3.0" || out.Update.Channel != "stable" ||
-		out.Update.SHA256 != testApprovalSHA || out.Update.Length != 4096 {
+		out.Update.SHA256 != testApprovalSHA {
 		t.Errorf("directive = %+v, want the approved release and its hash", out.Update)
 	}
 
@@ -110,7 +110,7 @@ func TestSyncCarriesTheApprovedRelease(t *testing.T) {
 // takes effect.
 func TestReleaseDecisionIsAdminOnlyAndAudited(t *testing.T) {
 	srv, path := newOperatorServer(t)
-	approve := `{"channel":"stable","release":"0.3.0","sha256":"` + testApprovalSHA + `","length":4096}`
+	approve := `{"channel":"stable","release":"0.3.0","sha256":"` + testApprovalSHA + `"}`
 
 	resp, body := getWith(t, srv, v1.PathReleases, viewerAuth())
 	if resp.StatusCode != http.StatusOK {

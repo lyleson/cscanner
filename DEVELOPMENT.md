@@ -538,7 +538,7 @@ time, and a reverse proxy collapses every operator into one source — are recor
 
 Increment 18 added server-side release approval, the first half of ARCHITECTURE.md §9. An admin
 approves or rejects one release per channel with `POST /api/v1/admin/releases`, naming the
-version and the package's SHA-256 (optionally its length and a `not_before` window); the decision
+version and the package's SHA-256, with an optional `not_before` window; the decision
 replaces the channel's pointer, is persisted in the state document (schema 2, migrated from 1 on
 open), and is written to the audit trail as `release.approve`/`release.reject` before it is
 applied. A viewer may read `GET /api/v1/admin/releases`. The sync response carries the approved
@@ -572,7 +572,7 @@ binary stops and restarts the service, because the SCM ends the agent's process 
 restarted build must complete a sync within five minutes: a build that fails its self-test, is
 refused as incompatible or never syncs is rolled back, restarted into the retained version, and
 its version and hash are refused from then on so the endpoint cannot loop through the same
-build. The remaining rollout work (server-side release approval, scheduling) is listed as not
+build. The remaining rollout work (scheduling, waves and progress reporting) is listed as not
 implemented in [`AGENT_SPEC.md`](AGENT_SPEC.md) §9.
 
 Increment 13 is done, as far as this checkout can take it: `packaging/` builds the Windows

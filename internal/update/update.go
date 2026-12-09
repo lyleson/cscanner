@@ -309,20 +309,16 @@ func (c *Client) TargetName() string {
 type Approval struct {
 	Version string
 	SHA256  string
-	Length  int64
 }
 
 // allows reports whether a verified target is exactly the approved release. An
 // empty version or hash matches nothing: an approval without a hash would
 // approve whatever the origin happens to publish under that version.
-func (a Approval) allows(version, sha string, length int64) bool {
+func (a Approval) allows(version, sha string) bool {
 	if a.Version == "" || !strings.EqualFold(strings.TrimSpace(a.Version), version) {
 		return false
 	}
-	if a.SHA256 == "" || !strings.EqualFold(strings.TrimSpace(a.SHA256), sha) {
-		return false
-	}
-	return a.Length == 0 || a.Length == length
+	return a.SHA256 != "" && strings.EqualFold(strings.TrimSpace(a.SHA256), sha)
 }
 
 // Check stages the newest verified target for this platform, if any.
@@ -469,7 +465,7 @@ func (c *Client) CheckApproved(ctx context.Context, approved *Approval) (*Staged
 	// exactly the approved release is refused even though every byte of it
 	// verified. A refusal here costs no download, and an approval can never make
 	// an unverified package installable (AGENT_SPEC.md §9).
-	if approved != nil && !approved.allows(custom.Version, sha, desc.Length) {
+	if approved != nil && !approved.allows(custom.Version, sha) {
 		return nil, &Error{Code: CodeNotApproved, Detail: fmt.Sprintf(
 			"target %s is version %s (%s), but the server approved release %s (%s) for this agent's channel",
 			name, custom.Version, sha, approved.Version, approved.SHA256)}

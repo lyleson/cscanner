@@ -369,7 +369,6 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 			Channel:   rel.Channel,
 			Release:   rel.Version,
 			SHA256:    rel.SHA256,
-			Length:    rel.Length,
 			NotBefore: rel.NotBefore,
 		}
 	}
