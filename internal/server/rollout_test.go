@@ -277,6 +277,57 @@ func TestRolloutWaveWindowClosesAndStopsOfferingTheRelease(t *testing.T) {
 	}
 }
 
+// The console renders the release decisions and the rollouts beside the fleet,
+// from the same progress the API reports, so an operator can review an approval
+// and a wave's window without a script.
+func TestConsoleShowsReleasesAndRollouts(t *testing.T) {
+	srv, s, _ := newOperatorServerWith(t)
+
+	// With nothing decided and nothing planned, both sections explain themselves.
+	resp, page := getWith(t, srv, "/", viewerAuth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("console status = %d, want 200", resp.StatusCode)
+	}
+	for _, want := range []string{"No release decisions yet", "No rollouts have been planned"} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("empty console does not contain %q", want)
+		}
+	}
+
+	now := time.Now().UTC()
+	if _, err := s.data.DecideRelease(store.Release{
+		Channel: "stable", Version: "0.4.0", SHA256: testApprovalSHA,
+		State: store.ReleaseApproved, DecidedBy: "admin", Reason: "pilot group",
+	}, now); err != nil {
+		t.Fatalf("DecideRelease: %v", err)
+	}
+
+	// The plan's window opened two hours ago and closed an hour later, so the page
+	// must show the wave as closed rather than as still offering the release.
+	startsAt := now.Add(-2 * time.Hour).Format(time.RFC3339)
+	roll := postRollout(t, srv, `{"channel":"stable","starts_at":"`+startsAt+
+		`","waves":[{"percent":100,"window_seconds":3600}]}`)
+
+	resp, page = getWith(t, srv, "/", viewerAuth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("console status = %d, want 200", resp.StatusCode)
+	}
+	html := string(page)
+	closes := roll.Waves[0].WindowClosesAt.UTC().Format("2006-01-02 15:04 MST")
+	for _, want := range []string{
+		"<h2>Releases</h2>", "<h2>Rollouts</h2>",
+		"0.4.0", testApprovalSHA, "pilot group", "admin",
+		roll.ID, "closed", "closes " + closes,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("console does not show %q", want)
+		}
+	}
+	if strings.Contains(html, "<form") || strings.Contains(html, "<script") {
+		t.Error("the console gained a form or a script; it is read-only")
+	}
+}
+
 // A device group is an administrative decision: a viewer cannot set one, and the
 // change is audited before it applies.
 func TestDeviceGroupIsAdminOnlyAndAudited(t *testing.T) {

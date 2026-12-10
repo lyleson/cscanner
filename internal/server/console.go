@@ -8,6 +8,7 @@ import (
 
 	"cscanner/internal/buildinfo"
 	"cscanner/internal/protocol"
+	"cscanner/internal/protocol/v1"
 	"cscanner/internal/store"
 )
 
@@ -38,6 +39,14 @@ var consoleTemplate = template.Must(template.New("console").Funcs(template.FuncM
 		}
 	},
 	"plural": plural,
+	// tsp renders an optional time; a wave with no end has none.
+	"tsp": func(t *time.Time) string {
+		if t == nil || t.IsZero() {
+			return "never"
+		}
+		return t.UTC().Format("2006-01-02 15:04 MST")
+	},
+	"num": func(n int) int { return n + 1 },
 	"yesno": func(b bool) string {
 		if b {
 			return "yes"
@@ -59,16 +68,21 @@ type consoleView struct {
 	Now        time.Time
 	Enrollment bool
 	Totals     store.Totals
+	Releases   []v1.ReleaseView
+	Rollouts   []v1.RolloutView
 	Devices    []deviceView
 }
 
-// handleConsole renders the read-only fleet view.
+// handleConsole renders the read-only fleet, release and rollout view.
 func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
 	view := consoleView{
 		Version:    buildinfo.Version,
-		Now:        time.Now().UTC(),
+		Now:        now,
 		Enrollment: s.enroll != nil,
 		Totals:     s.data.Totals(),
+		Releases:   s.consoleReleaseViews(),
+		Rollouts:   s.consoleRolloutViews(now),
 		Devices:    s.deviceViews(),
 	}
 
@@ -83,6 +97,28 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	if err := consoleTemplate.Execute(w, view); err != nil {
 		s.log.Error("rendering console", "error", err)
 	}
+}
+
+// consoleReleaseViews lists the channel decisions in the same shape the API
+// returns, so the page and GET /api/v1/admin/releases cannot disagree.
+func (s *Server) consoleReleaseViews() []v1.ReleaseView {
+	releases := s.data.Releases()
+	out := make([]v1.ReleaseView, 0, len(releases))
+	for _, rel := range releases {
+		out = append(out, releaseView(rel))
+	}
+	return out
+}
+
+// consoleRolloutViews lists every rollout with the same progress and wave
+// states the API reports, so an operator reads one answer on both surfaces.
+func (s *Server) consoleRolloutViews(now time.Time) []v1.RolloutView {
+	list := s.data.Rollouts()
+	out := make([]v1.RolloutView, 0, len(list))
+	for _, roll := range list {
+		out = append(out, s.rolloutView(roll, now))
+	}
+	return out
 }
 
 // handleDevices serves the same read model as JSON for scripts and tests.
@@ -144,6 +180,90 @@ const consoleHTML = `<!doctype html>
   <div class="card{{if .Totals.IncompletePatches}} warn{{end}}"><b>{{.Totals.IncompletePatches}}</b><span>incomplete assessments</span></div>
   <div class="card"><b>{{.Totals.PendingReboot}}</b><span>pending reboot</span></div>
 </div>
+
+<h2>Releases</h2>
+{{if .Releases}}
+<table>
+  <thead>
+    <tr><th>Channel</th><th>Release</th><th>Decision</th><th>Decided</th><th>Not before</th><th>Reason</th></tr>
+  </thead>
+  <tbody>
+  {{range .Releases}}
+    <tr>
+      <td class="mono">{{.Channel}}</td>
+      <td><span class="mono">{{.Release}}</span>{{if .SHA256}}<br><span class="muted mono">{{.SHA256}}</span>{{end}}</td>
+      <td><span class="badge{{if eq .State "rejected"}} warn{{end}}">{{.State}}</span></td>
+      <td>{{ago .DecidedAt}}<br><span class="muted">{{ts .DecidedAt}}{{if .DecidedBy}} &middot; {{.DecidedBy}}{{end}}</span></td>
+      <td>{{if .NotBefore}}{{tsp .NotBefore}}{{else}}<span class="muted">none</span>{{end}}</td>
+      <td>{{if .Reason}}{{.Reason}}{{else}}<span class="muted">&mdash;</span>{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="empty">No release decisions yet. An operator approves one release per channel and its exact package hash before any agent will install it.</p>
+{{end}}
+
+<h2>Rollouts</h2>
+{{if .Rollouts}}
+<table>
+  <thead>
+    <tr><th>Rollout</th><th>Channel</th><th>Release</th><th>State</th><th>Scheduled</th><th>Waves</th></tr>
+  </thead>
+  <tbody>
+  {{range .Rollouts}}
+    <tr>
+      <td>
+        <span class="mono">{{.ID}}</span><br>
+        <span class="muted">planned {{ago .CreatedAt}}{{if .CreatedBy}} by {{.CreatedBy}}{{end}}</span>
+      </td>
+      <td class="mono">{{.Channel}}</td>
+      <td>
+        <span class="mono">{{.Release}}</span><br>
+        <span class="muted mono">{{.SHA256}}</span>
+        {{if .Superseded}}<br><span class="badge warn">superseded</span>{{end}}
+      </td>
+      <td><span class="badge{{if eq .State "halted"}} warn{{end}}">{{.State}}</span></td>
+      <td>{{ts .StartsAt}}</td>
+      <td>
+        <details>
+          <summary>{{len .Waves}} waves</summary>
+          <table>
+            <thead>
+              <tr><th>Wave</th><th>Targets</th><th>Opens</th><th>Window</th><th>State</th><th>Installed</th><th>Failures</th></tr>
+            </thead>
+            <tbody>
+            {{range $i, $w := .Waves}}
+              <tr>
+                <td class="num">{{num $i}}</td>
+                <td>
+                  {{if $w.Percent}}{{$w.Percent}}% of the channel{{end}}
+                  {{if $w.DeviceIDs}}{{if $w.Percent}}<br>{{end}}devices <span class="mono">{{range $j, $id := $w.DeviceIDs}}{{if $j}}, {{end}}{{$id}}{{end}}</span>{{end}}
+                  {{if $w.Groups}}{{if or $w.Percent $w.DeviceIDs}}<br>{{end}}groups <span class="mono">{{range $j, $g := $w.Groups}}{{if $j}}, {{end}}{{$g}}{{end}}</span>{{end}}
+                  {{if $w.PromoteOnHealth}}<br><span class="muted">waits for the wave before it to be healthy</span>{{end}}
+                </td>
+                <td>{{ts $w.StartsAt}}</td>
+                <td>{{if $w.WindowSeconds}}closes {{tsp $w.WindowClosesAt}}{{else}}<span class="muted">no end</span>{{end}}</td>
+                <td><span class="badge{{if eq $w.State "blocked"}} warn{{end}}">{{$w.State}}</span></td>
+                <td class="num">{{$w.Completed}} of {{$w.Devices}}</td>
+                <td>
+                  {{if $w.Failed}}
+                    {{range $w.Failed}}<span class="mono">{{.DeviceID}}</span> <span class="muted">{{ago .At}}</span><br><span class="critical">{{.Message}}</span><br>{{end}}
+                  {{else}}<span class="muted">none</span>{{end}}
+                </td>
+              </tr>
+            {{end}}
+            </tbody>
+          </table>
+        </details>
+      </td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="empty">No rollouts have been planned. An approved release is offered to the whole channel until an operator narrows it with a staged plan.</p>
+{{end}}
 
 <h2>Devices</h2>
 {{if .Devices}}
@@ -222,6 +342,9 @@ const consoleHTML = `<!doctype html>
   Each assessment finding records the <code>catalogue_version</code> that judged
   it, so a verdict that changes on unchanged device data is explained.
   Remediation stays with the OS update mechanism.
+  Release decisions and rollout progress are shown exactly as the API reports
+  them: a plan can only narrow the release its channel already approved, and a
+  wave stops offering it when its maintenance window closes.
 </footer>
 </body>
 </html>

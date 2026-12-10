@@ -137,10 +137,15 @@ This records the gap between the design above and running code, so neither is mi
 the other.
 
 - `api`: `POST /api/v1/enroll`, `POST /api/v1/sync`, `POST /api/v1/admin/revoke`,
-  `GET /healthz`, `GET /api/v1/devices`, and a read-only server-rendered console at `/`
-  with no external assets.
+  `GET /healthz`, `GET /api/v1/devices`, the release and rollout endpoints of §9, and a
+  read-only server-rendered console at `/` with no external assets. The console renders the
+  fleet, the release decisions and the rollouts: each plan's waves with their targets,
+  scheduled start, maintenance window closing time, state, installed count and the update
+  failures the devices reported. Both sections read the same views the JSON endpoints return,
+  so a page and a script cannot report different wave states, and the page carries no form and
+  no script: approval and rollout decisions stay on the API.
 - `console auth` (`SECURITY.md` §3.4): per-user operator accounts (`-users-file`) guard the
-  console, `GET /api/v1/devices` and the two administrative endpoints. Each account has an
+  console, the device view and the administrative endpoints. Each account has an
   `admin` or `viewer` role and a PBKDF2-HMAC-SHA256 password hash; credentials are presented
   as HTTP Basic, which a browser answers by itself and a script passes with `-u`, and are
   verified in constant time. A `viewer` reads the fleet, an `admin` may also revoke a device

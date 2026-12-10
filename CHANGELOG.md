@@ -68,6 +68,11 @@ product is tagged, its entries move under that version.
   next plan instead of at any hour. A window that would still be open when the next wave starts
   is refused at plan time; a wave without a window has no end, as before. A wave view adds
   `window_seconds`, `window_closes_at` and the state `closed`.
+- Console view for releases and rollouts: `/` renders each channel's decision (release,
+  package hash, who decided it and when) and each plan with its waves' targets, scheduled
+  start, maintenance window closing time, state, installed count and the update failures the
+  devices reported. The sections reuse the JSON endpoints' views, and the page stays GET-only
+  with no form and no script; approval and planning remain on the API.
 - Backup and restore of the whole data directory as one archive, refusing links, escaping
   paths, unsupported schema versions, a populated target, and a destination inside the
   directory being archived.

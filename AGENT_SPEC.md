@@ -662,8 +662,11 @@ build: a build that cannot start at all is retried the same way and then left fa
 (`StartLimitBurst`) or stopped (the SCM's final `none` action) for the operator, because the retry
 starts the very bytes that do not run.
 
-Not implemented: a console view (release approval, rollouts, their targets, their maintenance
-windows and their progress are API-only). Release approval and staged rollouts are
+The console at `/` renders release approval and rollouts read-only, from the same views the
+API returns: each channel's decision and each plan's waves with their targets, scheduled
+start, maintenance window closing time, state, progress and reported failures. Approving and
+planning stay on the API, so the page can read the rollout but cannot change it. Release
+approval and staged rollouts are
 implemented: the server names the release and hash an agent may install, decides which devices
 may install it and when — by device id, by group, by share of the channel, by the health of the
 wave before it, and by the end of the wave's maintenance window — and anything else is refused

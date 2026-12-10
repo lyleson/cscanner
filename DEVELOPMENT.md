@@ -375,7 +375,7 @@ There is no MSIX package, deliberately. `desktop6:Service` declares only name, s
 account and arguments, so an MSIX service cannot carry the SCM recovery actions, and an MSIX
 install path is immutable, so the agent's in-place install and retained `.previous` rollback
 cannot work there. Shipping one would ship an agent that cannot self-update (AGENTS.md §2.5);
-an MSIX distribution needs a different update path and an owner decision (§10 item 6).
+an MSIX distribution needs a different update path and an owner decision (§10 item 5).
 
 The packages carry the MIT licence chosen by the owner, including the notice itself, which
 that licence requires to travel with every copy: the RPM `License:` field and
@@ -417,7 +417,7 @@ host crossed two real builds: the binary built from the previous commit wrote a 
 into a data directory, and the current binary opened that directory and served the device with
 its sync count intact; the older binary's `-backup` archive was then restored by the current
 binary into an empty directory and served the same device. No enrolled agent, TLS material or
-clean host was involved, so §10 item 4 keeps the operational path open.
+clean host was involved, so §10 item 3 keeps the operational path open.
 
 ## 5. Code conventions
 
@@ -509,6 +509,7 @@ runs, then stop. Do not start a later increment in the same change.
 | 19 | Staged release rollouts: waves, scheduling, per-device gating, progress and failure review | done |
 | 20 | Rollout targeting by device and group, and promotion gated on the previous wave's health | done |
 | 21 | Per-wave maintenance windows: a wave's window has an end, after which it stops offering the release | done |
+| 22 | Console view for release approval and rollouts: decisions, waves, windows, progress and failures rendered read-only | done |
 
 ### Release blockers
 
@@ -520,15 +521,22 @@ and do not publish a package, binary or image, while one is open.
 | --- | --- | --- |
 | 1 | **Only the MSI has been built, and nothing installed** | The MSI builds with WiX 5.0.2: `packaging/windows/build-msi.ps1` installs the pinned `WixToolset.Util.wixext/5.0.2` itself, so the host needs only the WiX tool. Its service row and recovery actions were read back out of the built package, and the recovery policy the MSI installs and the unit policy the `.deb`/`.rpm` install are now asserted from the shipped files by `TestShippedWindowsRecoveryPolicy` and `TestShippedLinuxUnitPolicy`, in an ordinary `go test ./...` on any host. All of that is artifact-level: the `.deb`, `.rpm` and container image still need `dpkg-deb`, `rpmbuild` and a container engine, which this host does not have; none of the four has been installed on a clean endpoint or server; and no supervisor has yet been watched retrying a crashed agent. §4 lists the commands and the host each needs. |
 | 2 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. Needs the owner's code-signing certificate and a signing step in §8's release procedure. Owner-only decision. |
-| 3 | **No console for releases or rollouts** | AGENTS.md §2.5 promises scheduling, maintenance windows, canary and staged rollout with progress and failure review. Increments 18 to 21 landed approval and the whole rollout: an operator approves one exact release per channel; plans waves that name devices by id, by the group an admin set on them (`POST /api/v1/admin/device-group`) or by a share of the channel, each with a start offset and an optional maintenance window; a wave can promote on the health of the wave before it; the sync response offers the release only to the devices whose wave has started and not closed its window; progress and failure review are read from what the agents report; and a plan can be halted, resumed or cancelled. Missing: console rendering — the endpoints are API-only. `AGENT_SPEC.md` §9. |
-| 4 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
-| 5 | **No release tag, and packaging and signing are manual** | `.github/workflows/ci.yml`
+| 3 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
+| 4 | **No release tag, and packaging and signing are manual** | `.github/workflows/ci.yml`
 runs the tests and `scripts/build-release.sh` on every push and pull request, so the build no
 longer depends on one machine, and a repeat build of the same version was checked to produce
 identical `SHA256SUMS` on the development host. That job builds version `0.0.0-ci.N` and
 publishes nothing: no product is tagged, it builds no package and signs nothing, so §8's
 release procedure still has no release to name. |
-| 6 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
+| 5 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
+
+Closed by increment 22, and so no longer a blocker: **no console for releases or rollouts** (the
+former item 3). The console at `/` now renders the release decisions and the rollouts beside
+the fleet: each channel's approved or rejected release with its hash, who decided it and when,
+and each plan with its state, its waves' targets, scheduled start, maintenance window closing
+time, state, installed count and the update failures the devices reported. Both sections read
+the same views the API returns, so a page and a script cannot disagree, and the page stays
+GET-only with no form and no script.
 
 Closed by increment 17, and so no longer a blocker: **sign-in throttling and lockout** (the
 former item 3). Failures are counted per attempted account and per peer address, five
@@ -609,6 +617,19 @@ progress the view does. Covered by
 `TestRolloutPromotesAfterTheWaveBeforeClosedItsWindow` and
 `TestRolloutWaveWindowClosesAndStopsOfferingTheRelease`.
 
+Increment 22 closed the console half of release approval and rollouts. The page at `/` now
+renders, beside the fleet, a **Releases** table — each channel's decision, release, package
+hash, state, who made it and when, and the optional not-before — and a **Rollouts** table with
+each plan's state, the release it narrows and an expandable wave table showing the wave's
+targets (share, device ids, groups), its scheduled start, when its maintenance window closes,
+its state (`pending`, `blocked`, `active`, `complete` or `closed`), how many of its devices
+report the release, and the update errors the devices logged. Both sections are built from the
+same `releaseView` and `rolloutView` the JSON endpoints use, so the page and the API cannot
+report different wave states. The console stays read-only: decisions and rollouts are still
+made through the API, and the page carries no form and no script. Covered by
+`TestConsoleShowsReleasesAndRollouts`, which reads the page as a viewer and asserts the
+decision, the plan, a closed wave and its window.
+
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision
 against that key before applying it, keeping the previous one and reporting any refusal. An
@@ -639,7 +660,7 @@ endpoint is configured and enrolled, and they carry the supervisor retry policy 
 `DEPLOYMENT.md` §4 specifies. No package has been built here — there is no WiX, `dpkg-deb`,
 `rpmbuild` or container engine on this host — so building and installing each one is the next
 verification step, and §10 tracks it as a release blocker. An MSIX package is deliberately not
-part of increment 13; §10 item 6 gives the two platform reasons.
+part of increment 13; §10 item 5 gives the two platform reasons.
 
 Increment 14 is done: `cscanner-server -backup <archive>` writes the whole data directory —
 `state.json`, the agent CA, the policy signing key and the TLS material — as one
@@ -656,7 +677,7 @@ was then checked by hand on the development host: the previous commit's binary w
 device, the current binary served it, and the older build's backup restored by the current one
 served the same device. What is still not verified is the operational path: no restore onto a
 clean host with enrolled agents and TLS material, and no released (rather than dev-stamped)
-builds (§10 item 4).
+builds (§10 item 3).
 
 Increment 15 was done as one shared operator token (`-admin-token-file`), which closed the console and
 `GET /api/v1/devices` and authorises revocation and job assignment. A browser is challenged

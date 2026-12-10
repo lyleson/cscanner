@@ -14,8 +14,8 @@ hosted service.
 > authentication (mutual TLS with signed sync envelopes), signed policy delivery, job
 > dispatch and TUF-verified agent self-update with staged install and rollback, and packages
 > that install the service definitions and their supervisor retry policy (Windows MSI, Linux
-> `.deb`/`.rpm`, server container image). A console for releases and rollouts is still
-> missing: [`DEVELOPMENT.md`](DEVELOPMENT.md)
+> `.deb`/`.rpm`, server container image). The console renders the fleet, the release
+> decisions and the rollouts: [`DEVELOPMENT.md`](DEVELOPMENT.md)
 > §10 lists every release blocker. The documents below are normative: implementation work must
 > comply with them. See [`AGENTS.md`](AGENTS.md) for the change-control rules that protect them.
 
@@ -139,8 +139,9 @@ Implemented today:
   wait (`promote_on_health`) until the wave before it is complete with no failure, and can
   close after its `window_seconds`.
   `GET /api/v1/admin/rollouts/{id}` shows each wave's progress and the devices that reported a
-  failed update; a halt withholds the release from the whole channel. Like the rest of the
-  update surface it is API-only for now.
+  failed update; a halt withholds the release from the whole channel. The console at `/`
+  renders the decisions and each plan's waves — targets, scheduled start, maintenance window,
+  progress and failures — read-only; approving and planning stay on the API.
 - Agent: persisted identity, Windows inventory (OS build identity plus installed
   software) and patch state (Windows Update Agent search for applicable-and-missing
   updates, the servicing stack's installed-update list, pending reboot). A failed
@@ -197,9 +198,8 @@ Implemented today:
   escape the target and a `schema_version` the build does not support. Stored history stays
   bounded per device (log entries, job results, the idempotency ledger).
 
-Not implemented yet, and deliberately not faked: a console for release approval and rollouts
-(the API decides and reports them, but no page renders them), job expiry/cancellation, catalogue import tooling (the catalogue is a JSON
-file the operator maintains), and MSIX
+Not implemented yet, and deliberately not faked: job expiry/cancellation, catalogue import
+tooling (the catalogue is a JSON file the operator maintains), and MSIX
 packaging (an MSIX service cannot carry the SCM recovery actions and its immutable install
 path defeats in-place update — see [`DEVELOPMENT.md`](DEVELOPMENT.md) §10). CScanner assesses
 and coordinates; the agent updates only its own verified binary.

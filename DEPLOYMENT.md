@@ -162,7 +162,9 @@ docker run -d --name cscanner-server -p 8443:8443 \
   `POST /api/v1/admin/device-group` with `{"device_id":"<id>","group":"ring-1"}` puts a
   device in a group; an empty `group` takes it out. A wave with `promote_on_health` stays
   `blocked` until the wave before it is complete and reported no failure, and its devices are
-  not offered the release until then. Publish 8443 to the management network only
+  not offered the release until then. The console at `/` shows the same decisions and every
+  plan's waves — targets, windows, state, progress and failures — read-only; approve and plan
+  through the API. Publish 8443 to the management network only
   ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10).
 
 ## 3. Update origin
