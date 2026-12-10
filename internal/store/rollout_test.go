@@ -147,6 +147,10 @@ func TestRolloutIsValidated(t *testing.T) {
 			Waves: []Wave{{Percent: 50, StartsAfter: time.Hour}, {Percent: 50}}}},
 		{"no channel", Rollout{ID: "r-1", Waves: []Wave{{Percent: 100}}}},
 		{"too many waves", Rollout{ID: "r-1", Channel: "stable", Waves: elevenWaves()}},
+		{"a negative window", Rollout{ID: "r-1", Channel: "stable",
+			Waves: []Wave{{Percent: 50, Window: -time.Minute}}}},
+		{"a window that closes after the next wave starts", Rollout{ID: "r-1", Channel: "stable",
+			Waves: []Wave{{Percent: 50, Window: time.Hour}, {Percent: 50, StartsAfter: time.Minute}}}},
 	}
 	for _, tc := range cases {
 		if _, err := s.CreateRollout(tc.roll, now); err == nil {
@@ -446,6 +450,88 @@ func TestRolloutDoesNotPromoteOverAWaveThatReachedNobody(t *testing.T) {
 	}
 	if _, ok := s.ApprovedRelease("stable", "dev-next", opened); ok {
 		t.Error("a wave that reached nobody still offered the release to the next one")
+	}
+}
+
+// A wave's maintenance window has an end: once it closes, the wave stops
+// offering the release and its progress says so. A wave with no window has no
+// end.
+func TestRolloutWaveStopsOfferingTheReleaseWhenItsWindowCloses(t *testing.T) {
+	s := NewMemory()
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	approvedFor(t, s, "stable", "0.3.0", now)
+	roll, err := s.CreateRollout(Rollout{
+		ID: "r-1", Channel: "stable",
+		Waves: []Wave{{Percent: 100, Window: 30 * time.Minute}},
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateRollout: %v", err)
+	}
+	id := deviceInWave(t, roll, 0)
+	syncAs(t, s, id, "stable", "0.2.0", nil, now)
+
+	if _, ok := s.ApprovedRelease("stable", id, now); !ok {
+		t.Error("the wave did not offer the release while its window was open")
+	}
+	if _, ok := s.ApprovedRelease("stable", id, now.Add(29*time.Minute)); !ok {
+		t.Error("the wave stopped offering the release before its window closed")
+	}
+	if _, ok := s.ApprovedRelease("stable", id, now.Add(31*time.Minute)); ok {
+		t.Error("the wave still offered the release after its window closed")
+	}
+	wave := s.Progress(roll, now.Add(31*time.Minute)).Waves[0]
+	if !wave.WindowClosed || wave.Started {
+		t.Errorf("wave = %+v, want its window closed and the wave no longer started", wave)
+	}
+	if want := now.Add(30 * time.Minute); !wave.WindowClosesAt.Equal(want) {
+		t.Errorf("window closes at %s, want %s", wave.WindowClosesAt, want)
+	}
+
+	// A wave with no window keeps offering the release, which is what a schema 4
+	// plan read after this change does.
+	if _, err := s.SetRolloutState("r-1", RolloutCancelled); err != nil {
+		t.Fatalf("cancelling: %v", err)
+	}
+	open, err := s.CreateRollout(Rollout{
+		ID: "r-2", Channel: "stable", Waves: []Wave{{Percent: 100}},
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateRollout: %v", err)
+	}
+	late := s.Progress(open, now.Add(90*24*time.Hour)).Waves[0]
+	if late.WindowClosed || !late.WindowClosesAt.IsZero() {
+		t.Errorf("wave = %+v, want a window with no end", late)
+	}
+}
+
+// A wave that finished inside its window is still healthy once that window has
+// closed, so the wave after it is promoted rather than held forever.
+func TestRolloutPromotesAfterTheWaveBeforeClosedItsWindow(t *testing.T) {
+	s := NewMemory()
+	now := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	approvedFor(t, s, "stable", "0.3.0", now)
+	syncAs(t, s, "dev-first", "stable", "0.2.0", nil, now)
+	syncAs(t, s, "dev-second", "stable", "0.2.0", nil, now)
+	roll, err := s.CreateRollout(Rollout{
+		ID: "r-1", Channel: "stable",
+		Waves: []Wave{
+			{Devices: []string{"dev-first"}, Window: time.Minute},
+			{Devices: []string{"dev-second"}, PromoteOnHealth: true, StartsAfter: time.Hour},
+		},
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateRollout: %v", err)
+	}
+	// The first wave's device installs inside the window, which then closes.
+	syncAs(t, s, "dev-first", "stable", "0.3.0", nil, now.Add(time.Second))
+
+	opened := now.Add(time.Hour)
+	status := s.Progress(roll, opened)
+	if !status.Waves[0].WindowClosed || status.Waves[1].Blocked {
+		t.Fatalf("waves = %+v, want a closed first window and a promoted second wave", status.Waves)
+	}
+	if _, ok := s.ApprovedRelease("stable", "dev-second", opened); !ok {
+		t.Error("a wave was not promoted over a wave that finished inside its window")
 	}
 }
 

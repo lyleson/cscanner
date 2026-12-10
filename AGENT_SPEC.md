@@ -662,16 +662,18 @@ build: a build that cannot start at all is retried the same way and then left fa
 (`StartLimitBurst`) or stopped (the SCM's final `none` action) for the operator, because the retry
 starts the very bytes that do not run.
 
-Not implemented: per-wave maintenance windows and a console view (release approval, rollouts,
-their targets and their progress are API-only). Release approval and staged rollouts are
+Not implemented: a console view (release approval, rollouts, their targets, their maintenance
+windows and their progress are API-only). Release approval and staged rollouts are
 implemented: the server names the release and hash an agent may install, decides which devices
-may install it and when — by device id, by group, by share of the channel, and by the health of
-the wave before it — and anything else is refused in `blocked(approval)`. Also not implemented: the packaging that
+may install it and when — by device id, by group, by share of the channel, by the health of the
+wave before it, and by the end of the wave's maintenance window — and anything else is refused
+in `blocked(approval)`. Also not implemented: the packaging that
 installs the service definitions and
 starts the agent with `-service` (the systemd unit with its `Restart=` policy, the SCM service
 with its recovery actions; `DEVELOPMENT.md` §10), detached package signatures and OS package
 installers,
-maintenance windows/`not_before` for updates because neither policy nor jobs carry them yet,
+maintenance windows and `not_before` carried by policy or jobs (a rollout wave's window is
+enforced by the server withholding the directive, not by the agent on its own),
 and rotation of the root role's own signing key: a newer root is accepted only while it is
 signed by a key the trusted root authorises, so a repository that rotates the root signing
 key needs the new root provisioned out of band or the intermediate roots served in order.

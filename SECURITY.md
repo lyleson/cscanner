@@ -59,9 +59,10 @@ These are permanent requirements from the project's architectural mandates.
   the package is still verified through TUF, so the approval path adds no way to install code
   the offline keys did not sign. A rollout plan narrows that pointer further, takes its release
   from the pointer, and can only delay an approved release for the devices whose wave has not
-  started. A wave's targets — device ids, the groups an admin set on devices, or a share of the
-  channel — and its promotion on the health of the wave before it decide only which devices see
-  that pointer, so none of them can substitute a release.
+  started, or has closed its maintenance window. A wave's targets — device ids, the groups an
+  admin set on devices, or a share of the channel — its promotion on the health of the wave
+  before it, and the end of its window decide only which devices see that pointer, so none of
+  them can substitute a release.
 - Production signing keys live on an offline/isolated signing workstation or HSM, separate
   from application credentials and infrastructure credentials.
 - Root metadata is threshold-signed; root key rotation is planned and rehearsed

@@ -161,7 +161,15 @@ That holds for the plan's selection as well: a wave names its devices with `devi
 `groups`, or a `percent` share, and can set `promote_on_health`, so a wave waits for the one
 before it. `POST /api/v1/admin/device-group` sets a device's group. All of these are operator
 surface — additive fields on a request an agent never sends — and the sync response is
-unchanged, so no support window moves. The device group and the wave targets are stored in the
+unchanged, so no support window moves.
+
+A wave's maintenance window is additive in the same way: `window_seconds` is an optional field
+on a wave of a rollout request, and `window_closes_at`, `window_seconds` and the wave state
+`closed` are fields of a wave in the view. No agent calls these endpoints and the sync response
+keeps its shape: a wave whose window has closed stops carrying the `update` directive, which an
+agent reads exactly as it reads a channel with no approved release. A plan without
+`window_seconds` behaves as before and has no end, so a stored schema 4 plan needs no
+migration. The device group and the wave targets are stored in the
 state document, which is schema 4; a schema 3 document has neither and is read as-is, so the
 upgrade needs no manual migration.
 

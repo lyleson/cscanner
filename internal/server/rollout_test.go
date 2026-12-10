@@ -242,6 +242,41 @@ func TestRolloutTargetsAGroupAndPromotesOnHealth(t *testing.T) {
 	}
 }
 
+// A wave's maintenance window has an end the API shows and enforces: a plan
+// whose window has already closed offers the release to nobody.
+func TestRolloutWaveWindowClosesAndStopsOfferingTheRelease(t *testing.T) {
+	srv, s, _ := newOperatorServerWith(t)
+	now := time.Now().UTC()
+	if _, err := s.data.DecideRelease(store.Release{
+		Channel: "stable", Version: "0.3.0", SHA256: testApprovalSHA, State: store.ReleaseApproved,
+	}, now); err != nil {
+		t.Fatalf("DecideRelease: %v", err)
+	}
+	if resp, _ := post(t, srv, v1.PathRollouts,
+		`{"channel":"beta","waves":[{"percent":100,"window_seconds":-1}]}`, adminAuth()); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("negative window status = %d, want 400", resp.StatusCode)
+	}
+
+	// The plan's window opened when the plan started, two hours ago, so it has
+	// already closed by the time the fleet asks.
+	startsAt := now.Add(-2 * time.Hour).Format(time.RFC3339)
+	roll := postRollout(t, srv, `{"channel":"stable","starts_at":"`+startsAt+
+		`","waves":[{"percent":100,"window_seconds":3600}]}`)
+	if roll.Waves[0].WindowSeconds != 3600 || roll.Waves[0].WindowClosesAt == nil {
+		t.Fatalf("wave = %+v, want a one-hour window and the time it closes", roll.Waves[0])
+	}
+	if !roll.Waves[0].WindowClosesAt.Equal(roll.StartsAt.Add(time.Hour)) {
+		t.Errorf("window closes at %s, want %s", roll.Waves[0].WindowClosesAt, roll.StartsAt.Add(time.Hour))
+	}
+
+	if out := syncAgent(t, srv, "device-a", "stable", "0.2.0", nil); out.Update != nil {
+		t.Fatalf("the device got %+v after the wave's window closed", out.Update)
+	}
+	if view := getRollout(t, srv, roll.ID); view.Waves[0].State != "closed" {
+		t.Errorf("wave state = %q, want closed", view.Waves[0].State)
+	}
+}
+
 // A device group is an administrative decision: a viewer cannot set one, and the
 // change is audited before it applies.
 func TestDeviceGroupIsAdminOnlyAndAudited(t *testing.T) {

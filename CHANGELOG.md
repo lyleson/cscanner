@@ -63,6 +63,11 @@ product is tagged, its entries move under that version.
   at its window until the wave before it has completed a device with no failure — a wave that
   reached no device promotes nothing — is shown as `blocked` while it waits, and withholds the
   release until then. The state document is schema 4.
+- Per-wave maintenance windows: a wave sets `window_seconds`, and once its window closes it stops
+  offering the release, so an endpoint that was offline through its window installs under the
+  next plan instead of at any hour. A window that would still be open when the next wave starts
+  is refused at plan time; a wave without a window has no end, as before. A wave view adds
+  `window_seconds`, `window_closes_at` and the state `closed`.
 - Backup and restore of the whole data directory as one archive, refusing links, escaping
   paths, unsupported schema versions, a populated target, and a destination inside the
   directory being archived.

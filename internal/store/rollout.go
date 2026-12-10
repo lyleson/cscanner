@@ -91,6 +91,12 @@ type Wave struct {
 	// StartsAfter delays this wave from the rollout's StartsAt. A later wave
 	// must start after the one before it.
 	StartsAfter time.Duration `json:"starts_after"`
+	// Window is how long, from the wave's start, it keeps offering the release
+	// after it opens: a maintenance window with an end. Zero leaves the window
+	// open until the plan is halted, cancelled or superseded. A wave held by
+	// its health gate spends that time before it opens, so the window is
+	// measured from the wave's scheduled start and does not move.
+	Window time.Duration `json:"window,omitempty"`
 }
 
 // Rollout is a staged plan for the release a channel already offers
@@ -164,6 +170,14 @@ func (r Rollout) ValidatePlan() error {
 		}
 		if i > 0 && w.StartsAfter <= r.Waves[i-1].StartsAfter {
 			return fmt.Errorf("wave %d must start after wave %d", i+1, i)
+		}
+		if w.Window < 0 {
+			return fmt.Errorf("wave %d has a window of %s, which is not a length of time", i+1, -w.Window)
+		}
+		// Two waves must not offer the release at the same time: an overlapping
+		// window would let a later wave follow a canary that has not finished.
+		if w.Window > 0 && i+1 < len(r.Waves) && w.StartsAfter+w.Window > r.Waves[i+1].StartsAfter {
+			return fmt.Errorf("wave %d's window closes after wave %d starts", i+1, i+2)
 		}
 		if i == 0 && w.PromoteOnHealth {
 			return errors.New("wave 1 promotes on health but has no wave before it to wait for")
@@ -253,6 +267,14 @@ func (r Rollout) waveIndex(deviceID, group string) int {
 // start is when a wave's window opens.
 func (w Wave) start(startsAt time.Time) time.Time { return startsAt.Add(w.StartsAfter) }
 
+// closes is when a wave's window shuts, or the zero time when it has no end.
+func (w Wave) closes(startsAt time.Time) time.Time {
+	if w.Window <= 0 {
+		return time.Time{}
+	}
+	return w.start(startsAt).Add(w.Window)
+}
+
 // DeviceFailure is one device's reported update failure, kept with the device so
 // failure review shows what the endpoint said instead of an invented outcome.
 type DeviceFailure struct {
@@ -270,14 +292,22 @@ type WaveProgress struct {
 	// PromoteOnHealth reports that the wave waits for the one before it, which
 	// is why a wave whose window has opened can still be Blocked.
 	PromoteOnHealth bool
-	// WindowOpen reports that the clock has reached StartsAt.
-	WindowOpen bool
+	// Window is the length of the maintenance window, and WindowClosesAt when it
+	// ends. Both are zero for a wave with no end.
+	Window         time.Duration
+	WindowClosesAt time.Time
+	// WindowOpen reports that the clock has reached StartsAt, and WindowClosed
+	// that it has also reached WindowClosesAt: the wave no longer offers the
+	// release.
+	WindowOpen   bool
+	WindowClosed bool
 	// Blocked reports a wave that may wait for the wave before it to become
 	// healthy, and is held because that wave reached no device, is not complete
 	// or reported a failure. Its devices are still withheld.
 	Blocked bool
-	// Started reports that the wave's window is open and its promotion gate, if
-	// any, is met: the devices in it may install the release.
+	// Started reports that the wave's window is open, its promotion gate, if any,
+	// is met and its window has not closed: the devices in it may install the
+	// release.
 	Started  bool
 	Complete bool
 	// Devices is the number of devices on the channel that belong to this wave,
@@ -426,13 +456,17 @@ func (s *Store) progressLocked(r Rollout, now time.Time) RolloutStatus {
 	out.Superseded = !ok || pointer.State != ReleaseApproved ||
 		pointer.Version != r.Version || !strings.EqualFold(pointer.SHA256, r.SHA256)
 	for i, w := range r.Waves {
+		closes := w.closes(r.StartsAt)
 		out.Waves[i] = WaveProgress{
 			Index:           i,
 			Percent:         w.Percent,
 			StartsAfter:     w.StartsAfter,
 			StartsAt:        w.start(r.StartsAt),
 			PromoteOnHealth: w.PromoteOnHealth,
+			Window:          w.Window,
+			WindowClosesAt:  closes,
 			WindowOpen:      !now.Before(w.start(r.StartsAt)),
+			WindowClosed:    !closes.IsZero() && !now.Before(closes),
 		}
 	}
 
@@ -446,19 +480,27 @@ func (s *Store) progressLocked(r Rollout, now time.Time) RolloutStatus {
 		}
 	}
 
+	// gateMet carries the previous wave's own gate, so a wave that never opened
+	// cannot promote the one after it by reporting devices that already run the
+	// release.
+	gateMet := true
 	for i := range out.Waves {
 		w := &out.Waves[i]
+		nextGate := true
 		if i > 0 && w.PromoteOnHealth {
 			previous := out.Waves[i-1]
 			// A wave that reached no device reports nothing about the release,
 			// so it is not evidence that the next wave may follow: a group that
-			// emptied must not pass as a canary. Only a wave that started, held
-			// a device, completed it and reported no failure is healthy.
-			healthy := previous.Started && previous.Devices > 0 &&
-				previous.Complete && len(previous.Failed) == 0
-			w.Blocked = w.WindowOpen && !healthy
+			// emptied must not pass as a canary. Only a wave that held a device,
+			// completed it and reported no failure is healthy. The counts do not
+			// depend on the clock, so a wave that finished inside its window is
+			// still healthy once that window has closed.
+			nextGate = gateMet && previous.WindowOpen && previous.Devices > 0 &&
+				previous.Completed == previous.Devices && len(previous.Failed) == 0
 		}
-		w.Started = w.WindowOpen && !w.Blocked
+		w.Blocked = w.WindowOpen && !w.WindowClosed && !nextGate
+		w.Started = w.WindowOpen && nextGate && !w.WindowClosed
+		gateMet = nextGate
 		for _, d := range buckets[i] {
 			w.Devices++
 			if d.AgentVersion == r.Version {

@@ -14,8 +14,8 @@ hosted service.
 > authentication (mutual TLS with signed sync envelopes), signed policy delivery, job
 > dispatch and TUF-verified agent self-update with staged install and rollback, and packages
 > that install the service definitions and their supervisor retry policy (Windows MSI, Linux
-> `.deb`/`.rpm`, server container image). Per-wave maintenance windows and a console for
-> releases and rollouts are still missing: [`DEVELOPMENT.md`](DEVELOPMENT.md)
+> `.deb`/`.rpm`, server container image). A console for releases and rollouts is still
+> missing: [`DEVELOPMENT.md`](DEVELOPMENT.md)
 > §10 lists every release blocker. The documents below are normative: implementation work must
 > comply with them. See [`AGENTS.md`](AGENTS.md) for the change-control rules that protect them.
 
@@ -136,7 +136,8 @@ Implemented today:
   release but never ship one. A rollout narrows that release to one wave at a time
   (`POST /api/v1/admin/rollouts`): a wave covers the devices an admin names, the group an admin
   puts them in (`POST /api/v1/admin/device-group`) or a share of the channel, and a wave can
-  wait (`promote_on_health`) until the wave before it is complete with no failure.
+  wait (`promote_on_health`) until the wave before it is complete with no failure, and can
+  close after its `window_seconds`.
   `GET /api/v1/admin/rollouts/{id}` shows each wave's progress and the devices that reported a
   failed update; a halt withholds the release from the whole channel. Like the rest of the
   update surface it is API-only for now.
@@ -196,9 +197,8 @@ Implemented today:
   escape the target and a `schema_version` the build does not support. Stored history stays
   bounded per device (log entries, job results, the idempotency ledger).
 
-Not implemented yet, and deliberately not faked: per-wave maintenance windows and a console for
-release approval and rollouts (the API decides and reports them, but no page renders them),
-job expiry/cancellation, catalogue import tooling (the catalogue is a JSON
+Not implemented yet, and deliberately not faked: a console for release approval and rollouts
+(the API decides and reports them, but no page renders them), job expiry/cancellation, catalogue import tooling (the catalogue is a JSON
 file the operator maintains), and MSIX
 packaging (an MSIX service cannot carry the SCM recovery actions and its immutable install
 path defeats in-place update — see [`DEVELOPMENT.md`](DEVELOPMENT.md) §10). CScanner assesses

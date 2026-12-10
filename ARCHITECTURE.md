@@ -286,7 +286,7 @@ no independently downloadable executable plugin exists in the initial release.
 | `policy` | id, revision, schema_version, document, signature, status | Versioned, immutable once published |
 | `job` | id, device/group, kind, schedule, window, state, attempts | Retained with outcome for audit |
 | `release` | channel, version, sha256, state (approved/rejected), not_before, decided_at, decided_by | The channel's install pointer. Approval is a server decision; authenticity is a TUF decision |
-| `rollout` | id, channel, version, sha256, waves (percent, device ids, groups, promote_on_health, starts_after), starts_at, state (active/halted/cancelled), created_at, created_by | Narrows the channel's pointer wave by wave; progress and failures are derived from device reports, not stored |
+| `rollout` | id, channel, version, sha256, waves (percent, device ids, groups, promote_on_health, starts_after, window), starts_at, state (active/halted/cancelled), created_at, created_by | Narrows the channel's pointer wave by wave; progress and failures are derived from device reports, not stored |
 | `device` (group) | device id, group | Set by an admin through `POST /api/v1/admin/device-group`; a wave can target the group by name, and a device cannot set its own |
 | `audit_event` | actor, action, object, before/after digest, timestamp | Append-only |
 
@@ -497,12 +497,15 @@ server decision and authenticity remains a TUF decision, so the management serve
 a release but cannot ship one — the property AGENTS.md §2.4 requires.
 
 Rolling a release out is a server-side plan: waves taken one after another, each with a start
-offset and each covering some devices. A wave selects its devices by id, by the group an
+offset, an optional maintenance window that ends it, and a set of devices. A wave selects its devices by id, by the group an
 operator put them in, or by a share of the channel placed by a stable hash; an explicit
 selection decides before the share, so a wave can be a canary of named endpoints, a ring, or
 part of the fleet that nobody has to name. The sync response offers the release only to the
 devices whose wave has started, so the fleet moves in stages and an agent cannot tell a rollout
-from a late approval. A plan takes the release from the channel's approval rather than naming
+from a late approval. A wave can also end: it carries a maintenance window measured from its
+start, and once that window closes the wave stops offering the release, so an endpoint that was
+offline through its window waits for the next plan instead of installing at any hour. Waves
+start in order and their windows do not overlap, so the fleet sees one stage at a time. A plan takes the release from the channel's approval rather than naming
 one, so it can delay an approved release but never substitute one, and a plan for a release the
 channel no longer offers gates nothing. A wave can also promote on health: its window opens
 only once the wave before it has completed a device with no failure, so a canary that fails

@@ -508,6 +508,7 @@ runs, then stop. Do not start a later increment in the same change.
 | 18 | Server-side release approval: persisted, audited channel pointers the agent refuses to install around | done |
 | 19 | Staged release rollouts: waves, scheduling, per-device gating, progress and failure review | done |
 | 20 | Rollout targeting by device and group, and promotion gated on the previous wave's health | done |
+| 21 | Per-wave maintenance windows: a wave's window has an end, after which it stops offering the release | done |
 
 ### Release blockers
 
@@ -519,7 +520,7 @@ and do not publish a package, binary or image, while one is open.
 | --- | --- | --- |
 | 1 | **Only the MSI has been built, and nothing installed** | The MSI builds with WiX 5.0.2: `packaging/windows/build-msi.ps1` installs the pinned `WixToolset.Util.wixext/5.0.2` itself, so the host needs only the WiX tool. Its service row and recovery actions were read back out of the built package, and the recovery policy the MSI installs and the unit policy the `.deb`/`.rpm` install are now asserted from the shipped files by `TestShippedWindowsRecoveryPolicy` and `TestShippedLinuxUnitPolicy`, in an ordinary `go test ./...` on any host. All of that is artifact-level: the `.deb`, `.rpm` and container image still need `dpkg-deb`, `rpmbuild` and a container engine, which this host does not have; none of the four has been installed on a clean endpoint or server; and no supervisor has yet been watched retrying a crashed agent. §4 lists the commands and the host each needs. |
 | 2 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. Needs the owner's code-signing certificate and a signing step in §8's release procedure. Owner-only decision. |
-| 3 | **No per-wave maintenance windows, and no console for releases or rollouts** | AGENTS.md §2.5 promises scheduling, maintenance windows, canary and staged rollout with progress and failure review. Increments 18 to 20 landed approval and the whole rollout: an operator approves one exact release per channel; plans waves that name devices by id, by the group an admin set on them (`POST /api/v1/admin/device-group`) or by a share of the channel, each with a start offset; a wave can promote on the health of the wave before it; the sync response offers the release only to the devices whose wave has started; progress and failure review are read from what the agents report; and a plan can be halted, resumed or cancelled. Missing: per-wave maintenance windows (a wave has a start offset and no end), and console rendering — the endpoints are API-only. `AGENT_SPEC.md` §9. |
+| 3 | **No console for releases or rollouts** | AGENTS.md §2.5 promises scheduling, maintenance windows, canary and staged rollout with progress and failure review. Increments 18 to 21 landed approval and the whole rollout: an operator approves one exact release per channel; plans waves that name devices by id, by the group an admin set on them (`POST /api/v1/admin/device-group`) or by a share of the channel, each with a start offset and an optional maintenance window; a wave can promote on the health of the wave before it; the sync response offers the release only to the devices whose wave has started and not closed its window; progress and failure review are read from what the agents report; and a plan can be halted, resumed or cancelled. Missing: console rendering — the endpoints are API-only. `AGENT_SPEC.md` §9. |
 | 4 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
 | 5 | **No release tag, and packaging and signing are manual** | `.github/workflows/ci.yml`
 runs the tests and `scripts/build-release.sh` on every push and pull request, so the build no
@@ -591,6 +592,22 @@ targets and is read as-is. Covered by
 `TestRolloutWaitsForTheWaveBeforeItToBeHealthy`,
 `TestRolloutRefusesTargetsTheChannelDoesNotHave`,
 `TestRolloutTargetsAGroupAndPromotesOnHealth` and `TestDeviceGroupIsAdminOnlyAndAudited`.
+
+Increment 21 gave a wave a maintenance window with an end. `window_seconds` on a wave of
+`POST /api/v1/admin/rollouts` is how long, from the wave's scheduled start, it keeps offering
+the release; once that time passes the wave stops offering it, so a device that was offline
+through its window waits for the next plan instead of installing at any hour. A plan that leaves
+the field out behaves as before and has no end, which is also how a plan stored before this
+increment reads. Windows must not overlap: a window that would still be open when the next wave
+starts is refused at plan time, because a later wave following a canary that has not finished is
+not a staged rollout. The window is measured from the scheduled start, so a wave held by
+`promote_on_health` spends its window while it waits, and a wave that finished inside its window
+still counts as healthy for the wave after it once the window has closed. The view shows
+`window_seconds`, `window_closes_at` and the wave state `closed`, and gating reads the same
+progress the view does. Covered by
+`TestRolloutWaveStopsOfferingTheReleaseWhenItsWindowCloses`,
+`TestRolloutPromotesAfterTheWaveBeforeClosedItsWindow` and
+`TestRolloutWaveWindowClosesAndStopsOfferingTheRelease`.
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision

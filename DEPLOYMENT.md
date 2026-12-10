@@ -151,7 +151,9 @@ docker run -d --name cscanner-server -p 8443:8443 \
   withhold a release but never ship one. Roll it out in stages with `POST
   /api/v1/admin/rollouts` and
   `{"channel":"stable","waves":[{"percent":10},{"percent":90,"starts_after_seconds":3600}]}`:
-  the sync response offers the release only to the devices whose wave has started.
+  the sync response offers the release only to the devices whose wave has started. A wave can
+  also end its window: `{"percent":10,"window_seconds":3600}` gives the first wave one hour,
+  after which it stops offering the release. A window must close before the next wave starts.
   `GET /api/v1/admin/rollouts/{id}` shows each wave's progress and the devices that reported a
   failed update, and `POST /api/v1/admin/rollouts/{id}` with `{"state":"halted"}` withholds
   the release from the whole channel. A wave can name the devices it covers instead of a share,

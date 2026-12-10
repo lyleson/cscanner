@@ -471,13 +471,16 @@ type RolloutRequest struct {
 // Percent may be 0 when the wave names devices or groups. PromoteOnHealth holds
 // the wave at its window until the wave before it is complete with no failure.
 // StartsAfterSeconds delays the wave from the rollout's start; waves are listed
-// in order and start in order.
+// in order and start in order. WindowSeconds is how long the wave keeps offering
+// the release after it opens; 0 leaves the window open until the plan is halted,
+// cancelled or superseded, and a window must close before the next wave starts.
 type RolloutWave struct {
 	Percent            int      `json:"percent"`
 	DeviceIDs          []string `json:"device_ids,omitempty"`
 	Groups             []string `json:"groups,omitempty"`
 	PromoteOnHealth    bool     `json:"promote_on_health,omitempty"`
 	StartsAfterSeconds int      `json:"starts_after_seconds"`
+	WindowSeconds      int      `json:"window_seconds"`
 }
 
 // RolloutStateRequest is the body of POST /api/v1/admin/rollouts/{id}: halt,
@@ -496,15 +499,18 @@ type RolloutFailure struct {
 
 // RolloutWaveView is one wave's selection, schedule and progress. State is
 // pending before its window opens, blocked while it waits for the wave before it
-// to become healthy, active while devices still report another version, and
-// complete once all of them report the release.
+// to become healthy, active while devices still report another version, complete
+// once all of them report the release, and closed once its maintenance window
+// has shut and it no longer offers the release.
 type RolloutWaveView struct {
 	Percent            int              `json:"percent"`
 	DeviceIDs          []string         `json:"device_ids,omitempty"`
 	Groups             []string         `json:"groups,omitempty"`
 	PromoteOnHealth    bool             `json:"promote_on_health,omitempty"`
 	StartsAfterSeconds int              `json:"starts_after_seconds"`
+	WindowSeconds      int              `json:"window_seconds"`
 	StartsAt           time.Time        `json:"starts_at"`
+	WindowClosesAt     *time.Time       `json:"window_closes_at,omitempty"`
 	State              string           `json:"state"`
 	Devices            int              `json:"devices"`
 	Completed          int              `json:"completed"`

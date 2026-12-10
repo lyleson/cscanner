@@ -67,12 +67,18 @@ func (s *Server) handleCreateRollout(w http.ResponseWriter, r *http.Request) {
 				"starts_after_seconds must not be negative")
 			return
 		}
+		if wave.WindowSeconds < 0 {
+			writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid,
+				"window_seconds must not be negative")
+			return
+		}
 		waves = append(waves, store.Wave{
 			Percent:         wave.Percent,
 			Devices:         trimmedNames(wave.DeviceIDs),
 			Groups:          trimmedNames(wave.Groups),
 			PromoteOnHealth: wave.PromoteOnHealth,
 			StartsAfter:     time.Duration(wave.StartsAfterSeconds) * time.Second,
+			Window:          time.Duration(wave.WindowSeconds) * time.Second,
 		})
 	}
 	plan := store.Rollout{
@@ -262,6 +268,9 @@ func rolloutPlanDetail(r store.Rollout) string {
 	parts := make([]string, 0, len(r.Waves))
 	for i, w := range r.Waves {
 		part := fmt.Sprintf("[%d:%d%%+%s", i+1, w.Percent, w.StartsAfter)
+		if w.Window > 0 {
+			part += " window " + w.Window.String()
+		}
 		if len(w.Devices) > 0 {
 			part += " devices " + strings.Join(w.Devices, ",")
 		}
@@ -301,10 +310,15 @@ func (s *Server) rolloutView(roll store.Rollout, now time.Time) v1.RolloutView {
 			Groups:             selection.Groups,
 			PromoteOnHealth:    w.PromoteOnHealth,
 			StartsAfterSeconds: int(w.StartsAfter / time.Second),
+			WindowSeconds:      int(w.Window / time.Second),
 			StartsAt:           w.StartsAt,
 			State:              waveState(w),
 			Devices:            w.Devices,
 			Completed:          w.Completed,
+		}
+		if !w.WindowClosesAt.IsZero() {
+			closes := w.WindowClosesAt
+			view.WindowClosesAt = &closes
 		}
 		for _, f := range w.Failed {
 			view.Failed = append(view.Failed, v1.RolloutFailure{
@@ -319,11 +333,14 @@ func (s *Server) rolloutView(roll store.Rollout, now time.Time) v1.RolloutView {
 // waveState names a wave for the operator: pending until its window opens,
 // blocked while it waits for the wave before it to become healthy (including a
 // wave before it that reached no device), complete once every device in it
-// reports the release, active in between.
+// reports the release, active in between, and closed once its maintenance window
+// has shut, when it no longer offers the release.
 func waveState(w store.WaveProgress) string {
 	switch {
 	case w.Blocked:
 		return "blocked"
+	case w.WindowClosed:
+		return "closed"
 	case !w.Started:
 		return "pending"
 	case w.Complete:
