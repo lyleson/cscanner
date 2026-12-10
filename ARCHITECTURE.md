@@ -235,8 +235,8 @@ the other.
   ledger, reported items and derived findings. Every other package depends on
   `internal/store`'s interface, not on its format, so a shared-database implementation can
   replace it.
-- Not implemented: per-object authorization beyond the `admin`/`viewer` roles, `rollout`
-  (including release approval for agent updates), `notify`, job expiry/cancellation,
+- Not implemented: per-object authorization beyond the `admin`/`viewer` roles, `notify`,
+  job expiry/cancellation,
   catalogue import tooling (§6.1.1 leaves import to the operator for now), and the agent's
   diagnostics/health surface. A non-loopback bind requires both enrollment and operator
   accounts, because otherwise either the agent API or the fleet view would be open;

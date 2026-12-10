@@ -19,12 +19,10 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		s.challengeOperator(w, r)
 		return
 	}
-	releases := s.data.Releases()
-	out := make([]v1.ReleaseView, 0, len(releases))
-	for _, rel := range releases {
-		out = append(out, releaseView(rel))
-	}
-	writeJSON(w, http.StatusOK, v1.ReleaseListResponse{Protocol: protocol.Current, Releases: out})
+	writeJSON(w, http.StatusOK, v1.ReleaseListResponse{
+		Protocol: protocol.Current,
+		Releases: s.releaseViews(),
+	})
 }
 
 // handleDecideRelease records one operator approval or rejection as a channel's

@@ -326,6 +326,12 @@ func TestConsoleShowsReleasesAndRollouts(t *testing.T) {
 	if strings.Contains(html, "<form") || strings.Contains(html, "<script") {
 		t.Error("the console gained a form or a script; it is read-only")
 	}
+
+	// The page reuses the API's view, so the two surfaces report one wave state.
+	_, api := getWith(t, srv, "/api/v1/admin/rollouts", viewerAuth())
+	if !strings.Contains(string(api), `"state":"closed"`) {
+		t.Errorf("the rollouts API does not report the closed wave: %s", api)
+	}
 }
 
 // A device group is an administrative decision: a viewer cannot set one, and the

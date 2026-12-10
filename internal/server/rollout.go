@@ -20,15 +20,9 @@ func (s *Server) handleRollouts(w http.ResponseWriter, r *http.Request) {
 		s.challengeOperator(w, r)
 		return
 	}
-	now := time.Now().UTC()
-	list := s.data.Rollouts()
-	out := make([]v1.RolloutView, 0, len(list))
-	for _, roll := range list {
-		out = append(out, s.rolloutView(roll, now))
-	}
 	writeJSON(w, http.StatusOK, v1.RolloutListResponse{
 		Protocol: protocol.Current,
-		Rollouts: out,
+		Rollouts: s.rolloutViews(time.Now().UTC()),
 	})
 }
 

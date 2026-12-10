@@ -81,8 +81,8 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		Now:        now,
 		Enrollment: s.enroll != nil,
 		Totals:     s.data.Totals(),
-		Releases:   s.consoleReleaseViews(),
-		Rollouts:   s.consoleRolloutViews(now),
+		Releases:   s.releaseViews(),
+		Rollouts:   s.rolloutViews(now),
 		Devices:    s.deviceViews(),
 	}
 
@@ -99,9 +99,10 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// consoleReleaseViews lists the channel decisions in the same shape the API
-// returns, so the page and GET /api/v1/admin/releases cannot disagree.
-func (s *Server) consoleReleaseViews() []v1.ReleaseView {
+// releaseViews lists the channel decisions in the API shape. The console and
+// GET /api/v1/admin/releases both render it, so the page and a script cannot
+// disagree about a decision.
+func (s *Server) releaseViews() []v1.ReleaseView {
 	releases := s.data.Releases()
 	out := make([]v1.ReleaseView, 0, len(releases))
 	for _, rel := range releases {
@@ -110,9 +111,10 @@ func (s *Server) consoleReleaseViews() []v1.ReleaseView {
 	return out
 }
 
-// consoleRolloutViews lists every rollout with the same progress and wave
-// states the API reports, so an operator reads one answer on both surfaces.
-func (s *Server) consoleRolloutViews(now time.Time) []v1.RolloutView {
+// rolloutViews lists every rollout with the progress and wave states of the API
+// shape. The console and GET /api/v1/admin/rollouts both render it, so an
+// operator reads one answer on both surfaces.
+func (s *Server) rolloutViews(now time.Time) []v1.RolloutView {
 	list := s.data.Rollouts()
 	out := make([]v1.RolloutView, 0, len(list))
 	for _, roll := range list {
@@ -156,6 +158,7 @@ const consoleHTML = `<!doctype html>
   code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85em; }
   .muted { color: var(--muted); }
   .badge { display: inline-block; padding: 0 .4rem; border-radius: .3rem; border: 1px solid currentColor; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; }
+  .badge.warn { color: #b45309; }
   .critical { color: #b91c1c; }
   .high { color: #c2410c; }
   .medium { color: #a16207; }
