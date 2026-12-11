@@ -640,13 +640,17 @@ privilege. Flags come before the arguments, a wave is one repeatable `-wave` spe
 (`percent=10,starts_after=0,window=1h`) and an unknown field or a duration that is not whole
 seconds is refused before any request is sent. The password comes from `CSCANNER_PASSWORD` or
 piped standard input and never from a flag, and a terminal is refused because the standard
-library cannot switch echo off; `-json` prints the server's answer unchanged. Covered by
+library cannot switch echo off; `-json` prints the server's answer unchanged. A release build
+refuses `-insecure-dev-tls` and a plain-http server is accepted only on loopback, so an
+operator password never crosses a network in clear, and `-version` prints the build. Covered by
 `TestApproveNamesTheChannelReleaseAndHash`, `TestRejectNeedsNoHash`,
 `TestPlanTurnsWaveSpecsIntoWaves`, `TestBadWaveSpecIsRefusedBeforeTheRequest`,
 `TestHaltSendsTheStateAndReason`, `TestDeviceGroupAndUngroup`,
 `TestRevokeSendsTheDeviceAndReason`, `TestJobCollectUsesTheOnlyImplementedKind`,
-`TestServerRefusalIsReported`, `TestReleaseListShowsTheDecision` and
-`TestPasswordComesFromTheEnvironmentOrAPipe`.
+`TestServerRefusalIsReported`, `TestReleaseListShowsTheDecision`,
+`TestPasswordComesFromTheEnvironmentOrAPipe`, `TestShowRolloutRendersWavesAndFailures`,
+`TestReleaseBuildRefusesDevTLS`, `TestPlainHTTPIsRefusedOffLoopback` and
+`TestVersionPrintsTheBuild`.
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision

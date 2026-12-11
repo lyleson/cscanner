@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"cscanner/internal/buildinfo"
 	"cscanner/internal/protocol/v1"
 )
 
@@ -316,6 +317,79 @@ func TestReleaseListShowsTheDecision(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output = %q, want it to contain %q", out, want)
 		}
+	}
+}
+
+func TestShowRolloutRendersWavesAndFailures(t *testing.T) {
+	t.Setenv(envPassword, "s3cret")
+	var path string
+	code, out, errOut := cli(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		fmt.Fprintf(w, `{"protocol":1,"rollout":{"id":"roll-1","channel":"stable","release":"0.3.0","sha256":%q,"state":"halted","starts_at":"2026-06-02T10:00:00Z","created_at":"2026-06-02T10:00:00Z","created_by":"alice","waves":[
+			{"percent":10,"state":"closed","starts_at":"2026-06-02T10:00:00Z","window_closes_at":"2026-06-02T11:00:00Z","devices":4,"completed":4},
+			{"groups":["ring-1"],"promote_on_health":true,"state":"blocked","starts_at":"2026-06-02T11:00:00Z","devices":2,"completed":0,"failed":[{"device_id":"dev-9","at":"2026-06-02T11:30:00Z","message":"hash mismatch"}]}]}}`, testSHA)
+	}, "", "rollout", "show", "roll-1")
+
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut)
+	}
+	if path != v1.PathRolloutPrefix+"roll-1" {
+		t.Errorf("path = %q", path)
+	}
+	for _, want := range []string{"roll-1", "halted", "closed", "groups ring-1", "promote on health", "dev-9", "hash mismatch"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output = %q, want it to contain %q", out, want)
+		}
+	}
+}
+
+func TestReleaseBuildRefusesDevTLS(t *testing.T) {
+	old := buildinfo.Version
+	buildinfo.Version = "1.0.0"
+	t.Cleanup(func() { buildinfo.Version = old })
+	t.Setenv(envPassword, "s3cret")
+
+	code, out, errOut := cli(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("a release build contacted the server with an unverified certificate")
+	}, "", "-insecure-dev-tls", "release", "list")
+
+	if code != 2 {
+		t.Errorf("exit = %d, want 2", code)
+	}
+	if out != "" {
+		t.Errorf("stdout = %q", out)
+	}
+	if !strings.Contains(errOut, "insecure-dev-tls") || !strings.Contains(errOut, "1.0.0") {
+		t.Errorf("stderr = %q, want it to name the flag and the build", errOut)
+	}
+}
+
+func TestPlainHTTPIsRefusedOffLoopback(t *testing.T) {
+	t.Setenv(envPassword, "s3cret")
+	var out, errOut strings.Builder
+	code := run([]string{"-server", "http://192.0.2.1:8443", "-user", "alice", "release", "list"},
+		os.Getenv, strings.NewReader(""), &out, &errOut)
+
+	if code != 2 {
+		t.Errorf("exit = %d, want 2", code)
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q", out.String())
+	}
+	if !strings.Contains(errOut.String(), "https") {
+		t.Errorf("stderr = %q, want it to ask for https", errOut.String())
+	}
+}
+
+func TestVersionPrintsTheBuild(t *testing.T) {
+	var out, errOut strings.Builder
+	code := run([]string{"-version"}, os.Getenv, strings.NewReader(""), &out, &errOut)
+
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut.String())
+	}
+	if !strings.HasPrefix(out.String(), "cscanner-cli ") {
+		t.Errorf("output = %q, want the build line", out.String())
 	}
 }
 

@@ -103,6 +103,15 @@ or cookie is not part of the design. The hashing work one request can cause is b
 verification runs at a time process-wide, a request waits at most two seconds before `503
 busy`, and a success is reused for sixty seconds.
 
+The operator CLI (`cmd/cscanner-cli`) sits on the same trust boundary and adds no authority of
+its own: it holds no credential store, takes the password from `CSCANNER_PASSWORD` or piped
+standard input rather than a flag (so it cannot be read out of a shell history or a process
+list), and sends one request at a time with the same Basic credentials, so the server's role
+check and audit record decide what it may do and what is recorded. A release build refuses
+`-insecure-dev-tls`, and a plain-http server is accepted only on loopback, so a release binary
+cannot be pointed at an unverified server or carry an operator password over a network in
+clear.
+
 Row 5 is covered as well: failures are counted per attempted account and per peer address, and
 at five consecutive failures the key is locked out with a cooldown of thirty seconds that
 doubles per further failure and stops at five minutes. A locked key is refused `429

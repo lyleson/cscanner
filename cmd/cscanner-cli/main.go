@@ -17,6 +17,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"cscanner/internal/buildinfo"
 )
 
 // envPassword is where the operator password comes from by default. There is no
@@ -56,9 +58,13 @@ Flags (before the command):
   -server URL        management server, default https://127.0.0.1:8443
   -user NAME         operator account (required)
   -ca FILE           PEM bundle that issued the server certificate
-  -insecure-dev-tls  accept any server certificate; development only
+  -insecure-dev-tls  accept any server certificate; development builds only
   -json              print the server's JSON answer instead of a table
   -timeout DURATION  request timeout, default 30s
+  -version           print the build and exit
+
+A plain http server is accepted only on loopback, because operator credentials
+must not cross a network in clear; use https everywhere else.
 
 The password comes from CSCANNER_PASSWORD, or from standard input when it is
 piped (in bash: read -rs PW, then print it without a newline into the command).
@@ -99,6 +105,7 @@ func run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 	flags.BoolVar(&cfg.insecure, "insecure-dev-tls", false, "accept any server certificate; development only")
 	flags.BoolVar(&cfg.asJSON, "json", false, "print the server's JSON answer")
 	flags.DurationVar(&cfg.timeout, "timeout", 30*time.Second, "request timeout")
+	showVersion := flags.Bool("version", false, "print the build and exit")
 
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -107,13 +114,30 @@ func run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 		}
 		return fail(stderr, usagef("%v", err))
 	}
+	if *showVersion {
+		fmt.Fprintf(stdout, "cscanner-cli %s\n", buildinfo.String())
+		return 0
+	}
 	rest := flags.Args()
 	if len(rest) == 0 {
 		fmt.Fprint(stderr, usageText+"\n")
 		return 2
 	}
+	// The command name is checked before the password is read, so a typo is
+	// reported as a typo rather than as a missing password.
+	switch rest[0] {
+	case "release", "rollout", "device", "job":
+	default:
+		return fail(stderr, usagef("unknown command %q", rest[0]))
+	}
 	if strings.TrimSpace(cfg.user) == "" {
 		return fail(stderr, usagef("no account: pass -user NAME"))
+	}
+	if cfg.insecure && buildinfo.IsRelease() {
+		// A release build must not talk to an unverified server (SECURITY.md
+		// §3.3), so the flag is refused rather than silently ignored, exactly as
+		// the agent refuses it.
+		return fail(stderr, usagef("-insecure-dev-tls is not permitted in release build %s", buildinfo.Version))
 	}
 
 	password, err := readPassword(getenv, stdin)
@@ -127,7 +151,8 @@ func run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 	if err := command(client, cfg, rest, stdout); err != nil {
 		code := fail(stderr, err)
 		if isUnauthorized(err) {
-			fmt.Fprintln(stderr, "cscanner-cli: the account or password was refused; a viewer account cannot make this change")
+			// 401 is about the credentials; a role refusal is 403 and says so.
+			fmt.Fprintln(stderr, "cscanner-cli: the account or password was refused")
 		}
 		return code
 	}

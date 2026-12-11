@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -61,6 +62,11 @@ func newClient(cfg config, password string) (*apiClient, error) {
 	}
 	if u.Host == "" {
 		return nil, usagef("server %q names no host", cfg.server)
+	}
+	if u.Scheme == "http" && !loopbackHost(u.Hostname()) {
+		// Basic credentials are the account's password in clear text: a plain
+		// http server on another host would hand it to anything on the path.
+		return nil, usagef("server %q is plain http off loopback: operator credentials would cross the network in clear; use https", cfg.server)
 	}
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -169,8 +175,18 @@ func printJSON(w io.Writer, raw []byte) error {
 	return err
 }
 
-// isRefusal reports a server answer that was not a success, so a command can add
-// the sign-in hint before the error is printed.
+// loopbackHost reports a host whose traffic never leaves the machine, where a
+// plain http development server cannot expose the password to the network.
+func loopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// isUnauthorized reports a refused sign-in, so the caller can print the hint
+// rather than leave a bare 401.
 func isUnauthorized(err error) bool {
 	var refused refusal
 	return errors.As(err, &refused) && refused.unauthorized()

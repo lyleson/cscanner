@@ -124,8 +124,8 @@ func decideRelease(c *apiClient, cfg config, args []string, out io.Writer, state
 	}
 	argv := fs.Args()
 	req := v1.ReleaseDecisionRequest{
-		Channel: argv0(argv, 0),
-		Release: argv0(argv, 1),
+		Channel: strings.TrimSpace(argv0(argv, 0)),
+		Release: strings.TrimSpace(argv0(argv, 1)),
 		State:   state,
 		Reason:  strings.TrimSpace(*reason),
 	}
@@ -137,7 +137,7 @@ func decideRelease(c *apiClient, cfg config, args []string, out io.Writer, state
 		return err
 	}
 	if state == "approved" {
-		req.SHA256 = strings.ToLower(argv[2])
+		req.SHA256 = strings.ToLower(strings.TrimSpace(argv[2]))
 	}
 	if notBefore != nil && *notBefore != "" {
 		at, err := parseStamp(*notBefore)

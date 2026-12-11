@@ -90,7 +90,9 @@ product is tagged, its entries move under that version.
   adds no privilege. A wave is a repeatable `-wave` spec
   (`percent=10,starts_after=0,window=1h`), and an unknown or malformed field is refused before
   a request is sent. The password comes from `CSCANNER_PASSWORD` or a pipe, never a flag, and
-  `-json` prints the server's answer unchanged.
+  `-json` prints the server's answer unchanged. A release build refuses `-insecure-dev-tls`,
+  and a plain-http server is accepted only on loopback, so an operator password is not sent
+  over a network in clear. `-version` prints the build.
 
 ### Agent
 
