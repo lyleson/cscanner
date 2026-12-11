@@ -142,6 +142,12 @@ Implemented today:
   failed update; a halt withholds the release from the whole channel. The console at `/`
   renders the decisions and each plan's waves — targets, scheduled start, maintenance window,
   progress and failures — read-only; approving and planning stay on the API.
+- Operator CLI: `cmd/cscanner-cli` is a client over the same admin API, so approving a
+  release, planning or halting a rollout, setting a device group, revoking a device and
+  assigning a `collect` job no longer need hand-written `curl` calls. It adds no privilege of
+  its own: the account's role and the server's audit record are exactly those a browser or
+  `curl` reaches. The password comes from `CSCANNER_PASSWORD` or a pipe, never a flag, and
+  `-json` prints the server's answer unchanged.
 - Agent: persisted identity, Windows inventory (OS build identity plus installed
   software) and patch state (Windows Update Agent search for applicable-and-missing
   updates, the servicing stack's installed-update list, pending reboot). A failed
@@ -224,6 +230,11 @@ go run ./cmd/cscanner-server -addr 127.0.0.1:8443 -data-dir ./cscanner-data \
 # one collection, enrollment and sync
 go run ./cmd/cscanner-agent -server https://127.0.0.1:8443 -insecure-dev-tls \
   -state-dir ./cscanner-agent-state -enroll-token dev-enrollment-token-0001 -once
+
+# the same operator account through the CLI (the password is never an argument)
+export CSCANNER_PASSWORD="$OPERATOR_PASSWORD"
+go run ./cmd/cscanner-cli -server https://127.0.0.1:8443 -insecure-dev-tls \
+  -user alice release list
 ```
 
 The server refuses to bind a non-loopback address unless both `-enroll-token-file` and

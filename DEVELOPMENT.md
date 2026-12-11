@@ -510,6 +510,7 @@ runs, then stop. Do not start a later increment in the same change.
 | 20 | Rollout targeting by device and group, and promotion gated on the previous wave's health | done |
 | 21 | Per-wave maintenance windows: a wave's window has an end, after which it stops offering the release | done |
 | 22 | Console view for release approval and rollouts: decisions, waves, windows, progress and failures rendered read-only | done |
+| 23 | Operator CLI over the admin API: release approval, rollout planning and state, device groups, revocation and job assignment | done |
 
 ### Release blockers
 
@@ -629,6 +630,23 @@ report different wave states. The console stays read-only: decisions and rollout
 made through the API, and the page carries no form and no script. Covered by
 `TestConsoleShowsReleasesAndRollouts`, which reads the page as a viewer and asserts the
 decision, the plan, a closed wave and its window.
+
+Increment 23 added `cmd/cscanner-cli`, the operator client over the same admin API. `release
+list|approve|reject`, `rollout list|show|plan|halt|resume|cancel`, `device
+group|ungroup|revoke` and `job collect` each send one request with the account's Basic
+credentials, so the server's role check, its audit record and the release and rollout
+validation are the same ones a browser or `curl` reaches; the CLI keeps no state and adds no
+privilege. Flags come before the arguments, a wave is one repeatable `-wave` spec
+(`percent=10,starts_after=0,window=1h`) and an unknown field or a duration that is not whole
+seconds is refused before any request is sent. The password comes from `CSCANNER_PASSWORD` or
+piped standard input and never from a flag, and a terminal is refused because the standard
+library cannot switch echo off; `-json` prints the server's answer unchanged. Covered by
+`TestApproveNamesTheChannelReleaseAndHash`, `TestRejectNeedsNoHash`,
+`TestPlanTurnsWaveSpecsIntoWaves`, `TestBadWaveSpecIsRefusedBeforeTheRequest`,
+`TestHaltSendsTheStateAndReason`, `TestDeviceGroupAndUngroup`,
+`TestRevokeSendsTheDeviceAndReason`, `TestJobCollectUsesTheOnlyImplementedKind`,
+`TestServerRefusalIsReported`, `TestReleaseListShowsTheDecision` and
+`TestPasswordComesFromTheEnvironmentOrAPipe`.
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision

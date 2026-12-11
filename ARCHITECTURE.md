@@ -144,6 +144,13 @@ the other.
   failures the devices reported. Both sections read the same views the JSON endpoints return,
   so a page and a script cannot report different wave states, and the page carries no form and
   no script: approval and rollout decisions stay on the API.
+- `cli` (`cmd/cscanner-cli`): the operator client over the same admin API. `release
+  list|approve|reject`, `rollout list|show|plan|halt|resume|cancel`, `device
+  group|ungroup|revoke` and `job collect` send one request each with the account's Basic
+  credentials, so the role check, the audit record and the release and rollout validation are
+  the server's, not the client's. It keeps no state and adds no privilege: an action the API
+  refuses is refused to the CLI. The password comes from `CSCANNER_PASSWORD` or piped standard
+  input, never a flag, and `-json` prints the server's answer unchanged for a script.
 - `console auth` (`SECURITY.md` §3.4): per-user operator accounts (`-users-file`) guard the
   console, the device view and the administrative endpoints. Each account has an
   `admin` or `viewer` role and a PBKDF2-HMAC-SHA256 password hash; credentials are presented

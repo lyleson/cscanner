@@ -46,7 +46,7 @@ if ! command -v sha256sum >/dev/null 2>&1; then
 fi
 
 cd "$root"
-for product in server agent; do
+for product in server agent cli; do
     outdir="$root/dist/release/$product-v$version"
     rm -rf "$outdir"
     mkdir -p "$outdir"

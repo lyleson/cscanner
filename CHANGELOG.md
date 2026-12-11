@@ -81,6 +81,17 @@ product is tagged, its entries move under that version.
   paths, unsupported schema versions, a populated target, and a destination inside the
   directory being archived.
 
+### CLI
+
+- `cscanner-cli`, an operator client over the same admin API: `release list|approve|reject`,
+  `rollout list|show|plan|halt|resume|cancel`, `device group|ungroup|revoke` and
+  `job collect`. One request per command with the account's Basic credentials, so the
+  server's role check, audit record and validation are unchanged; the CLI holds no state and
+  adds no privilege. A wave is a repeatable `-wave` spec
+  (`percent=10,starts_after=0,window=1h`), and an unknown or malformed field is refused before
+  a request is sent. The password comes from `CSCANNER_PASSWORD` or a pipe, never a flag, and
+  `-json` prints the server's answer unchanged.
+
 ### Agent
 
 - Persisted device identity and a durable, bounded local queue that preserves item order,

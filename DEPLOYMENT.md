@@ -164,7 +164,8 @@ docker run -d --name cscanner-server -p 8443:8443 \
   `blocked` until the wave before it is complete and reported no failure, and its devices are
   not offered the release until then. The console at `/` shows the same decisions and every
   plan's waves — targets, windows, state, progress and failures — read-only; approve and plan
-  through the API. Publish 8443 to the management network only
+  through the API or `cscanner-cli` ([`README.md`](README.md) §5). Publish 8443 to the
+  management network only
   ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10).
 
 ## 3. Update origin
@@ -264,6 +265,8 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
     -d '{"device_id": "<uuid>", "reason": "host retired"}'
   ```
 
+  The operator CLI sends the same request: `cscanner-cli -server
+  https://cscanner.example.internal -user alice device revoke -reason "host retired" <uuid>`.
   The device's next sync is refused with `403 device_revoked`; it does not re-enroll on its
   own.
 - To update agents in place, run them as the service named after `-service` (for example
