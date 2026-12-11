@@ -73,6 +73,10 @@ product is tagged, its entries move under that version.
   start, maintenance window closing time, state, installed count and the update failures the
   devices reported. The sections reuse the JSON endpoints' views, and the page stays GET-only
   with no form and no script; approval and planning remain on the API.
+- Console layout: a table wider than the viewport scrolls inside its own section instead of
+  widening the page, a wave reads as a labelled block rather than a seven-column table nested
+  in a cell, timestamps and ids never split mid-value, and below tablet width each row becomes
+  a labelled stack so no column is cut off at the edge.
 - Backup and restore of the whole data directory as one archive, refusing links, escaping
   paths, unsupported schema versions, a populated target, and a destination inside the
   directory being archived.

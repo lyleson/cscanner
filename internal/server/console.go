@@ -166,14 +166,64 @@ const consoleHTML = `<!doctype html>
   .info { color: var(--muted); }
   details summary { cursor: pointer; color: var(--muted); }
   details table { margin-top: .5rem; }
+  /* A table wider than the viewport scrolls inside its section instead of
+     pushing the whole page sideways. */
+  .scroll { overflow-x: auto; }
+  /* A timestamp or an id is one value: it must not split at its own spaces when
+     a column is narrow. A hash is one unbroken token, so it is allowed to break
+     between characters rather than widen the table past the section. */
+  .nowrap { white-space: nowrap; }
+  /* A SHA-256 is 64 characters: a 32ch width breaks it in two even lines
+     instead of a ragged tail, and stays inside its cell. */
+  .hash { display: inline-block; width: 32ch; overflow-wrap: anywhere; }
+  /* A list of ids may break inside one id when the row is narrow; a single hash
+     in its own cell never does. */
+  .wrap { overflow-wrap: anywhere; }
+  .wave { border-top: 1px solid var(--line); padding: .5rem 0; }
+  .wave:first-of-type { border-top: 0; padding-top: .25rem; }
+  .wave-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; }
+  /* An endpoint's failure message can carry a hash or a path with no space in it:
+     break it rather than push the plan sideways. */
+  .wave p { margin: .3rem 0 0; overflow-wrap: anywhere; }
   .empty { border: 1px dashed var(--line); border-radius: .5rem; padding: 2rem; text-align: center; color: var(--muted); }
   footer { margin-top: 3rem; color: var(--muted); font-size: .8rem; }
+  @media (max-width: 44rem) {
+    body { padding: 1.25rem 1rem 3rem; font-size: 14px; }
+    h1 { font-size: 1.25rem; }
+    header { gap: .25rem .75rem; margin-bottom: 1rem; }
+    h2 { margin-top: 1.75rem; }
+    th, td { padding: .4rem .45rem; }
+    table { font-size: .82rem; }
+    .card b { font-size: 1.3rem; }
+    .card span { font-size: .72rem; }
+    .empty { padding: 1.25rem; }
+    /* A wide table cannot fit a phone: each row becomes a labelled block, so no
+       column is cut off at the edge and nothing needs sideways scrolling. */
+    table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; }
+    table.stack thead { display: none; }
+    table.stack tr { border-bottom: 1px solid var(--line); padding: .6rem 0; }
+    table.stack td { border: 0; padding: .2rem 0; }
+    table.stack td::before {
+      content: attr(data-label);
+      display: block;
+      color: var(--muted);
+      font-size: .68rem;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+    }
+    table.stack details table { display: table; }
+    table.stack details { display: block; }
+    table.stack details thead { display: table-header-group; }
+    table.stack details tbody, table.stack details tr, table.stack details td { display: revert; }
+    table.stack details td { border-bottom: 1px solid var(--line); padding: .45rem .6rem; }
+    table.stack details td::before { content: none; }
+  }
 </style>
 </head>
 <body>
 <header>
   <h1>CScanner</h1>
-  <span class="sub">server <code>{{.Version}}</code> &middot; read-only view &middot; {{ts .Now}}</span>
+  <span class="sub">server <code>{{.Version}}</code> &middot; read-only view &middot; <span class="nowrap">{{ts .Now}}</span></span>
 </header>
 
 <div class="cards">
@@ -186,91 +236,89 @@ const consoleHTML = `<!doctype html>
 
 <h2>Releases</h2>
 {{if .Releases}}
-<table>
+<div class="scroll">
+<table class="stack">
   <thead>
     <tr><th>Channel</th><th>Release</th><th>Decision</th><th>Decided</th><th>Not before</th><th>Reason</th></tr>
   </thead>
   <tbody>
   {{range .Releases}}
     <tr>
-      <td class="mono">{{.Channel}}</td>
-      <td><span class="mono">{{.Release}}</span>{{if .SHA256}}<br><span class="muted mono">{{.SHA256}}</span>{{end}}</td>
-      <td><span class="badge{{if eq .State "rejected"}} warn{{end}}">{{.State}}</span></td>
-      <td>{{ago .DecidedAt}}<br><span class="muted">{{ts .DecidedAt}}{{if .DecidedBy}} &middot; {{.DecidedBy}}{{end}}</span></td>
-      <td>{{if .NotBefore}}{{tsp .NotBefore}}{{else}}<span class="muted">none</span>{{end}}</td>
-      <td>{{if .Reason}}{{.Reason}}{{else}}<span class="muted">&mdash;</span>{{end}}</td>
+      <td class="mono" data-label="Channel">{{.Channel}}</td>
+      <td data-label="Release"><span class="mono nowrap">{{.Release}}</span>{{if .SHA256}}<br><span class="muted mono hash">{{.SHA256}}</span>{{end}}</td>
+      <td data-label="Decision"><span class="badge{{if eq .State "rejected"}} warn{{end}}">{{.State}}</span></td>
+      <td data-label="Decided">{{ago .DecidedAt}}<br><span class="muted nowrap">{{ts .DecidedAt}}</span>{{if .DecidedBy}}<br><span class="muted">{{.DecidedBy}}</span>{{end}}</td>
+      <td data-label="Not before">{{if .NotBefore}}<span class="nowrap">{{tsp .NotBefore}}</span>{{else}}<span class="muted">none</span>{{end}}</td>
+      <td data-label="Reason">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">&mdash;</span>{{end}}</td>
     </tr>
   {{end}}
   </tbody>
 </table>
+</div>
 {{else}}
 <p class="empty">No release decisions yet. An operator approves one release per channel and its exact package hash before any agent will install it.</p>
 {{end}}
 
 <h2>Rollouts</h2>
 {{if .Rollouts}}
-<table>
+<div class="scroll">
+<table class="stack">
   <thead>
     <tr><th>Rollout</th><th>Channel</th><th>Release</th><th>State</th><th>Scheduled</th><th>Waves</th></tr>
   </thead>
   <tbody>
   {{range .Rollouts}}
     <tr>
-      <td>
-        <span class="mono">{{.ID}}</span><br>
+      <td data-label="Rollout">
+        <span class="mono nowrap">{{.ID}}</span><br>
         <span class="muted">planned {{ago .CreatedAt}}{{if .CreatedBy}} by {{.CreatedBy}}{{end}}</span>
       </td>
-      <td class="mono">{{.Channel}}</td>
-      <td>
+      <td class="mono" data-label="Channel">{{.Channel}}</td>
+      <td data-label="Release">
         <span class="mono">{{.Release}}</span><br>
-        <span class="muted mono">{{.SHA256}}</span>
+        <span class="muted mono hash">{{.SHA256}}</span>
         {{if .Superseded}}<br><span class="badge warn">superseded</span>{{end}}
       </td>
-      <td><span class="badge{{if eq .State "halted"}} warn{{end}}">{{.State}}</span></td>
-      <td>{{ts .StartsAt}}</td>
-      <td>
+      <td data-label="State"><span class="badge{{if eq .State "halted"}} warn{{end}}">{{.State}}</span></td>
+      <td class="nowrap" data-label="Scheduled">{{ts .StartsAt}}</td>
+      <td data-label="Waves">
         <details>
           <summary>{{len .Waves}} waves</summary>
-          <table>
-            <thead>
-              <tr><th>Wave</th><th>Targets</th><th>Opens</th><th>Window</th><th>State</th><th>Installed</th><th>Failures</th></tr>
-            </thead>
-            <tbody>
-            {{range $i, $w := .Waves}}
-              <tr>
-                <td class="num">{{num $i}}</td>
-                <td>
-                  {{if $w.Percent}}{{$w.Percent}}% of the channel{{end}}
-                  {{if $w.DeviceIDs}}{{if $w.Percent}}<br>{{end}}devices <span class="mono">{{range $j, $id := $w.DeviceIDs}}{{if $j}}, {{end}}{{$id}}{{end}}</span>{{end}}
-                  {{if $w.Groups}}{{if or $w.Percent $w.DeviceIDs}}<br>{{end}}groups <span class="mono">{{range $j, $g := $w.Groups}}{{if $j}}, {{end}}{{$g}}{{end}}</span>{{end}}
-                  {{if $w.PromoteOnHealth}}<br><span class="muted">waits for the wave before it to be healthy</span>{{end}}
-                </td>
-                <td>{{ts $w.StartsAt}}</td>
-                <td>{{if $w.WindowSeconds}}closes {{tsp $w.WindowClosesAt}}{{else}}<span class="muted">no end</span>{{end}}</td>
-                <td><span class="badge{{if eq $w.State "blocked"}} warn{{end}}">{{$w.State}}</span></td>
-                <td class="num">{{$w.Completed}} of {{$w.Devices}}</td>
-                <td>
-                  {{if $w.Failed}}
-                    {{range $w.Failed}}<span class="mono">{{.DeviceID}}</span> <span class="muted">{{ago .At}}</span><br><span class="critical">{{.Message}}</span><br>{{end}}
-                  {{else}}<span class="muted">none</span>{{end}}
-                </td>
-              </tr>
+          {{range $i, $w := .Waves}}
+          <div class="wave">
+            <div class="wave-head">
+              <span class="mono">wave {{num $i}}</span>
+              <span class="badge{{if eq $w.State "blocked"}} warn{{end}}">{{$w.State}}</span>
+              <span class="muted">{{$w.Completed}} of {{$w.Devices}} installed</span>
+              <span class="muted nowrap">{{if $w.WindowSeconds}}closes {{tsp $w.WindowClosesAt}}{{else}}no end{{end}}</span>
+            </div>
+            <p>
+              {{if $w.Percent}}{{$w.Percent}}% of the channel{{end}}
+              {{if $w.DeviceIDs}}{{if $w.Percent}} &middot; {{end}}devices <span class="mono wrap">{{range $j, $id := $w.DeviceIDs}}{{if $j}}, {{end}}{{$id}}{{end}}</span>{{end}}
+              {{if $w.Groups}}{{if or $w.Percent $w.DeviceIDs}} &middot; {{end}}groups <span class="mono wrap">{{range $j, $g := $w.Groups}}{{if $j}}, {{end}}{{$g}}{{end}}</span>{{end}}
+              {{if $w.PromoteOnHealth}}<br><span class="muted">waits for the wave before it to be healthy</span>{{end}}
+            </p>
+            <p class="muted">opens <span class="nowrap">{{ts $w.StartsAt}}</span></p>
+            {{range $w.Failed}}
+            <p><span class="mono">{{.DeviceID}}</span> <span class="muted">{{ago .At}}</span><br><span class="critical">{{.Message}}</span></p>
             {{end}}
-            </tbody>
-          </table>
+          </div>
+          {{end}}
         </details>
       </td>
     </tr>
   {{end}}
   </tbody>
 </table>
+</div>
 {{else}}
 <p class="empty">No rollouts have been planned. An approved release is offered to the whole channel until an operator narrows it with a staged plan.</p>
 {{end}}
 
 <h2>Devices</h2>
 {{if .Devices}}
-<table>
+<div class="scroll">
+<table class="stack">
   <thead>
     <tr>
       <th>Device</th><th>OS</th><th>Agent</th><th>Last seen</th>
@@ -280,20 +328,20 @@ const consoleHTML = `<!doctype html>
   <tbody>
   {{range .Devices}}
     <tr>
-      <td>
+      <td data-label="Device">
         <span class="mono">{{.UUID}}</span><br>
         <span class="muted">{{.Platform}}/{{.Arch}}{{if .Channel}} &middot; {{.Channel}}{{end}} &middot; {{.Syncs}} syncs</span>
         {{if .Identity}}
           {{if .Identity.Revoked}}<br><span class="badge warn">revoked</span>
-          {{else}}<br><span class="badge">enrolled</span> <span class="muted">cert {{ts .Identity.ExpiresAt}}</span>{{end}}
+          {{else}}<br><span class="badge">enrolled</span> <span class="muted">cert <span class="nowrap">{{ts .Identity.ExpiresAt}}</span></span>{{end}}
         {{else if $.Enrollment}}<br><span class="badge warn">unenrolled</span>{{end}}
       </td>
-      <td>
+      <td data-label="OS">
         {{if .OS}}{{.OS.Name}}{{if .OS.Release}} {{.OS.Release}}{{end}}{{if .OS.Build}}<br><span class="muted">build {{.OS.Build}}{{if .OS.Revision}}.{{.OS.Revision}}{{end}}</span>{{end}}{{else}}<span class="muted">not reported</span>{{end}}
       </td>
-      <td>{{.AgentVersion}}<br><span class="muted">protocol {{.ProtocolVersion}}</span></td>
-      <td>{{ago .LastSeen}}<br><span class="muted">{{ts .LastSeen}}</span></td>
-      <td>
+      <td data-label="Agent">{{.AgentVersion}}<br><span class="muted">protocol {{.ProtocolVersion}}</span></td>
+      <td data-label="Last seen">{{ago .LastSeen}}<br><span class="muted nowrap">{{ts .LastSeen}}</span></td>
+      <td data-label="Patch state">
         {{if .Patch}}
           {{if .Patch.Complete}}<span class="badge">complete</span>{{else}}<span class="badge warn">incomplete</span>{{end}}
           <br><span class="muted">
@@ -308,10 +356,11 @@ const consoleHTML = `<!doctype html>
           {{end}}
         {{else}}<span class="muted">no patch report</span>{{end}}
       </td>
-      <td>
+      <td data-label="Findings">
         {{if .Findings}}
           <details>
             <summary>{{.OpenFindings}} open of {{len .Findings}}</summary>
+            <div class="scroll">
             <table>
               <thead><tr><th>Severity</th><th>Identifier</th><th>State</th><th>Last seen</th></tr></thead>
               <tbody>
@@ -325,6 +374,7 @@ const consoleHTML = `<!doctype html>
               {{end}}
               </tbody>
             </table>
+            </div>
           </details>
         {{else}}<span class="muted">none</span>{{end}}
       </td>
@@ -332,6 +382,7 @@ const consoleHTML = `<!doctype html>
   {{end}}
   </tbody>
 </table>
+</div>
 {{else}}
 <p class="empty">No devices have synced yet. Start an agent with <code>--server</code> pointing at this instance.</p>
 {{end}}
