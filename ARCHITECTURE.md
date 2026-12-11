@@ -151,6 +151,12 @@ the other.
   the server's, not the client's. It keeps no state and adds no privilege: an action the API
   refuses is refused to the CLI. The password comes from `CSCANNER_PASSWORD` or piped standard
   input, never a flag, and `-json` prints the server's answer unchanged for a script.
+- `readyz` / `notify`: `GET /readyz` is open like `/healthz` and reports whether the data
+  directory accepts a write, its free space against a floor, and whether a patch catalogue is
+  loaded; a store or space failure answers `503`, a missing catalogue answers `200` with the
+  status `degraded`. With `-notify-url` the server POSTs one JSON event per failed rollout wave
+  update and per device that has not synced for `-notify-silent-after`, retrying a failed
+  delivery on the next scan.
 - `console auth` (`SECURITY.md` §3.4): per-user operator accounts (`-users-file`) guard the
   console, the device view and the administrative endpoints. Each account has an
   `admin` or `viewer` role and a PBKDF2-HMAC-SHA256 password hash; credentials are presented
@@ -242,8 +248,8 @@ the other.
   ledger, reported items and derived findings. Every other package depends on
   `internal/store`'s interface, not on its format, so a shared-database implementation can
   replace it.
-- Not implemented: per-object authorization beyond the `admin`/`viewer` roles, `notify`,
-  job expiry/cancellation,
+- Not implemented: per-object authorization beyond the `admin`/`viewer` roles, job
+expiry/cancellation,
   catalogue import tooling (§6.1.1 leaves import to the operator for now), and the agent's
   diagnostics/health surface. A non-loopback bind requires both enrollment and operator
   accounts, because otherwise either the agent API or the fleet view would be open;

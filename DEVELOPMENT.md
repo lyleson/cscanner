@@ -511,6 +511,7 @@ runs, then stop. Do not start a later increment in the same change.
 | 21 | Per-wave maintenance windows: a wave's window has an end, after which it stops offering the release | done |
 | 22 | Console view for release approval and rollouts: decisions, waves, windows, progress and failures rendered read-only | done |
 | 23 | Operator CLI over the admin API: release approval, rollout planning and state, device groups, revocation and job assignment | done |
+| 24 | Readiness (`/readyz`: store writability, free space, catalogue) and one webhook for a failed rollout wave or a silent device | done |
 
 ### Release blockers
 
@@ -651,6 +652,25 @@ operator password never crosses a network in clear, and `-version` prints the bu
 `TestPasswordComesFromTheEnvironmentOrAPipe`, `TestShowRolloutRendersWavesAndFailures`,
 `TestReleaseBuildRefusesDevTLS`, `TestPlainHTTPIsRefusedOffLoopback` and
 `TestVersionPrintsTheBuild`.
+
+Increment 24 added the first operational signal. `GET /readyz` is open like `/healthz` and
+writes and removes one temporary file in the data directory, so the answer is a real write and
+not an assumption; it reads the free space against `-ready-min-free` (256 MiB by default,
+because the store briefly needs room for two copies of the document), and reports whether a
+catalogue is loaded. A store or space failure answers `503`; a missing catalogue answers `200`
+with `degraded`, because agents still sync but no device gets a patch verdict. With
+`-notify-url` the server POSTs one JSON event per failed rollout wave update, read from the
+progress the API already reports, and per device whose last sync is older than
+`-notify-silent-after` (24h by default); a cancelled rollout is skipped. A delivery that fails
+is retried on the next scan, a redirect is not followed, and a delivered event is remembered in
+memory, so a restart reports an outstanding event once more rather than never. Covered by
+`TestReadyReportsStoreSpaceAndCatalogue`, `TestReadyWithACatalogueIsReady`,
+`TestReadyFailsWhenTheDataDirectoryCannotBeWritten`, `TestReadyFailsBelowTheFreeSpaceFloor`,
+`TestReadySkipsTheFilesystemForAnInMemoryStore`, `TestNotifyPostsAFailedWaveOnce`,
+`TestNotifyRetriesAFailedDelivery`, `TestNotifyReportsASilentDeviceOncePerEpisode`,
+`TestNotifyDoesNotFollowARedirect`, `TestNotifyRefusesABadWebhookURL` and
+`TestNotifyIsOffWithoutAWebhook`. The readiness answer and a live webhook delivery were also
+checked against the built server.
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision

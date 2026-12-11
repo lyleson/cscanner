@@ -112,6 +112,12 @@ check and audit record decide what it may do and what is recorded. A release bui
 cannot be pointed at an unverified server or carry an operator password over a network in
 clear.
 
+`GET /readyz` is open like `/healthz` and carries no device data: it reports the data
+directory's writability, its free space and whether a patch catalogue is loaded. The
+notification webhook is operator-configured, outbound only, and does not follow redirects; its
+body names a device and the failure text that device reported, so the endpoint it reaches is as
+sensitive as the console it complements and belongs on the management network.
+
 Row 5 is covered as well: failures are counted per attempted account and per peer address, and
 at five consecutive failures the key is locked out with a cooldown of thirty seconds that
 doubles per further failure and stops at five minutes. A locked key is refused `429

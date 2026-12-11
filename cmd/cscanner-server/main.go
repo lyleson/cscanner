@@ -53,6 +53,9 @@ func run() error {
 		tlsCert     = flag.String("tls-cert", "", "server certificate in PEM; required with enrollment when not generated for loopback development")
 		tlsKey      = flag.String("tls-key", "", "private key for -tls-cert in PEM")
 		anyIface    = flag.Bool("allow-unauthenticated-nonloopback", false, "allow binding a non-loopback address with no agent authentication")
+		notifyURL   = flag.String("notify-url", "", "webhook URL that receives one JSON POST per failed rollout wave update and per silent device; empty disables notifications")
+		notifyAfter = flag.Duration("notify-silent-after", 24*time.Hour, "how long a device may go without a sync before -notify-url reports it silent")
+		readyMin    = flag.Uint64("ready-min-free", 256<<20, "free bytes the data directory needs for /readyz to report ready")
 		backupPath  = flag.String("backup", "", "write a gzip-compressed archive of the data directory to this file and exit (DEPLOYMENT.md §6)")
 		restorePath = flag.String("restore", "", "replace the data directory with the archive at this path and exit; the data directory must be empty or absent")
 		showVersion = flag.Bool("version", false, "print version and exit")
@@ -211,15 +214,18 @@ func run() error {
 	}
 
 	cfg := server.Config{
-		Addr:            *addr,
-		Data:            data,
-		Catalogue:       catalogue,
-		Logger:          log,
-		TLSCertFile:     *tlsCert,
-		TLSKeyFile:      *tlsKey,
-		PolicyPublicKey: policyPublicKey,
-		Accounts:        operatorAccounts,
-		Audit:           auditLog,
+		Addr:              *addr,
+		Data:              data,
+		Catalogue:         catalogue,
+		Logger:            log,
+		TLSCertFile:       *tlsCert,
+		TLSKeyFile:        *tlsKey,
+		PolicyPublicKey:   policyPublicKey,
+		Accounts:          operatorAccounts,
+		Audit:             auditLog,
+		ReadyMinFree:      *readyMin,
+		NotifyURL:         *notifyURL,
+		NotifySilentAfter: *notifyAfter,
 	}
 	if *enrollFile != "" {
 		enrollment, err := newEnrollment(dir, *enrollFile)

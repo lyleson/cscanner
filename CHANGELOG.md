@@ -80,6 +80,14 @@ product is tagged, its entries move under that version.
 - Backup and restore of the whole data directory as one archive, refusing links, escaping
   paths, unsupported schema versions, a populated target, and a destination inside the
   directory being archived.
+- Readiness: `GET /readyz` is open like `/healthz` and reports whether the data directory
+  accepts a write, its free space against `-ready-min-free`, and whether a patch catalogue is
+  loaded. A store or free-space failure answers `503`; a missing catalogue answers `200` with
+  the status `degraded`.
+- Notifications: with `-notify-url` the server POSTs one JSON event per failed rollout wave
+  update and per device silent for `-notify-silent-after`, retries a failed delivery on the next
+  scan, does not follow redirects, and does not repeat an event it has already delivered while
+  the stored state still reports the same thing.
 
 ### CLI
 

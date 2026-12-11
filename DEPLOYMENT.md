@@ -167,6 +167,18 @@ docker run -d --name cscanner-server -p 8443:8443 \
   through the API or `cscanner-cli` ([`README.md`](README.md) §5). Publish 8443 to the
   management network only
   ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10).
+- Monitoring: `GET /readyz` is open, like `/healthz`, and carries no device data. It reports
+  whether the data directory accepts a write, its free space against `-ready-min-free` (256 MiB
+  by default; the store briefly needs room for two copies of the document), and whether a
+  catalogue is loaded. A store or free-space failure answers `503`; a missing catalogue answers
+  `200` with `"status":"degraded"`, because agents still sync but no device gets a patch
+  verdict. Point the load balancer at `/readyz` and the liveness check at `/healthz`. With
+  `-notify-url` the server POSTs one JSON event per failed rollout wave update and per device
+  silent for `-notify-silent-after` (24h by default) to a webhook you run. Redirects are not
+  followed, a failed delivery is retried each minute, and the record of what was sent is in
+  memory, so a restart reports an outstanding event once more. The body carries the event name,
+  time, device id and, for a failed wave, the rollout, channel, release, wave number and the
+  device's error message.
 
 ## 3. Update origin
 

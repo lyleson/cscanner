@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"cscanner/internal/accounts"
@@ -61,6 +62,14 @@ type Config struct {
 	// revision; empty means policy is published unsigned, and an agent then
 	// refuses to apply it.
 	PolicyPublicKey string
+	// ReadyMinFree is the free space the data directory must have for GET
+	// /readyz to report ready; 0 uses readinessMinFree.
+	ReadyMinFree uint64
+	// NotifyURL, when set, receives one JSON POST per failed rollout wave update
+	// and per device that has not synced for NotifySilentAfter. Empty disables
+	// notifications.
+	NotifyURL         string
+	NotifySilentAfter time.Duration
 }
 
 // Enrollment is the enrollment authority: the single-use tokens that may enroll
@@ -83,6 +92,15 @@ type Server struct {
 	audit     *audit.Log
 	policyKey string
 	replay    *replayCache
+
+	// minFree is the free-space floor GET /readyz reports against.
+	minFree uint64
+	// notifier is nil unless a webhook is configured. notifyDone stops the loop
+	// on shutdown, and the two Once values make starting and stopping idempotent.
+	notifier    *notifier
+	notifyDone  chan struct{}
+	notifyStart sync.Once
+	notifyStop  sync.Once
 }
 
 // New builds a server. It does not start listening. A nil data store means
@@ -133,6 +151,14 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 
+	minFree := cfg.ReadyMinFree
+	if minFree == 0 {
+		minFree = readinessMinFree
+	}
+	notifier, err := newNotifier(cfg, log)
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{
 		log:       log,
 		data:      data,
@@ -142,6 +168,11 @@ func New(cfg Config) (*Server, error) {
 		audit:     cfg.Audit,
 		policyKey: cfg.PolicyPublicKey,
 		replay:    newReplayCache(),
+		minFree:   minFree,
+		notifier:  notifier,
+	}
+	if notifier != nil {
+		s.notifyDone = make(chan struct{})
 	}
 	if cfg.Accounts != nil {
 		// One verifier for the process, so the bound on password hashing is
@@ -155,6 +186,9 @@ func New(cfg Config) (*Server, error) {
 	// Without accounts the server is in its documented local mode and the fleet
 	// view stays open.
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+	// Readiness is open like liveness: a load balancer has no operator account,
+	// and the answer carries no device data.
+	mux.HandleFunc("GET /readyz", s.handleReady)
 	// {$} matches only the exact root, so a request for another path (including
 	// GET /api/v1/sync) is not swallowed by the console route and still gets its
 	// own 404 or 405.
@@ -227,6 +261,7 @@ func (s *Server) TLS() bool { return s.http.TLSConfig != nil }
 // ListenAndServe blocks until the server stops. A graceful shutdown returns
 // nil rather than http.ErrServerClosed.
 func (s *Server) ListenAndServe() error {
+	s.startNotifier()
 	var err error
 	if s.http.TLSConfig != nil {
 		err = s.http.ListenAndServeTLS("", "")
@@ -239,8 +274,10 @@ func (s *Server) ListenAndServe() error {
 	return err
 }
 
-// Shutdown stops accepting connections and waits for in-flight requests.
+// Shutdown stops accepting connections and waits for in-flight requests. It
+// also ends the notification loop, so a shutdown does not wait on a webhook.
 func (s *Server) Shutdown(ctx context.Context) error {
+	s.stopNotifier()
 	return s.http.Shutdown(ctx)
 }
 

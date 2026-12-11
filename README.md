@@ -148,6 +148,13 @@ Implemented today:
   its own: the account's role and the server's audit record are exactly those a browser or
   `curl` reaches. The password comes from `CSCANNER_PASSWORD` or a pipe, never a flag, and
   `-json` prints the server's answer unchanged.
+- Readiness and notifications: `GET /readyz` is open like `/healthz` and reports whether the
+  data directory accepts a write, its free space against a floor, and whether a patch catalogue
+  is loaded — `503` when the store or its space fails, `200` with `degraded` when only the
+  catalogue is missing. With `-notify-url` the server POSTs one JSON event per failed rollout
+  wave update and per device that has not synced for `-notify-silent-after`; a failed delivery
+  is retried on the next scan, and an event already delivered is not repeated while the stored
+  state still says the same thing.
 - Agent: persisted identity, Windows inventory (OS build identity plus installed
   software) and patch state (Windows Update Agent search for applicable-and-missing
   updates, the servicing stack's installed-update list, pending reboot). A failed
