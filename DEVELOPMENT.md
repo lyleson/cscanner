@@ -552,7 +552,7 @@ otherwise stop anyone noticing a break at the minimum, so a fourth job installs 
 tests with it; it runs no scan, since the minimum toolchain's own standard library has advisories
 the code cannot fix without leaving the minimum. That job still
 builds version `0.0.0-ci.N` and publishes nothing: no product is tagged, it builds no package and
-signs nothing, so §8's release procedure still has no release to name. |
+signs nothing, so §8's release procedure still has no release to name. `scripts/package-release.sh` was run twice for 1.0.0 on the development host and produced identical `dist/release/SHA256SUMS` over 37 files, so the packaging step is reproducible too; it built no MSI, `.deb`, `.rpm` or image on that host, because it has no .NET SDK/WiX, `dpkg-deb`, `rpmbuild` or container engine. |
 | 5 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
 
 Closed by increment 22, and so no longer a blocker: **no console for releases or rollouts** (the
