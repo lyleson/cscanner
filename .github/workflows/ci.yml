@@ -190,7 +190,8 @@ jobs:
             install -d -m 0700 /var/lib/cscanner-agent
             echo retained > /var/lib/cscanner-agent/marker
             VERSION=0.0.2 bash packaging/linux/build-rpm.sh
-            rpm -U dist/cscanner-agent-0.0.2-*.rpm
+            dnf upgrade -y ./dist/cscanner-agent-0.0.2-*.rpm
+            test "$(rpm -q --queryformat "%{VERSION}" cscanner-agent)" = 0.0.2
             grep -Fx "# lab edit" /etc/cscanner/agent.conf
             test "$(stat -c %a /etc/cscanner/agent.conf)" = 600
             rpm -e cscanner-agent
@@ -226,3 +227,43 @@ jobs:
           if (!(Select-String -Quiet -SimpleMatch 'cscanner-agent.exe' "$env:RUNNER_TEMP/package.wxs")) {
             throw "Agent missing from MSI"
           }
+      - name: Install and remove unsigned MSI on a disposable Windows runner
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path dist/cscanner-agent-0.0.1-x64.msi).Path
+          $state = Join-Path $env:ProgramData 'CScanner\Agent'
+          $marker = Join-Path $state 'lab-retention.txt'
+          $exe = Join-Path $env:ProgramFiles 'CScanner\Agent\cscanner-agent.exe'
+          if ((Test-Path $state) -or (Test-Path $exe) -or (Get-Service -Name cscanner-agent -ErrorAction SilentlyContinue)) {
+            throw "Expected a clean hosted runner"
+          }
+          function Invoke-LabInstaller([string]$operation, [string]$properties) {
+            $log = Join-Path $env:RUNNER_TEMP "agent-$operation.log"
+            $arguments = "/$operation ""$msi"" /qn /norestart /L*v ""$log"" $properties"
+            $result = Start-Process msiexec.exe -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+            if ($result.ExitCode -ne 0) {
+              Select-String -Path $log -Pattern 'Return value 3' -Context 8,1
+              throw "MSI $operation failed with code $($result.ExitCode)"
+            }
+          }
+          Invoke-LabInstaller i 'SERVERURL=https://127.0.0.1:18443'
+          try {
+            $svc = Get-CimInstance Win32_Service -Filter "Name='cscanner-agent'"
+            if ($svc.State -ne 'Stopped' -or $svc.StartMode -ne 'Auto' -or $svc.StartName -ne 'LocalSystem') {
+              throw "Unexpected service registration"
+            }
+            if (!(Test-Path $exe) -or !$svc.PathName.Contains('https://127.0.0.1:18443')) {
+              throw "Missing agent binary or server URL"
+            }
+            $recovery = sc.exe qfailure cscanner-agent
+            if ($LASTEXITCODE -ne 0 -or ($recovery -match 'RESTART.*120000').Count -ne 3) {
+              throw "Unexpected service recovery configuration"
+            }
+            Set-Content -Path $marker -Value retained
+          } finally {
+            Invoke-LabInstaller x ''
+          }
+          if ((Test-Path $exe) -or (Get-Service -Name cscanner-agent -ErrorAction SilentlyContinue)) {
+            throw "Uninstall left the agent or service behind"
+          }
+          if ((Get-Content $marker) -ne 'retained') { throw "Uninstall discarded state" }
