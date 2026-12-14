@@ -11,24 +11,24 @@ import (
 // atomically. Apply must commit accepted items before acknowledging them and
 // tolerate retries. Offline backup and restore stay outside request handling.
 type Backend interface {
-	Identity(deviceID string) (Identity, bool)
-	SetDeviceGroup(deviceID, group string) (string, error)
-	Devices() []DeviceSummary
-	Revoke(deviceID, reason string, at time.Time) (time.Time, error)
 	EnrollDevice(e Enrollment, at time.Time) error
+	Identity(deviceID string) (Identity, bool)
+	Revoke(deviceID, reason string, at time.Time) (time.Time, error)
+	SetDeviceGroup(deviceID, group string) (string, error)
+	Apply(req *v1.SyncRequest, received time.Time, assess Assessor) ([]string, []v1.RejectedItem, error)
+	Devices() []DeviceSummary
 	Totals() Totals
-	CreateRollout(r Rollout, at time.Time) (Rollout, error)
+	Policy() (PolicyDoc, bool)
 	CreateJob(j Job) (Job, error)
 	DueJobs(deviceID string, now time.Time) []v1.Job
-	Apply(req *v1.SyncRequest, received time.Time, assess Assessor) ([]string, []v1.RejectedItem, error)
 	DecideRelease(r Release, at time.Time) (Release, error)
 	ApprovedRelease(channel, deviceID string, now time.Time) (Release, bool)
 	Releases() []Release
+	CreateRollout(r Rollout, at time.Time) (Rollout, error)
 	SetRolloutState(id string, state RolloutState) (Rollout, error)
 	Rollout(id string) (Rollout, bool)
 	Rollouts() []Rollout
 	Progress(r Rollout, now time.Time) RolloutStatus
-
 }
 
 var _ Backend = (*Store)(nil)
