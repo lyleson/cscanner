@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -340,6 +341,86 @@ func TestShowRolloutRendersWavesAndFailures(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output = %q, want it to contain %q", out, want)
 		}
+	}
+}
+
+// The audit command sends every filter the API takes and prints the records with
+// the retention facts, so a shorter trail is never read as the whole one.
+func TestAuditSendsEveryFilterAndShowsTheTrail(t *testing.T) {
+	t.Setenv(envPassword, "s3cret")
+	var path string
+	var query url.Values
+	code, out, errOut := cli(t, func(w http.ResponseWriter, r *http.Request) {
+		path, query = r.URL.Path, r.URL.Query()
+		fmt.Fprint(w, `{"protocol":1,"retention":{"policy":"the server appends and never deletes","oldest":"2026-06-01T09:00:00Z"},"records":[
+			{"time":"2026-06-02T10:00:00Z","actor":"alice","role":"admin","action":"release.approve","target":"stable/0.3.0","outcome":"allowed","detail":"version 0.3.0","remote":"127.0.0.1:50001","request_id":"req-1"},
+			{"time":"2026-06-02T09:00:00Z","actor":"vic","role":"viewer","action":"device.revoke","outcome":"refused","detail":"the viewer role does not allow this action"}],"damaged":1,"truncated":true}`)
+	}, "", "audit", "-since", "2026-06-01T00:00:00Z", "-actor", "alice",
+		"-action", "release.approve", "-outcome", "allowed", "-limit", "20")
+
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut)
+	}
+	if path != v1.PathAudit {
+		t.Errorf("path = %q, want %q", path, v1.PathAudit)
+	}
+	for name, want := range map[string]string{
+		"since":   "2026-06-01T00:00:00Z",
+		"actor":   "alice",
+		"action":  "release.approve",
+		"outcome": "allowed",
+		"limit":   "20",
+	} {
+		if got := query.Get(name); got != want {
+			t.Errorf("query %s = %q, want %q", name, got, want)
+		}
+	}
+	for _, want := range []string{
+		"TIME", "ACTOR", "release.approve", "stable/0.3.0", "alice (admin)", "allowed",
+		"2026-06-02T10:00:00Z", "device.revoke", "refused", "vic (viewer)",
+		"oldest record the server still holds: 2026-06-01T09:00:00Z",
+		"the server appends and never deletes",
+		"damaged lines: 1",
+		"the scan stopped at its size bound",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output = %q, want it to contain %q", out, want)
+		}
+	}
+}
+
+// A filter that cannot be sent is refused before the password or the request
+// leaves the machine, and it exits 2 so a script can tell it from a refusal.
+func TestAuditRefusesAFilterItCannotSend(t *testing.T) {
+	t.Setenv(envPassword, "s3cret")
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"limit above the maximum", []string{"-limit", "5000"}, "1 to 1000"},
+		{"limit zero", []string{"-limit", "0"}, "1 to 1000"},
+		{"limit below one", []string{"-limit", "-3"}, "1 to 1000"},
+		{"limit is not a number", []string{"-limit", "ten"}, "1 to 1000"},
+		{"a time that is not RFC3339", []string{"-since", "yesterday"}, "not a time"},
+		{"an argument instead of a flag", []string{"alice"}, "no arguments"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reached bool
+			code, _, errOut := cli(t, func(w http.ResponseWriter, r *http.Request) {
+				reached = true
+				w.WriteHeader(http.StatusInternalServerError)
+			}, "", append([]string{"audit"}, tc.args...)...)
+			if code != 2 {
+				t.Errorf("exit = %d, want 2 for a filter that cannot be sent", code)
+			}
+			if reached {
+				t.Error("a filter that cannot be sent was sent to the server")
+			}
+			if !strings.Contains(errOut, tc.want) {
+				t.Errorf("stderr = %q, want it to mention %q", errOut, tc.want)
+			}
+		})
 	}
 }
 

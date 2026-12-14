@@ -108,6 +108,10 @@ product is tagged, its entries move under that version.
   `-json` prints the server's answer unchanged. A release build refuses `-insecure-dev-tls`,
   and a plain-http server is accepted only on loopback, so an operator password is not sent
   over a network in clear. `-version` prints the build.
+- `audit` reads the append-only trail over `GET /api/v1/admin/audit` with the same `since`,
+  `actor`, `action`, `outcome` and `limit` filters, newest first, and prints the oldest record
+  the server still holds and the retention rule with the table. A filter that cannot be sent
+  is refused before any request, and `-json` prints the server's answer unchanged.
 
 ### Agent
 

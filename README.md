@@ -144,7 +144,9 @@ Implemented today:
   progress and failures — read-only; approving and planning stay on the API.
 - Operator CLI: `cmd/cscanner-cli` is a client over the same admin API, so approving a
   release, planning or halting a rollout, setting a device group, revoking a device and
-  assigning a `collect` job no longer need hand-written `curl` calls. It adds no privilege of
+  assigning a `collect` job no longer need hand-written `curl` calls. `audit` reads the trail
+  with the same `since`, `actor`, `action`, `outcome` and `limit` filters, newest first, and
+  prints the retention facts with the records. It adds no privilege of
   its own: the account's role and the server's audit record are exactly those a browser or
   `curl` reaches. The password comes from `CSCANNER_PASSWORD` or a pipe, never a flag, and
   `-json` prints the server's answer unchanged.

@@ -440,6 +440,13 @@ silently dropping them.
 curl -u alice: "$SERVER/api/v1/admin/audit?since=2026-12-01T00:00:00Z&action=release.approve&limit=20"
 ```
 
+The operator CLI reads the same view and prints the same retention facts with the table:
+
+```bash
+cscanner-cli -server https://cscanner.example.internal -user alice \
+  audit -since 2026-12-01T00:00:00Z -action release.approve -limit 20
+```
+
 Reading the trail is not itself a record: the trail holds decisions, and a page view is not
 one. The retention rule is stated in `SECURITY.md` §3.4: the server appends and never deletes,
 truncates or rewrites a record, so keep a year of it and ship a copy off the host. The size of

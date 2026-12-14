@@ -13,6 +13,8 @@ package v1
 import (
 	"encoding/json"
 	"time"
+
+	"cscanner/internal/audit"
 )
 
 // Version is the protocol version this package implements.
@@ -390,6 +392,25 @@ const (
 // PathAudit is the operator endpoint that serves the append-only audit trail
 // read-only. It is a read, so a viewer may use it; it appends nothing.
 const PathAudit = "/api/v1/admin/audit"
+
+// AuditRetentionView states the trail's retention rule and how far back the file
+// reaches, so a reader of the answer does not have to guess either.
+type AuditRetentionView struct {
+	Policy string     `json:"policy"`
+	Oldest *time.Time `json:"oldest,omitempty"`
+}
+
+// AuditView is the body of GET /api/v1/admin/audit. Records are newest first,
+// exactly as they were written, so a page, a script and the CLI cannot disagree
+// about what happened. Damaged counts lines that did not parse and Truncated
+// reports a scan that stopped at its size bound; both are reported, never hidden.
+type AuditView struct {
+	Protocol  int                `json:"protocol"`
+	Retention AuditRetentionView `json:"retention"`
+	Records   []audit.Event      `json:"records"`
+	Damaged   int                `json:"damaged"`
+	Truncated bool               `json:"truncated"`
+}
 
 // PathDeviceGroup is the operator endpoint that puts a device in a group, which
 // a rollout wave can target by name. It takes an admin account, never an agent

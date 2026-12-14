@@ -23,34 +23,13 @@ import (
 
 	"cscanner/internal/audit"
 	"cscanner/internal/protocol"
+	"cscanner/internal/protocol/v1"
 )
 
 // auditQueryNames are the only query parameters the view accepts. An unknown one
 // is refused rather than ignored: a script that misspells `actor` would otherwise
 // silently read every operator's records instead of one, and believe the answer.
 var auditQueryNames = []string{"action", "actor", "limit", "outcome", "since"}
-
-// auditRetentionView states the rule the trail follows and how far back it
-// reaches, so a reader of the answer does not have to guess either.
-type auditRetentionView struct {
-	Policy string     `json:"policy"`
-	Oldest *time.Time `json:"oldest,omitempty"`
-}
-
-// auditView is the body of GET /api/v1/admin/audit. Records are newest first,
-// exactly as they were written, so the page and the file cannot disagree about
-// what happened.
-type auditView struct {
-	Protocol  int                `json:"protocol"`
-	Retention auditRetentionView `json:"retention"`
-	Records   []audit.Event      `json:"records"`
-	// Damaged counts lines that did not parse, which a torn write after a crash
-	// leaves behind. They are reported, never silently dropped.
-	Damaged int `json:"damaged"`
-	// Truncated reports that the scan stopped at its size bound before it
-	// reached the oldest record.
-	Truncated bool `json:"truncated"`
-}
 
 // handleAudit answers the audit trail read-only for an operator account. A
 // viewer may read it: the trail is what accountability means, and hiding it from
@@ -65,7 +44,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, err.Error())
 		return
 	}
-	view, err := s.auditView(query)
+	view, err := s.readAudit(query)
 	if err != nil {
 		s.log.Error("reading the audit trail", "error", err)
 		writeError(w, http.StatusInternalServerError, protocol.CodeInternalError,
@@ -75,21 +54,22 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view)
 }
 
-// auditView reads the records the query selects. With no trail open — the
-// documented local mode, where there are no operator accounts to record — the
-// view is empty rather than an error, and it says so through its retention rule.
-func (s *Server) auditView(query audit.Query) (auditView, error) {
-	view := auditView{
+// readAudit reads the records the query selects into the view the API returns.
+// With no trail open — the documented local mode, where there are no operator
+// accounts to record — the view is empty rather than an error, and it says so
+// through its retention rule.
+func (s *Server) readAudit(query audit.Query) (v1.AuditView, error) {
+	view := v1.AuditView{
 		Protocol:  protocol.Current,
 		Records:   []audit.Event{},
-		Retention: auditRetentionView{Policy: audit.RetentionPolicy},
+		Retention: v1.AuditRetentionView{Policy: audit.RetentionPolicy},
 	}
 	if s.audit == nil {
 		return view, nil
 	}
 	result, err := s.audit.Read(query)
 	if err != nil {
-		return auditView{}, err
+		return v1.AuditView{}, err
 	}
 	view.Records = result.Events
 	view.Damaged = result.Damaged

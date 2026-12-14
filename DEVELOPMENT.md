@@ -513,6 +513,7 @@ runs, then stop. Do not start a later increment in the same change.
 | 23 | Operator CLI over the admin API: release approval, rollout planning and state, device groups, revocation and job assignment | done |
 | 24 | Readiness (`/readyz`: store writability, free space, catalogue) and one webhook for a failed rollout wave or a silent device | done |
 | 25 | Read-only audit view over the API and the console, with the retention rule stated in the answer and the documents | done |
+| 26 | Operator CLI `audit` command: the API's filters and retention facts in a terminal table | done |
 
 ### Release blockers
 
@@ -700,6 +701,20 @@ is not itself a record, so reading the trail does not grow or flush it. Covered 
 `TestReadReportsATruncatedScan`, `TestSpanReportsTheOldestRecord`,
 `TestAuditViewServesTheTrail`, `TestAuditViewRefusesABadQuery`, `TestConsoleShowsTheAuditTrail`
 and `TestConsoleSaysTheAuditTrailIsOff`.
+
+Increment 26 added `cscanner-cli audit`, so the trail is readable from a terminal without a
+`curl` call. It sends one `GET /api/v1/admin/audit` with the account's Basic credentials and
+the same `since`, `actor`, `action`, `outcome` and `limit` filters the API takes, so the CLI
+and a script cannot select different records; the answer is printed newest first as a table of
+time, actor and role, action, target, outcome and detail, and the oldest record the server
+still holds, the retention rule, a damaged-line count and a truncated scan are printed with
+it, so a shorter trail is never read as the whole one. A limit outside 1 to 1000, a `since`
+that is not RFC3339 and an argument written where a flag belongs are refused with exit 2
+before the request is sent, so the password does not cross the wire for a typo. The command is
+a read: it changes nothing, either role may use it, and it is not itself a record. The view it
+decodes lives in `internal/protocol/v1` (`AuditView`), shared with the server, so the two cannot
+drift. Covered by `TestAuditSendsEveryFilterAndShowsTheTrail` and
+`TestAuditRefusesAFilterItCannotSend`.
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision

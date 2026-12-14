@@ -55,7 +55,7 @@ func TestAuditViewServesTheTrail(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("%s: status = %d, want 200; body: %s", name, resp.StatusCode, body)
 		}
-		var view auditView
+		var view v1.AuditView
 		if err := json.Unmarshal(body, &view); err != nil {
 			t.Fatalf("%s: decoding the view: %v; body: %s", name, err, body)
 		}
@@ -120,7 +120,7 @@ func TestAuditViewRefusesABadQuery(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("filtered status = %d; body: %s", resp.StatusCode, body)
 	}
-	var view auditView
+	var view v1.AuditView
 	if err := json.Unmarshal(body, &view); err != nil {
 		t.Fatalf("decoding the filtered view: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestConsoleReportsADamagedAuditLine(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("audit status = %d, want 200; body: %s", resp.StatusCode, body)
 	}
-	var view auditView
+	var view v1.AuditView
 	if err := json.Unmarshal(body, &view); err != nil {
 		t.Fatalf("decoding the view: %v; body: %s", err, body)
 	}

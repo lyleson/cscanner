@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
+	"cscanner/internal/audit"
 	"cscanner/internal/protocol/v1"
 )
 
@@ -25,6 +27,8 @@ func command(c *apiClient, cfg config, args []string, out io.Writer) error {
 		return deviceCommand(c, cfg, args[1:], out)
 	case "job":
 		return jobCommand(c, cfg, args[1:], out)
+	case "audit":
+		return auditCommand(c, cfg, args[1:], out)
 	}
 	return usagef("unknown command %q", args[0])
 }
@@ -493,5 +497,97 @@ func assignCollect(c *apiClient, cfg config, args []string, out io.Writer) error
 	}
 	fmt.Fprintf(out, "assigned %s job %s to device %s\n", resp.Job.Kind, resp.Job.ID, req.DeviceID)
 	fmt.Fprintf(out, "window %s to %s, deadline %s\n", stamp(resp.Job.NotBefore), stamp(resp.Job.NotAfter), stamp(resp.Job.Deadline))
+	return nil
+}
+
+// --- audit -----------------------------------------------------------------
+
+// auditCommand reads the append-only audit trail. It is a read: it changes
+// nothing, either role may use it, and reading it is not itself a record. The
+// filters are the ones the API takes, so a script and this table cannot select
+// different records.
+func auditCommand(c *apiClient, cfg config, args []string, out io.Writer) error {
+	fs := newFlagSet("audit")
+	since := fs.String("since", "", "RFC3339 time; records at or after it")
+	actor := fs.String("actor", "", "operator account whose records to read")
+	action := fs.String("action", "", "action name, such as release.approve")
+	outcome := fs.String("outcome", "", "allowed, refused or failed")
+	limit := fs.String("limit", "", "how many records, newest first; 1 to 1000")
+	if err := fs.Parse(args); err != nil {
+		return usagef("audit: %v", err)
+	}
+	if _, err := positional(fs, 0, "no arguments: the filters are flags"); err != nil {
+		return err
+	}
+
+	// The values are checked here as well as by the server, so a typo is a usage
+	// error rather than a request refused after the password has crossed the wire.
+	query := url.Values{}
+	if raw := strings.TrimSpace(*since); raw != "" {
+		at, err := parseStamp(raw)
+		if err != nil {
+			return err
+		}
+		query.Set("since", at.Format(time.RFC3339))
+	}
+	if raw := strings.TrimSpace(*actor); raw != "" {
+		query.Set("actor", raw)
+	}
+	if raw := strings.TrimSpace(*action); raw != "" {
+		query.Set("action", raw)
+	}
+	if raw := strings.TrimSpace(*outcome); raw != "" {
+		query.Set("outcome", raw)
+	}
+	if raw := strings.TrimSpace(*limit); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > audit.MaxLimit {
+			return usagef("-limit must be a whole number from 1 to %d", audit.MaxLimit)
+		}
+		query.Set("limit", strconv.Itoa(n))
+	}
+
+	path := v1.PathAudit
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var resp v1.AuditView
+	raw, err := c.get(path, &resp)
+	if err != nil {
+		return err
+	}
+	if cfg.asJSON {
+		return printJSON(out, raw)
+	}
+
+	if len(resp.Records) == 0 {
+		fmt.Fprintln(out, "No audit record matches.")
+	} else {
+		rows := make([][]string, 0, len(resp.Records))
+		for _, ev := range resp.Records {
+			who := ev.Actor
+			if ev.Role != "" {
+				who += " (" + ev.Role + ")"
+			}
+			rows = append(rows, []string{
+				stamp(ev.Time), who, ev.Action, ev.Target, ev.Outcome, ev.Detail,
+			})
+		}
+		writeTable(out, []string{"TIME", "ACTOR", "ACTION", "TARGET", "OUTCOME", "DETAIL"}, rows)
+	}
+	// The retention facts are printed with the records, so a shorter trail is
+	// never read as the whole one.
+	if resp.Retention.Oldest != nil {
+		fmt.Fprintf(out, "\noldest record the server still holds: %s\n", stamp(*resp.Retention.Oldest))
+	}
+	if resp.Retention.Policy != "" {
+		fmt.Fprintf(out, "retention: %s\n", resp.Retention.Policy)
+	}
+	if resp.Damaged > 0 {
+		fmt.Fprintf(out, "damaged lines: %d (a line that did not parse; a crash can leave one)\n", resp.Damaged)
+	}
+	if resp.Truncated {
+		fmt.Fprintln(out, "the scan stopped at its size bound before the oldest record; a later -since reads further back")
+	}
 	return nil
 }

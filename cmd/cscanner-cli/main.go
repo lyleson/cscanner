@@ -2,8 +2,8 @@
 // server.
 //
 // It is a thin HTTP client over the same operator API the console reads:
-// release approval, staged rollouts, device groups, revocation and job
-// assignment. It holds no store and no privilege of its own. The account it
+// release approval, staged rollouts, device groups, revocation, job
+// assignment and the audit trail. It holds no store and no privilege of its own. The account it
 // presents decides what it may do, and the server writes the same audit record
 // it writes for a browser, so the CLI cannot perform anything the API would
 // refuse.
@@ -85,6 +85,7 @@ Commands:
   device ungroup <device-id>
   device revoke [-reason TEXT] <device-id>
   job collect [-profile NAME] [-not-before RFC3339] [-not-after RFC3339] [-deadline RFC3339] <device-id>
+  audit [-since RFC3339] [-actor NAME] [-action NAME] [-outcome NAME] [-limit N]
 
 A wave spec is comma-separated key=value fields; promote_on_health may stand
 alone. A wave selects by percent, by device, or by group:
@@ -126,7 +127,7 @@ func run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 	// The command name is checked before the password is read, so a typo is
 	// reported as a typo rather than as a missing password.
 	switch rest[0] {
-	case "release", "rollout", "device", "job":
+	case "release", "rollout", "device", "job", "audit":
 	default:
 		return fail(stderr, usagef("unknown command %q", rest[0]))
 	}

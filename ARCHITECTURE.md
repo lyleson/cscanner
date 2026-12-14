@@ -146,8 +146,8 @@ the other.
   no script: approval and rollout decisions stay on the API.
 - `cli` (`cmd/cscanner-cli`): the operator client over the same admin API. `release
   list|approve|reject`, `rollout list|show|plan|halt|resume|cancel`, `device
-  group|ungroup|revoke` and `job collect` send one request each with the account's Basic
-  credentials, so the role check, the audit record and the release and rollout validation are
+  group|ungroup|revoke`, `job collect` and `audit` send one request each with the account's
+  Basic credentials, so the role check, the audit record and the release and rollout validation are
   the server's, not the client's. It keeps no state and adds no privilege: an action the API
   refuses is refused to the CLI. The password comes from `CSCANNER_PASSWORD` or piped standard
   input, never a flag, and `-json` prints the server's answer unchanged for a script.
