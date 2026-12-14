@@ -104,6 +104,8 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
+      - name: Test release manifest isolation
+        run: bash scripts/test-package-release.sh
       - name: Build the release binaries
         env:
           VERSION: "0.0.0-ci.${{ github.run_number }}"

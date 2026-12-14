@@ -33,6 +33,11 @@ dist="$root/dist"
 release="$dist/release"
 status=0
 missing=()
+packages=()
+cd "$root" || exit 1
+mkdir -p "$release" || exit 1
+# An interrupted rebuild must not leave a previous manifest or image ID in place.
+rm -f "$release/SHA256SUMS" "$dist/image-id.txt" || exit 1
 
 ok() { printf 'ok    %s\n' "$*"; }
 skip() { printf 'SKIP  %s\n' "$*"; missing+=("$*"); status=1; }
@@ -59,6 +64,7 @@ if command -v powershell.exe >/dev/null 2>&1; then
     if command -v cygpath >/dev/null 2>&1; then wxs=$(cygpath -w "$wxs"); fi
     if powershell.exe -NoProfile -ExecutionPolicy Bypass \
         -File "$wxs\\build-msi.ps1" -Version "$version"; then
+        packages+=("dist/cscanner-agent-$version-x64.msi")
         ok "MSI: dist/cscanner-agent-$version-x64.msi (left unsigned; scripts/sign-windows.ps1)"
     else
         skip "MSI: packaging/windows/build-msi.ps1 failed (needs WiX 5: dotnet tool install --global wix --version 5.*)"
@@ -73,6 +79,7 @@ echo
 echo "linux agent packages (amd64/x86_64)"
 if command -v dpkg-deb >/dev/null 2>&1; then
     if VERSION="$version" ARCH=amd64 bash "$root/packaging/linux/build-deb.sh" >/dev/null; then
+        packages+=("dist/cscanner-agent_${version}_amd64.deb")
         ok "deb: dist/cscanner-agent_${version}_amd64.deb"
     else
         skip ".deb: packaging/linux/build-deb.sh failed"
@@ -81,8 +88,9 @@ else
     skip ".deb: needs dpkg-deb (a Debian/Ubuntu host or container)"
 fi
 if command -v rpmbuild >/dev/null 2>&1; then
-    if VERSION="$version" ARCH=x86_64 bash "$root/packaging/linux/build-rpm.sh" >/dev/null; then
-        ok "rpm: dist/cscanner-agent-$version-1.x86_64.rpm"
+    if rpm_path=$(VERSION="$version" ARCH=x86_64 bash "$root/packaging/linux/build-rpm.sh" --print-path 3>&1 >/dev/null); then
+        packages+=("dist/${rpm_path##*/}")
+        ok "rpm: $rpm_path"
     else
         skip ".rpm: packaging/linux/build-rpm.sh failed"
     fi
@@ -102,9 +110,13 @@ done
 image="cscanner-server:$version"
 if [ -n "$engine" ]; then
     if "$engine" build -f "$root/packaging/server/Dockerfile" --build-arg "VERSION=$version" -t "$image" "$root" >/dev/null; then
-        digest=$("$engine" image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)
-        ok "image: $image ${digest:-(id unavailable)}"
-        printf '%s\n' "$image $digest" >"$dist/image-id.txt"
+        if digest=$("$engine" image inspect --format '{{.Id}}' "$image") &&
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] &&
+            printf '%s\n' "$image $digest" >"$dist/image-id.txt"; then
+            ok "image: $image $digest"
+        else
+            skip "image: cannot record a valid image ID"
+        fi
     else
         skip "image: $engine build failed"
     fi
@@ -112,24 +124,17 @@ else
     skip "image: needs docker or podman on a host that can run it"
 fi
 
-# 5. One checksum file over every artifact, relative to dist/, so a verifier can run
-# `sha256sum -c dist/release/SHA256SUMS` from the repository root. The image is recorded
-# by id outside this file, because an image id is not a file.
+# 5. Only include successful outputs of this invocation. Paths are root-relative.
 echo
 echo "checksums"
-if command -v sha256sum >/dev/null 2>&1; then
-    : >"$release/SHA256SUMS"
-    while IFS= read -r file; do
-        hash=$(sha256sum "$file" | cut -d' ' -f1)
-        printf '%s  %s\n' "$hash" "${file#"$root"/}" >>"$release/SHA256SUMS"
-    done < <(find "$dist" -maxdepth 1 -type f \( -name '*.msi' -o -name '*.deb' -o -name '*.rpm' \) | sort)
-    while IFS= read -r file; do
-        hash=$(sha256sum "$file" | cut -d' ' -f1)
-        printf '%s  %s\n' "$hash" "${file#"$root"/}" >>"$release/SHA256SUMS"
-    done < <(find "$release" -type f -name 'cscanner-*' | sort)
+manifest=$(mktemp "$release/.checksums.XXXXXXXX") || exit 1
+trap 'rm -f "$manifest"' EXIT
+if LC_ALL=C sha256sum "${packages[@]}" dist/release/{agent,cli,server}-v"$version"/cscanner-* >"$manifest" &&
+    sha256sum --strict -c "$manifest" >/dev/null &&
+    mv "$manifest" "$release/SHA256SUMS"; then
     ok "dist/release/SHA256SUMS ($(wc -l <"$release/SHA256SUMS") files)"
 else
-    skip "checksums: needs sha256sum"
+    skip "checksums: could not generate and verify manifest"
 fi
 
 echo
