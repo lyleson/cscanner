@@ -134,6 +134,9 @@ product is tagged, its entries move under that version.
 
 ### Build
 
+- `scripts/package-release.sh` builds one version's binaries, MSI, `.deb`, `.rpm` and
+  container image on whichever host has each tool, and writes one `dist/release/SHA256SUMS`;
+  it names a missing tool and exits non-zero, and it still tags, signs and publishes nothing.
 - `scripts/sign-windows.ps1` signs the Windows MSI and its executable with the owner's
   certificate, timestamps and verifies them, and prints both hashes; it is prepared and unrun
   until that certificate exists (`DEVELOPMENT.md` §10 blocker 2).

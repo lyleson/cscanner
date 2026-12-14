@@ -408,6 +408,116 @@ it underneath.
 After a restore, verify `/healthz`, the console, and one sync per platform. Enrolled agents
 keep their identity because the CA travelled with the backup.
 
+### 6.1 Restore onto a real host (release blocker 3)
+
+`DEVELOPMENT.md` §10 keeps "nothing has been restored onto a real host" as blocker 3. The
+commands above are tested in-process and against the built binary, but no backup has been
+restored onto a clean server with an enrolled agent attached. This is that run. Do it on the
+server from §10, after its agent is enrolled and syncing, and write the observed value into
+§6.2.
+
+Use the same shell as §10.3–10.4, with the same `cscanner-test` name and certificate.
+
+1. **Take a backup and record its hash.** The archive must be written outside the data
+directory, so it is a separate volume; `/backup` must be writable by the image's user (65532).
+
+   ```bash
+   sudo mkdir -p /backup && sudo chown 65532:65532 /backup
+   sudo docker run --rm \
+     -v cscanner-data:/data -v /backup:/backup \
+     cscanner-server:1.0.0 -data-dir /data -backup /backup/cscanner-restore-test.tar.gz
+   sudo chown "$USER" /backup/cscanner-restore-test.tar.gz
+   sha256sum /backup/cscanner-restore-test.tar.gz
+   sudo tar tzf /backup/cscanner-restore-test.tar.gz
+   ```
+
+   The listing must contain `state.json`, `ca/agent-ca.crt`, `ca/agent-ca.key`,
+   `policy/policy-signing-key.pem` and `audit/audit.jsonl`. An archive without the CA is not a
+   restore path: every agent would have to enroll again.
+
+2. **Record what the server holds now**, so the restore can be compared with it:
+
+   ```bash
+   curl -fsS -u alice: --cacert server.crt https://cscanner-test:8443/api/v1/devices
+   curl -fsS -u alice: --cacert server.crt 'https://cscanner-test:8443/api/v1/admin/audit?limit=5'
+   ```
+
+   Write down the device `id`, its `syncs` count and the newest audit record.
+
+3. **Remove the server and its data.** This is the point of the run: the old directory is gone,
+   so nothing can be served from it.
+
+   ```bash
+   sudo docker rm -f cscanner-server
+   sudo docker volume rm cscanner-data
+   ```
+
+   On a bare-metal host, keep the old directory instead (`mv /var/lib/cscanner /var/lib/cscanner.failed`),
+   as §6 says, in case the restore has to be abandoned.
+
+4. **Restore into an empty data directory.** A new named volume is empty, which is what
+   `-restore` requires; it refuses a populated target rather than merging two servers' state.
+
+   ```bash
+   sudo docker volume create cscanner-data
+   sudo docker run --rm \
+     -v cscanner-data:/data -v /backup:/backup \
+     cscanner-server:1.0.0 -data-dir /data -restore /backup/cscanner-restore-test.tar.gz
+   ```
+
+5. **Start it again** with the command from §10.4, then run the checks.
+
+6. **Make the enrolled agent sync, without enrolling again.** On the endpoint, from §10.6,
+   run only the `-once` command — no `-enroll-token`, because the device already has its
+   identity and the restored CA is the one that issued it:
+
+   ```powershell
+   & 'C:\Program Files\CScanner\Agent\cscanner-agent.exe' `
+     -server https://cscanner-test:8443 `
+     -state-dir 'C:\ProgramData\CScanner\Agent' `
+     -server-ca 'C:\ProgramData\CScanner\server-ca.pem' -once
+   ```
+
+   A sync accepted here is the evidence blocker 3 asks for: the restored server still trusts a
+   certificate it issued before the backup, and a device that never re-enrolled is served.
+
+| Check | Command | Expected |
+| --- | --- | --- |
+| Backup written outside the data directory | step 1 | `built /backup/...` and a hash |
+| Archive holds the CA and the audit trail | `tar tzf` in step 1 | `ca/agent-ca.crt`, `ca/agent-ca.key`, `policy/policy-signing-key.pem`, `audit/audit.jsonl` |
+| Restore accepts the empty target | step 4 | exits 0, no `not empty` error |
+| Server starts after the restore | `docker ps --filter name=cscanner-server` | `Up`, not restarting |
+| Liveness | `curl -fsS --cacert server.crt https://cscanner-test:8443/healthz` | HTTP 200 |
+| Operator sign-in still works | `curl -fsS -u alice: --cacert server.crt https://cscanner-test:8443/api/v1/devices` | `200`; the same account, from the restored `users.json` |
+| Device identity survived | the same read | the same device `id` as step 2 |
+| The agent syncs without re-enrolling | step 6 | `"msg":"sync completed"`, no enrollment or `device_not_enrolled` error |
+| The server accepted that sync | the device read again | `syncs` is higher than in step 2 |
+| Audit trail survived | the audit read from step 2 | the newest record from step 2 is still there; the new sync adds nothing |
+| A second restore is refused | repeat step 4 against the populated volume | non-zero exit and a message naming the target as not empty |
+
+### 6.2 Record the result
+
+A `Pass` needs the observed value, not a tick.
+
+| # | Check | Expected | Observed | Pass |
+| --- | --- | --- | --- | --- |
+| 1 | Backup archive hash | recorded | | |
+| 2 | Archive holds the CA, policy key and audit trail | all three present | | |
+| 3 | Restore into an empty directory | exit 0 | | |
+| 4 | Server starts and answers `/healthz` | 200 | | |
+| 5 | Operator account survived | sign-in works | | |
+| 6 | Device id unchanged | same id | | |
+| 7 | Enrolled agent syncs without re-enrolling | sync completed | | |
+| 8 | Server accepted the sync (`syncs` grew) | higher count | | |
+| 9 | Audit trail is the restored one | newest record still present | | |
+| 10 | Restore over a populated target is refused | non-zero exit | | |
+
+What this does **not** prove: a restore onto different hardware or another OS build (the
+container hides that difference, which is why the `-backup` refusal cases are tested
+in-process), a restore across two real server versions (that is the upgrade test in
+`UPGRADE.md` §7), or any `.deb`/`.rpm` install. When the table is complete, `DEVELOPMENT.md` §10
+blocker 3 can say which host, which version and which agent synced after the restore.
+
 ## 7. High availability and scale
 
 - HA is not required for a valid deployment; single-node is supported with backups.
