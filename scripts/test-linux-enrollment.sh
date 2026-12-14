@@ -24,7 +24,7 @@ printf '%s' "$password" | ./server -add-operator lab -users-file users.json
 printf 'machine 127.0.0.1 login lab password %s\n' "$password" >netrc
 url=https://127.0.0.1:18443
 start_server() {
-    ./server -addr 127.0.0.1:18443 -data-dir data -users-file users.json \
+    ./server -addr 127.0.0.1:18443 -data-dir "$data" -users-file users.json \
         -enroll-token-file tokens.json -tls-cert cert.pem -tls-key key.pem &
     pid=$!
     curl -fsS --retry 5 --retry-connrefused --cacert cert.pem "$url/healthz"
@@ -43,15 +43,30 @@ check_fleet() {
         printf '%s' "$uuid" >enrolled
     fi
 }
+data=data
 start_server
 test "$(curl -sS --cacert cert.pem -o /dev/null -w '%{http_code}' "$url/api/v1/devices")" = 401
 args=(-server "$url" -server-ca "$lab/cert.pem" -state-dir "$lab/state" -once)
 timeout 120 "$agent" "${args[@]}" -enroll-token "$token"
 check_fleet
+jq -e '.devices[0] | .platform == "linux" and .software_count > 0 and .syncs == 1' fleet.json
 kill "$pid"
 wait "$pid"
 pid=
+# A disconnected process must leave the collected results for the next process.
+if timeout 120 "$agent" "${args[@]}" >offline.log 2>&1; then
+    echo "sync unexpectedly succeeded without a server" >&2
+    exit 1
+fi
+grep -qi 'connection refused' offline.log
+jq -e '(.items | length) > 0' state/queue.json
+./server -data-dir data -backup snapshot.tar.gz
+./server -data-dir recovered -restore snapshot.tar.gz
+data=recovered
 start_server
 check_fleet
+jq -e '.devices[0].syncs == 1' fleet.json
 timeout 120 "$agent" "${args[@]}"
 check_fleet
+jq -e '.devices[0].syncs == 2' fleet.json
+jq -e '(.items | length) == 0' state/queue.json

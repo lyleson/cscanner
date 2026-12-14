@@ -29,7 +29,9 @@ func newTestServerWithStore(t *testing.T) (*httptest.Server, *store.Store) {
 
 func newTestServerWithCatalogue(t *testing.T, catalogue *patch.Catalogue) (*httptest.Server, *store.Store) {
 	t.Helper()
+	data := store.NewMemory()
 	s, err := New(Config{
+		Data:      data,
 		Addr:      "127.0.0.1:0",
 		Catalogue: catalogue,
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -39,7 +41,7 @@ func newTestServerWithCatalogue(t *testing.T, catalogue *patch.Catalogue) (*http
 	}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-	return srv, s.data
+	return srv, data
 }
 
 // testCatalogueJSON is illustrative data: one update superseded by a newer one,
