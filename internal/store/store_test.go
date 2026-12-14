@@ -450,3 +450,21 @@ func TestQueuePressureIsStoredWithTheDevice(t *testing.T) {
 		t.Errorf("queue.oldest_at = %v, want %v", q.OldestAt, oldest)
 	}
 }
+
+func TestOpenRejectsTruncatedState(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, stateFileName)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir); err == nil {
+		t.Fatal("empty state would reset enrollment and revocation history")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != 0 {
+		t.Fatal("Open replaced damaged state")
+	}
+}

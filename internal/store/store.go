@@ -203,7 +203,7 @@ func Open(dir string) (*Store, error) {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
 	if len(raw) == 0 {
-		return s, nil
+		return nil, fmt.Errorf("%s is empty; restore a verified backup before starting", path)
 	}
 	if err := json.Unmarshal(raw, &s.state); err != nil {
 		return nil, fmt.Errorf("decoding %s: %w", path, err)
