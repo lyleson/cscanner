@@ -134,4 +134,7 @@ product is tagged, its entries move under that version.
 ### Build
 
 - CI (`.github/workflows/ci.yml`) runs the tests and the reproducible release build on every
-  push and pull request; it neither tags nor publishes.
+  push and pull request; it neither tags nor publishes. The Linux job runs the tests under the
+  race detector and scans the module with `govulncheck`, and a Windows job builds, vets and tests;
+  every job uses one pinned patched Go release rather than `go.mod`'s 1.22 language minimum, so
+  the scan describes the binaries the release build produces.

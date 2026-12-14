@@ -467,7 +467,9 @@ with the offline release key → publish TUF metadata → record release in the 
 reproducible-build step: it writes the per-product binaries and `SHA256SUMS` under
 `dist/release/`, and stops there — packaging, signing and publication are separate steps.
 `.github/workflows/ci.yml` runs that step, with the tests, on every push and pull request;
-it does not tag, package or publish. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
+it does not tag, package or publish. The workflow builds with one pinned patched Go release
+(`GO_VERSION`, 1.27.5 at the time of writing), not with `go.mod`'s 1.22 language minimum: build
+the release with a patched toolchain. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
 and [`UPGRADE.md`](UPGRADE.md) §3.
 
 Versioning: SemVer per product. Pre-1.0, minor bumps may change behaviour; protocol and schema
@@ -514,6 +516,7 @@ runs, then stop. Do not start a later increment in the same change.
 | 24 | Readiness (`/readyz`: store writability, free space, catalogue) and one webhook for a failed rollout wave or a silent device | done |
 | 25 | Read-only audit view over the API and the console, with the retention rule stated in the answer and the documents | done |
 | 26 | Operator CLI `audit` command: the API's filters and retention facts in a terminal table | done |
+| 27 | CI hardening: `-race` tests, a `govulncheck` scan and a Windows build-and-test job, all on the patched toolchain the release build uses | done |
 
 ### Release blockers
 
@@ -529,9 +532,12 @@ and do not publish a package, binary or image, while one is open.
 | 4 | **No release tag, and packaging and signing are manual** | `.github/workflows/ci.yml`
 runs the tests and `scripts/build-release.sh` on every push and pull request, so the build no
 longer depends on one machine, and a repeat build of the same version was checked to produce
-identical `SHA256SUMS` on the development host. That job builds version `0.0.0-ci.N` and
-publishes nothing: no product is tagged, it builds no package and signs nothing, so §8's
-release procedure still has no release to name. |
+identical `SHA256SUMS` on the development host. Since increment 27 the Linux job also runs
+`go test -race ./...` and `govulncheck`, and a Windows job builds and tests, all on one pinned
+patched toolchain rather than on `go.mod`'s 1.22 language minimum, because `govulncheck` reports
+54 standard-library advisories against this code when it is built with 1.22.12. That job still
+builds version `0.0.0-ci.N` and publishes nothing: no product is tagged, it builds no package and
+signs nothing, so §8's release procedure still has no release to name. |
 | 5 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
 
 Closed by increment 22, and so no longer a blocker: **no console for releases or rollouts** (the
@@ -716,6 +722,24 @@ a read: it changes nothing, either role may use it, and it is not itself a recor
 decodes lives in `internal/protocol/v1` (`AuditView`), shared with the server, so the two cannot
 drift. Covered by `TestAuditSendsEveryFilterAndShowsTheTrail`,
 `TestAuditKeepsTheFractionInSince` and `TestAuditRefusesAFilterItCannotSend`.
+
+Increment 27 hardened the workflow that guards those increments, so a release carries less
+risk. The Linux job now runs `go test -race ./...` — the race detector needs cgo and gcc, which
+the runner has — and a second step scans the module with `govulncheck`, pinned to `v1.1.4`, the
+last release whose `go` directive (1.22) this module's toolchain satisfies; the step fails the
+job when this code calls a known vulnerability, as it should. A new Windows job builds, vets and
+tests on `windows-latest`, so the Windows-only files (the service dispatch, the SCM restart helper
+and the Windows readiness code) compile and pass on the platform they ship to; it does not run
+`-race`, which needs a separate gcc toolchain there, and the service end-to-end harness stays
+skipped without `CSCANNER_E2E`, so it creates no service. All three jobs install Go 1.27.5 instead
+of reading `go-version-file: go.mod`: `go.mod` keeps `go 1.22` as the language minimum, but the
+1.22.12 standard library carries 54 advisories `govulncheck` reports against this code, so the
+tests, the scan and the release build now share one patched toolchain, and the scan describes the
+binaries the release job builds. `go 1.22` in `go.mod` still makes the compiler enforce the 1.22
+language version. The job still tags, packages, signs and publishes nothing, so §10's blockers are
+as they were. Checked by running the same commands on the development host: `go build ./...`,
+`go vet ./...`, `go test ./...`, and `govulncheck` both ways — 54 advisories under 1.22.12
+(exit 3) and none under 1.27.5 (exit 0).
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision
