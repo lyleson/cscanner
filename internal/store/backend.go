@@ -11,6 +11,10 @@ import (
 // atomically. Apply must commit accepted items before acknowledging them and
 // tolerate retries. Offline backup and restore stay outside request handling.
 type Backend interface {
+	// Dir is empty only for the in-memory store. Readiness probes durable stores.
+	Dir() string
+	Writable() error
+
 	EnrollDevice(e Enrollment, at time.Time) error
 	Identity(deviceID string) (Identity, bool)
 	Revoke(deviceID, reason string, at time.Time) (time.Time, error)
