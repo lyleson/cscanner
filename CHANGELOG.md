@@ -23,6 +23,13 @@ product is tagged, its entries move under that version.
   pinned at enrollment and every revision verified by the agent.
 - Jobs: operator assignment of `collect` work with a window, dispatch only inside it, and a
   result accepted only from the device the job belongs to.
+- Read-only audit view: `GET /api/v1/admin/audit` serves the append-only trail newest first to
+  an operator account, either role, filtered by `since`, `actor`, `action`, `outcome` and
+  `limit`, with the oldest record the file still holds and any line that did not parse
+  reported. The console's **Audit trail** section renders the newest records. Reading the trail
+  is not itself a record. Retention is documented rather than enforced: the server never
+  deletes, truncates or rewrites a record, and keeping a year and shipping a copy off the host
+  is the operator's duty.
 - Read-only console at `/` and `GET /api/v1/devices`, both closed behind per-user operator
   accounts (`-users-file`): PBKDF2-HMAC-SHA256 password hashes, an `admin` or `viewer` role
   and HTTP Basic credentials on the GET-only surfaces, with no session cookie. `/healthz`

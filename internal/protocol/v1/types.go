@@ -387,6 +387,10 @@ const (
 	PathRolloutPrefix = "/api/v1/admin/rollouts/"
 )
 
+// PathAudit is the operator endpoint that serves the append-only audit trail
+// read-only. It is a read, so a viewer may use it; it appends nothing.
+const PathAudit = "/api/v1/admin/audit"
+
 // PathDeviceGroup is the operator endpoint that puts a device in a group, which
 // a rollout wave can target by name. It takes an admin account, never an agent
 // certificate: a device cannot move itself into a wave.

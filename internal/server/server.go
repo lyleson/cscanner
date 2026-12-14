@@ -209,6 +209,8 @@ func New(cfg Config) (*Server, error) {
 	mux.Handle("GET "+v1.PathRolloutPrefix+"{id}", s.operatorRoute(s.handleRollout))
 	// A rollout wave can target a device group, which an admin sets.
 	mux.Handle("POST "+v1.PathDeviceGroup, s.operatorRoute(s.handleSetDeviceGroup))
+	// The audit trail is served read-only; a viewer may read it.
+	mux.Handle("GET "+v1.PathAudit, s.operatorRoute(s.handleAudit))
 	mux.Handle("POST "+v1.PathRolloutPrefix+"{id}", s.operatorRoute(s.handleSetRolloutState))
 
 	s.http = &http.Server{

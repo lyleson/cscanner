@@ -148,6 +148,12 @@ Implemented today:
   its own: the account's role and the server's audit record are exactly those a browser or
   `curl` reaches. The password comes from `CSCANNER_PASSWORD` or a pipe, never a flag, and
   `-json` prints the server's answer unchanged.
+- Audit view: `GET /api/v1/admin/audit` and the console's **Audit trail** section serve the
+  append-only trail read-only to an operator account — either role — newest first, filtered by
+  `since`, `actor`, `action`, `outcome` and `limit`, and with the oldest record the file still
+  holds. A read is not itself a record. The server never deletes, truncates or rewrites a
+  record: keeping a year and shipping a copy off the host is the operator's duty
+  ([`DEPLOYMENT.md`](DEPLOYMENT.md) §5).
 - Readiness and notifications: `GET /readyz` is open like `/healthz` and reports whether the
   data directory accepts a write, its free space against a floor, and whether a patch catalogue
   is loaded — `503` when the store or its space fails, `200` with `degraded` when only the

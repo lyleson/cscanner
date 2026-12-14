@@ -136,7 +136,15 @@ These are permanent requirements from the project's architectural mandates.
   administrative decision, allowed or refused; it never records a password. A successful read
   of the console or the device view is deliberately not a record, so refreshing the fleet does
   not grow the trail or flush it per page view. An action the trail cannot record is refused
-  before it is applied.
+  before it is applied. The trail is readable through `GET /api/v1/admin/audit` and the
+  console's **Audit trail** section by either role, because an account that may only read must
+  still be able to check what was done; the read itself is not a record. **Retention:** the
+  server appends and never deletes, truncates or rewrites a record, so the trail is complete
+  for as long as the file is kept. Retaining at least one year is the operator's duty
+  (`DEPLOYMENT.md` §5), and so is copying it off the host; archiving or rotating the file is a
+  stop-copy-start step on the file, never an edit in place. A read reports lines it could not
+  parse rather than hiding them, and the oldest record the file still holds, so a shorter
+  trail than expected is visible instead of silent.
 
 ### 3.5 Input handling
 

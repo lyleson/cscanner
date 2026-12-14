@@ -347,7 +347,13 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
       refuses an existing name and has no option that removes or edits one — so there is no
       removal command to look for.
 - [ ] No signing keys, enrollment tokens or agent private keys anywhere in the repository.
-- [ ] Audit log retention ≥ 1 year and shipped to a separate log store where available.
+- [ ] Audit log retention ≥ 1 year and shipped to a separate log store where available. The
+      server never deletes, truncates or rewrites a record, so retention is yours to hold:
+      `GET /api/v1/admin/audit` and the console's **Audit trail** section read the newest
+      records and report the oldest one the file still holds. To archive or rotate, stop the
+      server, move `audit/audit.jsonl` aside, copy it to the log store and start the server
+      again; it appends to a new file. Do not edit the file in place, and do not delete it
+      while it is the only copy.
 - [ ] Data-directory backups encrypted and tested with `-restore` (§6).
 - [ ] Time synchronisation (NTP/chrony) on server and endpoints; skew is reported by agents.
 - [ ] Administrators use individual accounts with MFA at the proxy or identity layer if available.
@@ -418,6 +424,27 @@ space, TLS certificate expiry.
 
 Alert on: any agent in `recovery_required`, TUF metadata within 48 h of expiry, repeated
 `signature_invalid`/`rollback_detected` events, and sustained ingestion failures.
+
+### The audit trail
+
+`GET /api/v1/admin/audit` serves the trail read-only to an operator account, and both an
+`admin` and a `viewer` may read it. It takes `limit` (1 to 1000, 100 by default), `since` (an RFC3339
+time), `actor`, `action` and `outcome`; any other parameter is refused with `400`, so a
+mistyped filter is a mistake you see rather than a wider answer you do not. Records are the
+ones the server wrote, newest first, with the account, role, action, target, outcome, remote
+address and request id. The answer also states the retention rule and the oldest record the
+file still holds, and it reports `damaged` lines, which a crash can leave behind, instead of
+silently dropping them.
+
+```bash
+curl -u alice: "$SERVER/api/v1/admin/audit?since=2026-12-01T00:00:00Z&action=release.approve&limit=20"
+```
+
+Reading the trail is not itself a record: the trail holds decisions, and a page view is not
+one. The retention rule is stated in `SECURITY.md` §3.4: the server appends and never deletes,
+truncates or rewrites a record, so keep a year of it and ship a copy off the host. The size of
+`audit/audit.jsonl` is the one thing to watch, and `damaged` above zero means the file was
+changed by something other than this server.
 
 ## 9. Uninstall
 

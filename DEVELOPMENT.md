@@ -503,7 +503,7 @@ runs, then stop. Do not start a later increment in the same change.
 | 13 | Packaging: MSI for the agent, `.deb`/`.rpm` and a container image for the server | done (MSI builds; `.deb`/`.rpm` and image are recipes only, see §4) |
 | 14 | Backup/restore and upgrade test across one version boundary; retention | done |
 | 15 | Operator authentication for the console and device view | done (superseded by 16) |
-| 16 | Per-user operator accounts, admin/viewer roles and an append-only audit trail | done |
+| 16 | Per-user operator accounts, admin/viewer roles and an append-only audit trail | done (read surface added by 25) |
 | 17 | Sign-in failure counting and lockout per operator account and peer address | done |
 | 18 | Server-side release approval: persisted, audited channel pointers the agent refuses to install around | done |
 | 19 | Staged release rollouts: waves, scheduling, per-device gating, progress and failure review | done |
@@ -512,6 +512,7 @@ runs, then stop. Do not start a later increment in the same change.
 | 22 | Console view for release approval and rollouts: decisions, waves, windows, progress and failures rendered read-only | done |
 | 23 | Operator CLI over the admin API: release approval, rollout planning and state, device groups, revocation and job assignment | done |
 | 24 | Readiness (`/readyz`: store writability, free space, catalogue) and one webhook for a failed rollout wave or a silent device | done |
+| 25 | Read-only audit view over the API and the console, with the retention rule stated in the answer and the documents | done |
 
 ### Release blockers
 
@@ -674,6 +675,31 @@ pruned to the events the stored state still holds. Covered by
 `TestNotifyDoesNotFollowARedirect`, `TestNotifyRefusesABadWebhookURL` and
 `TestNotifyIsOffWithoutAWebhook`. The readiness answer and a live webhook delivery were also
 checked against the built server.
+
+Increment 25 made the audit trail readable. The trail was written and never read outside the
+host, so an operator who needed to know who approved a release, or which account was locked
+out, had to find `audit/audit.jsonl` and parse JSON lines. `GET /api/v1/admin/audit` now serves
+it read-only to an operator account, and both roles may read it, because an account that may
+only read must still be able to check what was done. The read walks the file backwards from the
+newest record, so it never loads the trail, and it takes `since`, `actor`, `action`, `outcome`
+and `limit` (1 to 1000, 100 by default); an unknown parameter or a value that is not what it
+claims to be is refused with `400`, because a mistyped filter that silently matches everything
+is how a mistake becomes a report. The answer carries the records as written, newest first, the
+oldest record the file still holds, the count of lines that did not parse, and whether the scan
+stopped at its size bound. The console's **Audit trail** section renders the newest fifty of the
+same records and states the same rule.
+
+Retention is stated rather than enforced: the server appends and never deletes, truncates or
+rewrites a record, which is the append-only property `SECURITY.md` §3.4 promises, so the whole
+trail is complete for as long as the file is kept. Holding at least a year and shipping a copy
+off the host is the operator's duty, and `DEPLOYMENT.md` §5 now tells them how to archive or
+rotate it without editing it: stop the server, move the file aside, copy it, start again. A read
+is not itself a record, so reading the trail does not grow or flush it. Covered by
+`TestReadReturnsTheNewestRecordsFirst`, `TestReadAppliesEveryFilter`,
+`TestReadAcrossBlocksKeepsEveryRecord`, `TestReadReportsADamagedLine`,
+`TestReadReportsATruncatedScan`, `TestSpanReportsTheOldestRecord`,
+`TestAuditViewServesTheTrail`, `TestAuditViewRefusesABadQuery`, `TestConsoleShowsTheAuditTrail`
+and `TestConsoleSaysTheAuditTrailIsOff`.
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision

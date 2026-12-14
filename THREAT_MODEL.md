@@ -97,7 +97,12 @@ challenged for Basic credentials, a script passes `-u`, and the password is veri
 PBKDF2 hash in constant time (row 3, at the granularity of two roles). Refused credentials and
 every administrative decision are appended to an append-only audit trail naming the account
 (row 6); a successful read is not recorded, because a record per page view would say nothing
-that an action record does not. The read routes are GET-only and no session cookie exists, so
+that an action record does not. The trail is readable through `GET /api/v1/admin/audit` and the
+console's **Audit trail** section by either role and by nothing else, so the answer that
+answers row 6 is itself behind an operator account; it carries the account, the remote address
+and the action, never a password. The server never deletes a record, so the trail cannot be
+shortened through the API, and the size of the file is bounded by the operator's own retention
+policy (`DEPLOYMENT.md` §5). The read routes are GET-only and no session cookie exists, so
 there is no cookie to steal (row 1) and no mutating request to forge (row 2); a token in a URL
 or cookie is not part of the design. The hashing work one request can cause is bounded: one
 verification runs at a time process-wide, a request waits at most two seconds before `503

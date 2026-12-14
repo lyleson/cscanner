@@ -185,7 +185,14 @@ the other.
   acted. Records are one JSON object per line written with `O_APPEND` and flushed before the
   call returns; the file only grows, and an action the trail cannot record is refused before
   it is applied. It carries no password, and `-backup` archives it with the rest of the data
-  directory.
+  directory. `GET /api/v1/admin/audit` and the console's **Audit trail** section read it
+  read-only for either role: the newest records, filtered by `since`, `actor`, `action`,
+  `outcome` and `limit`, newest first, with the oldest record the file holds and any line that
+  did not parse reported rather than hidden. The read appends nothing. Retention is a rule,
+  not a job: the server never deletes, truncates or rewrites a record, so the whole trail is
+  there as long as the file is kept; holding a year and shipping a copy off the host is the
+  operator's duty (`DEPLOYMENT.md` §5), and archiving or rotating the file is a stop-copy-start
+  step that never edits it.
 - Ingestion: protocol negotiation, structural validation, idempotency on `item_id`,
   content-addressed inventory deduplication, finding upsert on `source`+`identifier`, and
   out-of-order patch items ignored in favour of the newest `collected_at`. A batch is

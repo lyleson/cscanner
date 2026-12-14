@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"cscanner/internal/audit"
 	"cscanner/internal/buildinfo"
 	"cscanner/internal/protocol"
 	"cscanner/internal/protocol/v1"
@@ -62,15 +63,24 @@ func plural(n int, unit string) string {
 	return strconv.Itoa(n) + " " + unit + "s"
 }
 
+// consoleAuditLimit is how many audit records the page shows. The trail is read
+// newest first, so the page carries the latest decisions and the API follows any
+// query further back.
+const consoleAuditLimit = 50
+
 // consoleView is what the template renders.
 type consoleView struct {
-	Version    string
-	Now        time.Time
-	Enrollment bool
-	Totals     store.Totals
-	Releases   []v1.ReleaseView
-	Rollouts   []v1.RolloutView
-	Devices    []deviceView
+	Version     string
+	Now         time.Time
+	Enrollment  bool
+	Totals      store.Totals
+	Releases    []v1.ReleaseView
+	Rollouts    []v1.RolloutView
+	Devices     []deviceView
+	Audit       []audit.Event
+	AuditOldest *time.Time
+	AuditOn     bool
+	Retention   string
 }
 
 // handleConsole renders the read-only fleet, release and rollout view.
@@ -84,7 +94,10 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		Releases:   s.releaseViews(),
 		Rollouts:   s.rolloutViews(now),
 		Devices:    s.deviceViews(),
+		AuditOn:    s.audit != nil,
+		Retention:  audit.RetentionPolicy,
 	}
+	view.Audit, view.AuditOldest = s.consoleAudit()
 
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -97,6 +110,25 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	if err := consoleTemplate.Execute(w, view); err != nil {
 		s.log.Error("rendering console", "error", err)
 	}
+}
+
+// consoleAudit reads the newest audit records for the page. A trail that cannot
+// be read is logged and left out rather than failing the page: the fleet view is
+// more useful than an error, and the API reports the problem.
+func (s *Server) consoleAudit() ([]audit.Event, *time.Time) {
+	if s.audit == nil {
+		return nil, nil
+	}
+	result, err := s.audit.Read(audit.Query{Limit: consoleAuditLimit})
+	if err != nil {
+		s.log.Error("reading the audit trail for the console", "error", err)
+		return nil, nil
+	}
+	var oldest *time.Time
+	if at, ok := s.audit.Span(); ok {
+		oldest = &at
+	}
+	return result.Events, oldest
 }
 
 // releaseViews lists the channel decisions in the API shape. The console and
@@ -387,6 +419,37 @@ const consoleHTML = `<!doctype html>
 <p class="empty">No devices have synced yet. Start an agent with <code>--server</code> pointing at this instance.</p>
 {{end}}
 
+<h2>Audit trail</h2>
+{{if not .AuditOn}}
+<p class="empty">The audit trail is off. It is written when operator accounts are configured with <code>-users-file</code>, and the server never edits it.</p>
+{{else if .Audit}}
+<div class="scroll">
+<table class="stack">
+  <thead>
+    <tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Outcome</th><th>Detail</th></tr>
+  </thead>
+  <tbody>
+  {{range .Audit}}
+    <tr>
+      <td class="nowrap" data-label="Time">{{ts .Time}}</td>
+      <td data-label="Actor">
+        {{if .Actor}}<span class="mono">{{.Actor}}</span>{{if .Role}}<br><span class="muted">{{.Role}}</span>{{end}}
+        {{else}}<span class="muted">never authenticated</span>{{end}}
+      </td>
+      <td class="mono" data-label="Action">{{.Action}}</td>
+      <td data-label="Target">{{if .Target}}<span class="mono wrap">{{.Target}}</span>{{else}}<span class="muted">&mdash;</span>{{end}}</td>
+      <td data-label="Outcome"><span class="badge{{if ne .Outcome "allowed"}} warn{{end}}">{{.Outcome}}</span></td>
+      <td data-label="Detail">{{if .Detail}}<span class="wrap">{{.Detail}}</span>{{else}}<span class="muted">&mdash;</span>{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+<p class="muted">The newest {{len .Audit}} records{{if .AuditOldest}}, and the oldest one the server still holds is <span class="nowrap">{{tsp .AuditOldest}}</span>{{end}}. This page is served as <code>GET /api/v1/admin/audit</code> too, which reads further back. Retention: {{.Retention}}.</p>
+{{else}}
+<p class="empty">No audit records yet. A refused sign-in and every administrative decision are appended here, and nothing else.</p>
+{{end}}
+
 <footer>
   Inventory snapshots and patch state are reported by the agents and stored as sent.
   Applicability is the endpoint's own verdict and is never recomputed here.
@@ -399,6 +462,8 @@ const consoleHTML = `<!doctype html>
   Release decisions and rollout progress are shown exactly as the API reports
   them: a plan can only narrow the release its channel already approved, and a
   wave stops offering it when its maintenance window closes.
+  The audit trail is shown as it was written, newest first: the server appends to
+  it and never deletes, truncates or rewrites a record.
 </footer>
 </body>
 </html>
