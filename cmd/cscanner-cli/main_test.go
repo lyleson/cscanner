@@ -389,6 +389,24 @@ func TestAuditSendsEveryFilterAndShowsTheTrail(t *testing.T) {
 	}
 }
 
+// A since with a fraction of a second is sent as written, so the CLI does not
+// widen the window the operator asked for.
+func TestAuditKeepsTheFractionInSince(t *testing.T) {
+	t.Setenv(envPassword, "s3cret")
+	var query url.Values
+	code, _, errOut := cli(t, func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.Query()
+		fmt.Fprint(w, `{"protocol":1,"retention":{"policy":"append only"},"records":[]}`)
+	}, "", "audit", "-since", "2026-06-01T09:00:00.750+08:00")
+
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut)
+	}
+	if got, want := query.Get("since"), "2026-06-01T01:00:00.75Z"; got != want {
+		t.Errorf("query since = %q, want %q in UTC with the fraction kept", got, want)
+	}
+}
+
 // A filter that cannot be sent is refused before the password or the request
 // leaves the machine, and it exits 2 so a script can tell it from a refusal.
 func TestAuditRefusesAFilterItCannotSend(t *testing.T) {

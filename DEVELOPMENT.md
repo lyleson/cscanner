@@ -710,11 +710,12 @@ time, actor and role, action, target, outcome and detail, and the oldest record 
 still holds, the retention rule, a damaged-line count and a truncated scan are printed with
 it, so a shorter trail is never read as the whole one. A limit outside 1 to 1000, a `since`
 that is not RFC3339 and an argument written where a flag belongs are refused with exit 2
-before the request is sent, so the password does not cross the wire for a typo. The command is
+before the request is sent, so the password does not cross the wire for a typo. `-since` is sent in
+UTC with any fraction of a second kept, so the command does not widen the window it was given. The command is
 a read: it changes nothing, either role may use it, and it is not itself a record. The view it
 decodes lives in `internal/protocol/v1` (`AuditView`), shared with the server, so the two cannot
-drift. Covered by `TestAuditSendsEveryFilterAndShowsTheTrail` and
-`TestAuditRefusesAFilterItCannotSend`.
+drift. Covered by `TestAuditSendsEveryFilterAndShowsTheTrail`,
+`TestAuditKeepsTheFractionInSince` and `TestAuditRefusesAFilterItCannotSend`.
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision

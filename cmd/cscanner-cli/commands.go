@@ -528,7 +528,9 @@ func auditCommand(c *apiClient, cfg config, args []string, out io.Writer) error 
 		if err != nil {
 			return err
 		}
-		query.Set("since", at.Format(time.RFC3339))
+		// RFC3339Nano keeps a fraction of a second the operator named, so the
+		// query selects exactly the records asked for.
+		query.Set("since", at.Format(time.RFC3339Nano))
 	}
 	if raw := strings.TrimSpace(*actor); raw != "" {
 		query.Set("actor", raw)
@@ -587,7 +589,7 @@ func auditCommand(c *apiClient, cfg config, args []string, out io.Writer) error 
 		fmt.Fprintf(out, "damaged lines: %d (a line that did not parse; a crash can leave one)\n", resp.Damaged)
 	}
 	if resp.Truncated {
-		fmt.Fprintln(out, "the scan stopped at its size bound before the oldest record; a later -since reads further back")
+		fmt.Fprintln(out, "the scan stopped at its size bound before the oldest record, so this list is only the newest part of the trail; the older records are in the file on the server host")
 	}
 	return nil
 }

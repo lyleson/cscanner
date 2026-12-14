@@ -2,11 +2,11 @@
 // server.
 //
 // It is a thin HTTP client over the same operator API the console reads:
-// release approval, staged rollouts, device groups, revocation, job
-// assignment and the audit trail. It holds no store and no privilege of its own. The account it
-// presents decides what it may do, and the server writes the same audit record
-// it writes for a browser, so the CLI cannot perform anything the API would
-// refuse.
+// release approval, staged rollouts, device groups, revocation, job assignment
+// and the audit trail. It holds no store and no privilege of its own. The
+// account it presents decides what it may do, and the server writes the same
+// audit record it writes for a browser, so the CLI cannot perform anything the
+// API would refuse.
 package main
 
 import (

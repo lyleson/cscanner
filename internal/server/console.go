@@ -464,7 +464,7 @@ const consoleHTML = `<!doctype html>
 </div>
 {{if .AuditDamaged}}<p class="empty">{{plural .AuditDamaged "line"}} did not parse and could not be shown. A crash can leave a torn record, and so can an edit made outside the server; it is counted here rather than hidden.</p>
 {{end}}
-{{if .AuditTruncated}}<p class="empty">The scan stopped at its size bound before it reached the oldest record, so this list is only the newest part of the trail. The API reads further back.</p>
+{{if .AuditTruncated}}<p class="empty">The scan stopped at its size bound before it reached the oldest record, so this list is only the newest part of the trail; the older records are in the file on the server host.</p>
 {{end}}
 <p class="muted">The newest {{len .Audit}} records{{if .AuditOldest}}, and the oldest one the server still holds is <span class="nowrap">{{tsp .AuditOldest}}</span>{{end}}. This page is served as <code>GET /api/v1/admin/audit</code> too, which reads further back. Retention: {{.Retention}}.</p>
 {{else}}
