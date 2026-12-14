@@ -685,7 +685,7 @@ func e2eStart(t *testing.T, name string) {
 // once the service has connected to the SCM, which is the end of START_PENDING,
 // so phase 3 runs it in a goroutine and stops the service while it is pending.
 func e2eStartService(name string) error {
-	h, code := e2eServiceHandle(name, 0x0010) // SERVICE_START
+	h, code := e2eServiceHandle(name, serviceStartAccess)
 	if h == 0 {
 		return fmt.Errorf("opening service %q to start it: Win32 error %d", name, code)
 	}
@@ -768,6 +768,7 @@ const (
 
 	serviceQueryConfig          = 0x0001
 	serviceChangeConfig         = 0x0002
+	serviceStartAccess          = 0x0010
 	serviceConfigFailureActions = 2
 )
 
@@ -791,7 +792,8 @@ type e2eFailureActions struct {
 // the MSI's util:ServiceConfig does.
 func e2eSetFailureActions(t *testing.T, name string, actions []e2eScAction, resetSeconds uint32) {
 	t.Helper()
-	h, code := e2eServiceHandle(name, serviceChangeConfig)
+	// ChangeServiceConfig2 requires SERVICE_START when an action is SC_ACTION_RESTART.
+	h, code := e2eServiceHandle(name, serviceChangeConfig|serviceStartAccess)
 	if h == 0 {
 		t.Fatalf("opening service %s to register its recovery actions: Win32 error %d", name, code)
 	}
