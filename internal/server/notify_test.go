@@ -198,6 +198,82 @@ func TestNotifyReportsASilentDeviceOncePerEpisode(t *testing.T) {
 	}
 }
 
+func TestNotifySkipsARevokedDevice(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	hook := &webhook{}
+	srv := httptest.NewServer(hook)
+	defer srv.Close()
+
+	data := store.NewMemory()
+	if _, _, err := data.Apply(&v1.SyncRequest{
+		Protocol: 1,
+		Agent:    v1.AgentInfo{UUID: "dev-gone", Version: "0.2.0", Channel: "stable"},
+	}, now.Add(-48*time.Hour), nil); err != nil {
+		t.Fatalf("recording the device: %v", err)
+	}
+	if err := data.EnrollDevice(store.Enrollment{
+		DeviceID:  "dev-gone",
+		TokenHash: "token-hash",
+		Agent:     v1.AgentInfo{Platform: "windows", Arch: "amd64", Channel: "stable"},
+		Identity:  store.Identity{Fingerprint: "sha256:abc", Serial: "1", IssuedAt: now.Add(-40 * time.Hour)},
+	}, now.Add(-40*time.Hour)); err != nil {
+		t.Fatalf("enrolling the device: %v", err)
+	}
+	if _, err := data.Revoke("dev-gone", "replaced", now.Add(-time.Hour)); err != nil {
+		t.Fatalf("revoking the device: %v", err)
+	}
+	s := notifyServer(t, data, srv.URL, 24*time.Hour)
+
+	// The device cannot sync again, so its silence is the operator's decision.
+	s.notifyScan(now)
+	if events := hook.received(); len(events) != 0 {
+		t.Errorf("sent %+v, want no report for a revoked device", events)
+	}
+}
+
+func TestNotifyForgetsEventsTheStateNoLongerHolds(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	hook := &webhook{}
+	srv := httptest.NewServer(hook)
+	defer srv.Close()
+
+	data := store.NewMemory()
+	if _, _, err := data.Apply(&v1.SyncRequest{
+		Protocol: 1,
+		Agent:    v1.AgentInfo{UUID: "dev-silent", Version: "0.2.0", Channel: "stable"},
+	}, now.Add(-48*time.Hour), nil); err != nil {
+		t.Fatalf("recording the device: %v", err)
+	}
+	s := notifyServer(t, data, srv.URL, 24*time.Hour)
+
+	s.notifyScan(now)
+	if got := len(hook.received()); got != 1 {
+		t.Fatalf("sent %d events, want the silent device", got)
+	}
+	s.notifier.mu.Lock()
+	remembered := len(s.notifier.sent)
+	s.notifier.mu.Unlock()
+	if remembered != 1 {
+		t.Fatalf("remembered %d events, want the one delivered", remembered)
+	}
+
+	// The device syncs, so the episode is over and the record of it can go: a
+	// silent device must not leave a permanent entry behind.
+	if _, _, err := data.Apply(&v1.SyncRequest{
+		Protocol: 1,
+		Agent:    v1.AgentInfo{UUID: "dev-silent", Version: "0.2.0", Channel: "stable"},
+	}, now.Add(time.Hour), nil); err != nil {
+		t.Fatalf("recording the sync: %v", err)
+	}
+	s.notifyScan(now.Add(2 * time.Hour))
+	s.notifier.mu.Lock()
+	remembered = len(s.notifier.sent)
+	s.notifier.mu.Unlock()
+	if remembered != 0 {
+		t.Errorf("remembered %d events after the episode ended, want none", remembered)
+	}
+}
+
 func TestNotifyDoesNotFollowARedirect(t *testing.T) {
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	var targetHits int

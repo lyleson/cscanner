@@ -174,9 +174,11 @@ docker run -d --name cscanner-server -p 8443:8443 \
   `200` with `"status":"degraded"`, because agents still sync but no device gets a patch
   verdict. Point the load balancer at `/readyz` and the liveness check at `/healthz`. With
   `-notify-url` the server POSTs one JSON event per failed rollout wave update and per device
-  silent for `-notify-silent-after` (24h by default) to a webhook you run. Redirects are not
-  followed, a failed delivery is retried each minute, and the record of what was sent is in
-  memory, so a restart reports an outstanding event once more. The body carries the event name,
+  silent for `-notify-silent-after` (24h by default) to a webhook you run. A device an
+  operator revoked is not reported silent, because its silence is the outcome you chose.
+  Redirects are not followed, a failed delivery is retried each minute, and the record of what
+  was sent is in memory, so a restart reports an outstanding event once more; it is pruned to
+  the events the stored state still holds, so it does not grow. The body carries the event name,
   time, device id and, for a failed wave, the rollout, channel, release, wave number and the
   device's error message.
 

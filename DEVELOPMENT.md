@@ -661,13 +661,16 @@ catalogue is loaded. A store or space failure answers `503`; a missing catalogue
 with `degraded`, because agents still sync but no device gets a patch verdict. With
 `-notify-url` the server POSTs one JSON event per failed rollout wave update, read from the
 progress the API already reports, and per device whose last sync is older than
-`-notify-silent-after` (24h by default); a cancelled rollout is skipped. A delivery that fails
+`-notify-silent-after` (24h by default); a cancelled rollout is skipped, and so is a device an
+operator revoked, whose silence is the result an operator asked for. A delivery that fails
 is retried on the next scan, a redirect is not followed, and a delivered event is remembered in
-memory, so a restart reports an outstanding event once more rather than never. Covered by
+memory, so a restart reports an outstanding event once more rather than never; that record is
+pruned to the events the stored state still holds. Covered by
 `TestReadyReportsStoreSpaceAndCatalogue`, `TestReadyWithACatalogueIsReady`,
 `TestReadyFailsWhenTheDataDirectoryCannotBeWritten`, `TestReadyFailsBelowTheFreeSpaceFloor`,
 `TestReadySkipsTheFilesystemForAnInMemoryStore`, `TestNotifyPostsAFailedWaveOnce`,
 `TestNotifyRetriesAFailedDelivery`, `TestNotifyReportsASilentDeviceOncePerEpisode`,
+`TestNotifySkipsARevokedDevice`, `TestNotifyForgetsEventsTheStateNoLongerHolds`,
 `TestNotifyDoesNotFollowARedirect`, `TestNotifyRefusesABadWebhookURL` and
 `TestNotifyIsOffWithoutAWebhook`. The readiness answer and a live webhook delivery were also
 checked against the built server.

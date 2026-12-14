@@ -159,6 +159,21 @@ func (n *notifier) remember(key string) {
 	n.sent[key] = struct{}{}
 }
 
+// retain forgets every event the stored state no longer holds, so the record of
+// what was delivered stays the size of what is outstanding instead of growing
+// for the life of the process. A forgotten key cannot come back: a cancelled
+// rollout is final, a device's last sync only moves forward, and a failure
+// carries the time it happened.
+func (n *notifier) retain(live map[string]struct{}) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for key := range n.sent {
+		if _, ok := live[key]; !ok {
+			delete(n.sent, key)
+		}
+	}
+}
+
 // startNotifier launches the loop once. It is called when the server starts
 // listening, so tests drive notifyScan directly.
 func (s *Server) startNotifier() {
@@ -199,7 +214,12 @@ func (s *Server) notifyScan(now time.Time) {
 	if s.notifier == nil {
 		return
 	}
-	for _, ev := range s.notifyEvents(now) {
+	events := s.notifyEvents(now)
+	live := make(map[string]struct{}, len(events))
+	for _, ev := range events {
+		live[ev.key()] = struct{}{}
+	}
+	for _, ev := range events {
 		key := ev.key()
 		if s.notifier.alreadySent(key) {
 			continue
@@ -213,6 +233,7 @@ func (s *Server) notifyScan(now time.Time) {
 		s.log.Info("notification sent",
 			"event", ev.Event, "device_id", ev.DeviceID, "rollout", ev.Rollout, "wave", ev.Wave)
 	}
+	s.notifier.retain(live)
 }
 
 // notifyEvents reads the events the stored state holds now: a failed update
@@ -256,6 +277,11 @@ func (s *Server) notifyEvents(now time.Time) []notification {
 	devices := s.data.Devices()
 	sort.Slice(devices, func(i, j int) bool { return devices[i].UUID < devices[j].UUID })
 	for _, device := range devices {
+		if device.Identity != nil && device.Identity.Revoked {
+			// A revoked device cannot sync again, so its silence is the outcome
+			// an operator chose, not a fault to report.
+			continue
+		}
 		if device.LastSeen.IsZero() || now.Sub(device.LastSeen) < s.notifier.silentAfter {
 			continue
 		}
