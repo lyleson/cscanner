@@ -494,10 +494,11 @@ document in the same change as the code.
 
 ## 10. Roadmap and current status
 
-This is the working instruction for continuing the project: take the first unfinished
-increment, finish it end to end (code, tests, docs in the same change), keep
-[`ARCHITECTURE.md`](ARCHITECTURE.md) §4.4 and [`README.md`](README.md) §5 truthful about what
-runs, then stop. Do not start a later increment in the same change.
+Continue through related increments of the active milestone in one session. Keep each
+checkpoint buildable and recoverable, run relevant tests, and commit code, tests and
+documentation together. Record blockers and unverified scenarios, then continue independent
+work. Preserve security review, compatibility, licensing and release approval requirements.
+Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 
 | # | Increment | Status |
 | --- | --- | --- |

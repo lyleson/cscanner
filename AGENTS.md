@@ -85,6 +85,11 @@ These are mandatory and must survive future conversations, refactors and agents:
 - Preserve existing dependencies and configuration; do not upgrade or replace them
   incidentally.
 
+Continue through related increments of the active milestone in one session. Keep each
+checkpoint buildable and recoverable, run relevant tests, and commit code, tests and
+documentation together. Record blockers and unverified scenarios, then continue independent
+work. Preserve security review, compatibility, licensing and release approval requirements.
+
 ## 5. Escalation
 
 Ask the project owner when a request would: weaken a §2 decision; change signing or key
