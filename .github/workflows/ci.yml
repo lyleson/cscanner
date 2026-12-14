@@ -138,6 +138,16 @@ jobs:
           dpkg-deb -x "$deb" "$RUNNER_TEMP/deb"
           test -x "$RUNNER_TEMP/deb/usr/libexec/cscanner/cscanner-agent"
           test "$(stat -c %a "$RUNNER_TEMP/deb/etc/cscanner/agent.conf")" = 600
+      - name: Enroll DEB agent and verify fleet after server restart
+        run: bash scripts/test-linux-enrollment.sh "$RUNNER_TEMP/deb/usr/libexec/cscanner/cscanner-agent"
+
+  rpm:
+    name: Fedora RPM
+    runs-on: ubuntu-latest
+    env:
+      VERSION: "0.0.1"
+    steps:
+      - uses: actions/checkout@v4
       - name: Build RPM with Fedora systemd macros
         run: |
           mkdir "$RUNNER_TEMP/rpm-src"
@@ -152,9 +162,6 @@ jobs:
             rpm -qp --scripts "$1" > /tmp/scriptlets
             if grep -F "%systemd_" /tmp/scriptlets; then exit 1; fi
           '
-
-      - name: Enroll DEB agent and verify fleet after server restart
-        run: bash scripts/test-linux-enrollment.sh "$RUNNER_TEMP/deb/usr/libexec/cscanner/cscanner-agent"
 
   server-image:
     name: Server image smoke test

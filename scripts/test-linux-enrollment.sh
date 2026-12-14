@@ -34,7 +34,14 @@ check_fleet() {
     curl -fsS --cacert cert.pem --netrc-file netrc "$url/api/v1/devices" >fleet.json
     jq -e '(.devices | length) == 1 and (.devices | tostring | contains("catalogue_gap"))' fleet.json
     curl -fsS --cacert cert.pem --netrc-file netrc "$url/" >console.html
-    grep -qF "$(hostname)" console.html
+    local uuid
+    uuid=$(jq -er '.devices[0].uuid | select(length > 0)' fleet.json)
+    grep -qF "$uuid" console.html
+    if [[ -f enrolled ]]; then
+        test "$uuid" = "$(cat enrolled)"
+    else
+        printf '%s' "$uuid" >enrolled
+    fi
 }
 start_server
 test "$(curl -sS --cacert cert.pem -o /dev/null -w '%{http_code}' "$url/api/v1/devices")" = 401
