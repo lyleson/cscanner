@@ -443,8 +443,9 @@ curl -u alice: "$SERVER/api/v1/admin/audit?since=2026-12-01T00:00:00Z&action=rel
 Reading the trail is not itself a record: the trail holds decisions, and a page view is not
 one. The retention rule is stated in `SECURITY.md` §3.4: the server appends and never deletes,
 truncates or rewrites a record, so keep a year of it and ship a copy off the host. The size of
-`audit/audit.jsonl` is the one thing to watch, and `damaged` above zero means the file was
-changed by something other than this server.
+`audit/audit.jsonl` is the one thing to watch. A `damaged` count above zero means that many
+lines could not be parsed: a torn write after a crash leaves one, and so does an edit made
+outside this server. The count is reported, never hidden.
 
 ## 9. Uninstall
 

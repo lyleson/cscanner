@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +153,48 @@ func TestConsoleShowsTheAuditTrail(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("the console does not show %q", want)
 		}
+	}
+}
+
+// The console reports a line it could not parse instead of showing a shorter
+// trail as if it were the whole one, and the API counts the same line.
+func TestConsoleReportsADamagedAuditLine(t *testing.T) {
+	srv, s, path := newOperatorServerWith(t)
+	seedAudit(t, s, time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC))
+
+	// A torn last line, which a crash can leave behind.
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatalf("opening the trail to leave a torn line: %v", err)
+	}
+	if _, err := f.WriteString("{\"time\":\"2026-12-11T09:05:00Z\",\"act\n"); err != nil {
+		t.Fatalf("writing the torn line: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("closing the trail: %v", err)
+	}
+
+	resp, body := getWith(t, srv, "/", viewerAuth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("console status = %d, want 200", resp.StatusCode)
+	}
+	if page := string(body); !strings.Contains(page, "1 line did not parse") {
+		t.Error("the console does not report the line that did not parse")
+	}
+
+	resp, body = getWith(t, srv, v1.PathAudit, viewerAuth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("audit status = %d, want 200; body: %s", resp.StatusCode, body)
+	}
+	var view auditView
+	if err := json.Unmarshal(body, &view); err != nil {
+		t.Fatalf("decoding the view: %v; body: %s", err, body)
+	}
+	if view.Damaged != 1 {
+		t.Errorf("damaged = %d, want the one torn line", view.Damaged)
+	}
+	if len(view.Records) != 2 {
+		t.Errorf("records = %d, want the two intact ones", len(view.Records))
 	}
 }
 

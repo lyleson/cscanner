@@ -102,7 +102,10 @@ console's **Audit trail** section by either role and by nothing else, so the ans
 answers row 6 is itself behind an operator account; it carries the account, the remote address
 and the action, never a password. The server never deletes a record, so the trail cannot be
 shortened through the API, and the size of the file is bounded by the operator's own retention
-policy (`DEPLOYMENT.md` §5). The read routes are GET-only and no session cookie exists, so
+policy (`DEPLOYMENT.md` §5). One read scans at most 64 MiB and holds the trail's write lock
+while it does, so either role can delay an audited action by at most one scan; that cost is
+the price of never reading a half-written record, and it is stated rather than left out. The
+read routes are GET-only and no session cookie exists, so
 there is no cookie to steal (row 1) and no mutating request to forge (row 2); a token in a URL
 or cookie is not part of the design. The hashing work one request can cause is bounded: one
 verification runs at a time process-wide, a request waits at most two seconds before `503

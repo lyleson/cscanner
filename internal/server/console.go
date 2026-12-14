@@ -80,7 +80,11 @@ type consoleView struct {
 	Audit       []audit.Event
 	AuditOldest *time.Time
 	AuditOn     bool
-	Retention   string
+	// AuditDamaged and AuditTruncated are what the read could not show, so the
+	// page does not pass a shorter list off as the whole trail.
+	AuditDamaged   int
+	AuditTruncated bool
+	Retention      string
 }
 
 // handleConsole renders the read-only fleet, release and rollout view.
@@ -97,7 +101,11 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		AuditOn:    s.audit != nil,
 		Retention:  audit.RetentionPolicy,
 	}
-	view.Audit, view.AuditOldest = s.consoleAudit()
+	auditPart := s.consoleAudit()
+	view.Audit = auditPart.Events
+	view.AuditOldest = auditPart.Oldest
+	view.AuditDamaged = auditPart.Damaged
+	view.AuditTruncated = auditPart.Truncated
 
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -112,23 +120,32 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// consoleAuditView is the newest records for the page, with what the read could
+// not show: a line that did not parse and a scan that stopped at its size bound.
+type consoleAuditView struct {
+	Events    []audit.Event
+	Oldest    *time.Time
+	Damaged   int
+	Truncated bool
+}
+
 // consoleAudit reads the newest audit records for the page. A trail that cannot
 // be read is logged and left out rather than failing the page: the fleet view is
 // more useful than an error, and the API reports the problem.
-func (s *Server) consoleAudit() ([]audit.Event, *time.Time) {
+func (s *Server) consoleAudit() consoleAuditView {
 	if s.audit == nil {
-		return nil, nil
+		return consoleAuditView{}
 	}
 	result, err := s.audit.Read(audit.Query{Limit: consoleAuditLimit})
 	if err != nil {
 		s.log.Error("reading the audit trail for the console", "error", err)
-		return nil, nil
+		return consoleAuditView{}
 	}
-	var oldest *time.Time
+	out := consoleAuditView{Events: result.Events, Damaged: result.Damaged, Truncated: result.Truncated}
 	if at, ok := s.audit.Span(); ok {
-		oldest = &at
+		out.Oldest = &at
 	}
-	return result.Events, oldest
+	return out
 }
 
 // releaseViews lists the channel decisions in the API shape. The console and
@@ -445,6 +462,10 @@ const consoleHTML = `<!doctype html>
   </tbody>
 </table>
 </div>
+{{if .AuditDamaged}}<p class="empty">{{plural .AuditDamaged "line"}} did not parse and could not be shown. A crash can leave a torn record, and so can an edit made outside the server; it is counted here rather than hidden.</p>
+{{end}}
+{{if .AuditTruncated}}<p class="empty">The scan stopped at its size bound before it reached the oldest record, so this list is only the newest part of the trail. The API reads further back.</p>
+{{end}}
 <p class="muted">The newest {{len .Audit}} records{{if .AuditOldest}}, and the oldest one the server still holds is <span class="nowrap">{{tsp .AuditOldest}}</span>{{end}}. This page is served as <code>GET /api/v1/admin/audit</code> too, which reads further back. Retention: {{.Retention}}.</p>
 {{else}}
 <p class="empty">No audit records yet. A refused sign-in and every administrative decision are appended here, and nothing else.</p>
