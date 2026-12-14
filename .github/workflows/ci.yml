@@ -42,10 +42,11 @@ jobs:
       # DEVELOPMENT.md section 7 asks for where it applies.
       - name: Test with the race detector
         run: go test -race ./...
-      # Pinned to the last govulncheck release whose go directive (1.22) this module's
-      # toolchain satisfies, so the step does not depend on a floating version.
+      # Pinned so the step does not depend on a floating version. Not v1.1.4: that
+      # release embeds golang.org/x/tools v0.29.0, whose SSA builder panics on Go 1.27
+      # code ("panic: unexpected expr: *ast.KeyValueExpr") instead of scanning it.
       - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
       # Exits non-zero when this code calls a known vulnerability, which fails the job.
       - name: Check for known vulnerabilities
         run: '"$(go env GOPATH)/bin/govulncheck" ./...'

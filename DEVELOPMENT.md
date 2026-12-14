@@ -469,7 +469,8 @@ reproducible-build step: it writes the per-product binaries and `SHA256SUMS` und
 `.github/workflows/ci.yml` runs that step, with the tests, on every push and pull request;
 it does not tag, package or publish. The workflow builds with one pinned patched Go release
 (`GO_VERSION`, 1.27.5 at the time of writing), not with `go.mod`'s 1.22 language minimum: build
-the release with a patched toolchain. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
+the release with a patched toolchain. The Linux job also scans it with `govulncheck` v1.11.0,
+so a called advisory in the toolchain or a dependency fails the build. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
 and [`UPGRADE.md`](UPGRADE.md) §3.
 
 Versioning: SemVer per product. Pre-1.0, minor bumps may change behaviour; protocol and schema
@@ -725,9 +726,11 @@ drift. Covered by `TestAuditSendsEveryFilterAndShowsTheTrail`,
 
 Increment 27 hardened the workflow that guards those increments, so a release carries less
 risk. The Linux job now runs `go test -race ./...` — the race detector needs cgo and gcc, which
-the runner has — and a second step scans the module with `govulncheck`, pinned to `v1.1.4`, the
-last release whose `go` directive (1.22) this module's toolchain satisfies; the step fails the
-job when this code calls a known vulnerability, as it should. A new Windows job builds, vets and
+the runner has — and a second step scans the module with `govulncheck`, pinned to `v1.11.0`; the
+step fails the job when this code calls a known vulnerability, as it should. The pin is not
+`v1.1.4`: that release embeds `golang.org/x/tools` v0.29.0, whose SSA builder panics on Go 1.27
+code (`panic: unexpected expr: *ast.KeyValueExpr`) instead of scanning it, which the first run of
+this job proved. `v1.11.0` scans the 1.27.5 toolchain the other jobs use. A new Windows job builds, vets and
 tests on `windows-latest`, so the Windows-only files (the service dispatch, the SCM restart helper
 and the Windows readiness code) compile and pass on the platform they ship to; it does not run
 `-race`, which needs a separate gcc toolchain there, and the service end-to-end harness stays
@@ -738,8 +741,10 @@ tests, the scan and the release build now share one patched toolchain, and the s
 binaries the release job builds. `go 1.22` in `go.mod` still makes the compiler enforce the 1.22
 language version. The job still tags, packages, signs and publishes nothing, so §10's blockers are
 as they were. Checked by running the same commands on the development host: `go build ./...`,
-`go vet ./...`, `go test ./...`, and `govulncheck` both ways — 54 advisories under 1.22.12
-(exit 3) and none under 1.27.5 (exit 0).
+`go vet ./...`, `go test ./...`, and `govulncheck` with three toolchains — 54 advisories under
+1.22.12 (exit 3), none under 1.27.5 with `v1.1.4` or `v1.11.0` (exit 0), the last for both
+`GOOS=windows` and `GOOS=linux` — plus one hosted run of the workflow, which found the `v1.1.4`
+panic in the Linux job's scan step and passed every other step.
 
 Increment 11 is done: the server publishes a signed policy revision (`-policy <file>`, revision
 must increase), enrollment pins the policy public key, and the agent verifies each revision
