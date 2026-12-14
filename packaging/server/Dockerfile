@@ -18,7 +18,11 @@
 # network only.
 # syntax=docker/dockerfile:1
 
-FROM golang:1.22-bookworm AS build
+# Build with the patched Go release the workflow pins (.github/workflows/ci.yml GO_VERSION), so the
+# image's standard library is the one govulncheck cleared and the one the tested binaries use.
+# go.mod keeps `go 1.22` as the language minimum; that is a language version, not a toolchain to
+# build a shipped image with — 1.22.12's standard library carries 54 advisories against this code.
+FROM golang:1.27.5-bookworm AS build
 WORKDIR /src
 COPY go.mod ./
 COPY cmd/ ./cmd/

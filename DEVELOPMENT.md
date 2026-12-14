@@ -470,7 +470,10 @@ reproducible-build step: it writes the per-product binaries and `SHA256SUMS` und
 it does not tag, package or publish. The workflow builds with one pinned patched Go release
 (`GO_VERSION`, 1.27.5 at the time of writing), not with `go.mod`'s 1.22 language minimum: build
 the release with a patched toolchain. The Linux job also scans it with `govulncheck` v1.11.0,
-so a called advisory in the toolchain or a dependency fails the build. Because that pin leaves
+so a called advisory in the toolchain or a dependency fails the build.
+`packaging/server/Dockerfile` builds the server image on the same release
+(`golang:1.27.5-bookworm`), so the container carries the patched standard library too, and
+`scripts/check-packaging.sh` fails if the base image is not that one. Because that pin leaves
 `go.mod`'s minimum unbuilt, a fourth job reads `go-version-file: go.mod` and builds, vets and
 tests with the 1.22 toolchain, so the pin cannot hide a minimum-toolchain break. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
 and [`UPGRADE.md`](UPGRADE.md) §3.

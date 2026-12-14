@@ -70,6 +70,7 @@ has "$root/packaging/windows/build-msi.ps1" "WixToolset.Util.wixext/5.0.2" "MSI 
 echo
 echo "server image: static binary, non-root, enrollment flags on by default"
 dockerfile="$root/packaging/server/Dockerfile"
+has "$dockerfile" "FROM golang:1.27.5-bookworm AS build" "server image builds on the patched toolchain the workflow pins"
 has "$dockerfile" "CGO_ENABLED=0" "server is built static"
 has "$dockerfile" "gcr.io/distroless/static-debian12:nonroot" "runtime image is distroless non-root"
 has "$dockerfile" 'CMD ["-addr", "0.0.0.0:8443"' "image binds its container address"

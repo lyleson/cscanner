@@ -129,7 +129,8 @@ product is tagged, its entries move under that version.
 
 - Windows MSI, Linux `.deb` and `.rpm`, and a distroless server container image, each
   installing the supervisor retry policy the rollback depends on and carrying the MIT licence
-  notice.
+  notice. The image builds on the patched Go release the workflow pins, not on a 1.22 toolchain,
+  whose standard library has advisories against this code.
 
 ### Build
 
