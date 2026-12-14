@@ -205,7 +205,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f packaging/server/Dockerfile --build-arg VERSION=0.0.1 -t cscanner-server:lab .
-      - run: docker run --rm --network none cscanner-server:lab -help
+      - name: Verify loopback HTTPS health inside the isolated image network
+        run: |
+          set -euo pipefail
+          lab=$(mktemp -d)
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -addext subjectAltName=IP:127.0.0.1 -keyout "$lab/key.pem" -out "$lab/cert.pem"
+          cp "$lab/cert.pem" "$RUNNER_TEMP/probe.pem"
+          sudo chown -R 65532:65532 "$lab"
+          id=$(docker run --network none -d -v "$lab:/tls:ro" cscanner-server:lab \
+            -addr 127.0.0.1:8443 -data-dir /data -tls-cert /tls/cert.pem -tls-key /tls/key.pem)
+          trap 'docker logs "$id"; docker rm -fv "$id"' EXIT
+          docker run --rm --network "container:$id" -v "$RUNNER_TEMP/probe.pem:/probe.pem:ro" \
+            curlimages/curl:8.12.1 -fsS --retry 4 --retry-connrefused --cacert /probe.pem https://127.0.0.1:8443/healthz
 
   windows-msi:
     name: Unsigned lab MSI

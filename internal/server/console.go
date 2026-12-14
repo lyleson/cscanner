@@ -331,7 +331,8 @@ const consoleHTML = `<!doctype html>
   <div class="card"><b>{{.Totals.PendingReboot}}</b><span>pending reboot</span></div>
 </div>
 
-<h2 id="releases">Releases</h2>
+<section id="releases">
+<h2>Releases</h2>
 {{if .Releases}}
 <div class="scroll">
 <table class="stack">
@@ -356,7 +357,10 @@ const consoleHTML = `<!doctype html>
 <p class="empty">No release decisions yet. An operator approves one release per channel and its exact package hash before any agent will install it.</p>
 {{end}}
 
-<h2 id="rollouts">Rollouts</h2>
+</section>
+
+<section id="rollouts">
+<h2>Rollouts</h2>
 {{if .Rollouts}}
 <div class="scroll">
 <table class="stack">
@@ -412,7 +416,10 @@ const consoleHTML = `<!doctype html>
 <p class="empty">No rollouts have been planned. An approved release is offered to the whole channel until an operator narrows it with a staged plan.</p>
 {{end}}
 
-<h2 id="devices">Devices</h2>
+</section>
+
+<section id="devices">
+<h2>Devices</h2>
 <nav aria-label="Filter devices">
   <a href="/#devices"{{if eq .FleetFilter ""}} aria-current="page"{{end}}>All devices</a>
   <a href="/?fleet=incomplete#devices"{{if eq .FleetFilter "incomplete"}} aria-current="page"{{end}}>Incomplete assessments</a>
@@ -496,7 +503,10 @@ const consoleHTML = `<!doctype html>
 <p class="empty">No devices have synced yet. Start an agent with <code>--server</code> pointing at this instance.</p>
 {{end}}
 
-<h2 id="audit">Audit trail</h2>
+</section>
+
+<section id="audit">
+<h2>Audit trail</h2>
 {{if not .AuditOn}}
 <p class="empty">The audit trail is off. It is written when operator accounts are configured with <code>-users-file</code>, and the server never edits it.</p>
 {{else if .Audit}}
@@ -530,6 +540,8 @@ const consoleHTML = `<!doctype html>
 {{else}}
 <p class="empty">No audit records yet. A refused sign-in and every administrative decision are appended here, and nothing else.</p>
 {{end}}
+
+</section>
 
 <footer>
   Inventory snapshots and patch state are reported by the agents and stored as sent.
