@@ -1,14 +1,14 @@
 # Continuous integration: the tests and the reproducible release build, so neither
 # depends on one developer machine (DEVELOPMENT.md section 4 and 8).
 #
-# This builds and discards. It does not tag a product, build a package, sign anything
+# This builds and discards. It does not tag a product, sign anything
 # or publish an artifact: DEVELOPMENT.md section 10 keeps those as manual steps behind
 # the release blockers. The version is deliberately not a release version.
 name: CI
 
 on:
   push:
-    branches: [master, main]
+    branches: [master, main, codex-product-development]
   pull_request:
 
 permissions:
@@ -117,3 +117,63 @@ jobs:
             echo "verifying $dir"
             (cd "$dir" && sha256sum -c --strict SHA256SUMS)
           done
+
+  linux-packages:
+    name: Linux lab packages
+    runs-on: ubuntu-latest
+    env:
+      VERSION: "0.0.1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Build and inspect DEB
+        run: |
+          bash packaging/linux/build-deb.sh
+          deb=dist/cscanner-agent_0.0.1_amd64.deb
+          test "$(dpkg-deb -f "$deb" Version)" = "$VERSION"
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/deb"
+          test -x "$RUNNER_TEMP/deb/usr/libexec/cscanner/cscanner-agent"
+          test "$(stat -c %a "$RUNNER_TEMP/deb/etc/cscanner/agent.conf")" = 600
+      - name: Build RPM with Fedora systemd macros
+        run: |
+          docker run --rm -e VERSION -v "$PWD:/src" -w /src fedora:latest bash -ec '
+            dnf install -y rpm-build systemd-rpm-macros golang
+            bash packaging/linux/build-rpm.sh
+            set -- dist/*.rpm
+            test "$#" = 1
+            test "$(rpm -qp --queryformat "%{VERSION}" "$1")" = "$VERSION"
+            rpm -qlp "$1" | grep -Fx /usr/libexec/cscanner/cscanner-agent
+            rpm -qp --scripts "$1" > /tmp/scriptlets
+            if grep -F "%systemd_" /tmp/scriptlets; then exit 1; fi
+          '
+
+  server-image:
+    name: Server image smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f packaging/server/Dockerfile --build-arg VERSION=0.0.1 -t cscanner-server:lab .
+      - run: docker run --rm --network none cscanner-server:lab -help
+
+  windows-msi:
+    name: Unsigned lab MSI
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: dotnet tool install --global wix --version 5.0.2
+      - name: Build and extract without registering a service
+        shell: pwsh
+        run: |
+          ./packaging/windows/build-msi.ps1 -Version 0.0.1
+          $msi = Resolve-Path dist/cscanner-agent-0.0.1-x64.msi
+          Get-FileHash $msi
+          wix msi decompile -x "$env:RUNNER_TEMP/payload" -o "$env:RUNNER_TEMP/package.wxs" $msi
+          if ($LASTEXITCODE -ne 0) { throw "MSI extraction failed" }
+          if (!(Select-String -Quiet -SimpleMatch 'cscanner-agent.exe' "$env:RUNNER_TEMP/package.wxs")) {
+            throw "Agent missing from MSI"
+          }
