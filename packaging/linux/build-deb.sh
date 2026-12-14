@@ -53,6 +53,8 @@ install -D -m 0644 "$root/LICENSE" "$stage/usr/share/doc/cscanner-agent/copyrigh
 
 sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$arch/" \
     "$root/packaging/linux/deb/control" >"$stage/DEBIAN/control"
+# Let dpkg retain operator edits on upgrade and remove the config only on purge.
+printf '%s\n' /etc/cscanner/agent.conf >"$stage/DEBIAN/conffiles"
 for script in postinst prerm postrm; do
     install -m 0755 "$root/packaging/linux/deb/$script" "$stage/DEBIAN/$script"
 done

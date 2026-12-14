@@ -141,6 +141,29 @@ jobs:
       - name: Enroll DEB agent and verify fleet after server restart
         run: bash scripts/test-linux-enrollment.sh "$RUNNER_TEMP/deb/usr/libexec/cscanner/cscanner-agent"
 
+      - name: Install, upgrade, remove and purge on Debian
+        run: |
+          VERSION=0.0.2 bash packaging/linux/build-deb.sh
+          docker run --rm -v "$PWD/dist:/packages:ro" debian:bookworm-slim bash -ec '
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd
+            dpkg -i /packages/cscanner-agent_0.0.1_amd64.deb
+            test -x /usr/libexec/cscanner/cscanner-agent
+            echo "# lab edit" >> /etc/cscanner/agent.conf
+            install -d -m 0700 /var/lib/cscanner-agent
+            echo retained > /var/lib/cscanner-agent/marker
+            dpkg -i /packages/cscanner-agent_0.0.2_amd64.deb
+            test "$(dpkg-query -W -f="\${Version}" cscanner-agent)" = 0.0.2
+            grep -Fx "# lab edit" /etc/cscanner/agent.conf
+            test "$(stat -c %a /etc/cscanner/agent.conf)" = 600
+            dpkg -r cscanner-agent
+            test ! -e /usr/libexec/cscanner/cscanner-agent
+            grep -Fx "# lab edit" /etc/cscanner/agent.conf
+            dpkg --purge cscanner-agent
+            test ! -e /etc/cscanner/agent.conf
+            grep -Fx retained /var/lib/cscanner-agent/marker
+          '
+
   rpm:
     name: Fedora RPM
     runs-on: ubuntu-latest
@@ -161,6 +184,18 @@ jobs:
             rpm -qlp "$1" | grep -Fx /usr/libexec/cscanner/cscanner-agent
             rpm -qp --scripts "$1" > /tmp/scriptlets
             if grep -F "%systemd_" /tmp/scriptlets; then exit 1; fi
+            dnf install -y "$1"
+            test -x /usr/libexec/cscanner/cscanner-agent
+            echo "# lab edit" >> /etc/cscanner/agent.conf
+            install -d -m 0700 /var/lib/cscanner-agent
+            echo retained > /var/lib/cscanner-agent/marker
+            VERSION=0.0.2 bash packaging/linux/build-rpm.sh
+            rpm -U dist/cscanner-agent-0.0.2-*.rpm
+            grep -Fx "# lab edit" /etc/cscanner/agent.conf
+            test "$(stat -c %a /etc/cscanner/agent.conf)" = 600
+            rpm -e cscanner-agent
+            test ! -e /usr/libexec/cscanner/cscanner-agent
+            grep -Fx retained /var/lib/cscanner-agent/marker
           '
 
   server-image:
