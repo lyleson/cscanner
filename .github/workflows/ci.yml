@@ -279,3 +279,26 @@ jobs:
             throw "Uninstall left the agent or service behind"
           }
           if ((Get-Content $marker) -ne 'retained') { throw "Uninstall discarded state" }
+
+  service-recovery:
+    name: Service recovery (${{ matrix.os }})
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex-product-development'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Exercise a disposable systemd unit
+        if: runner.os == 'Linux'
+        run: sudo GO_EXE="$(command -v go)" bash scripts/linux-service-e2e.sh
+      - name: Exercise a disposable Windows service
+        if: runner.os == 'Windows'
+        run: ./scripts/windows-service-e2e.ps1

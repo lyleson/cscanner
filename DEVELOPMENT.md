@@ -71,6 +71,14 @@ state before that lands.
 
 ## 4. Build and test
 
+Pushes to `codex-product-development` also exercise the service recovery harnesses
+on disposable hosted Windows and Linux runners. These jobs register temporary services
+and run separately from the standard Go tests. Package checks build unsigned lab
+versions, exercise MSI installation and removal, upgrade and remove DEB and RPM
+packages in containers, and probe the isolated server image over HTTPS. Linux
+enrollment, queue recovery and backup restore use the extracted DEB agent and a
+loopback server. CI discards the packages and does not publish releases.
+
 ```bash
 go build ./...
 go vet ./...
