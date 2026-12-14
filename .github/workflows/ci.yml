@@ -140,7 +140,9 @@ jobs:
           test "$(stat -c %a "$RUNNER_TEMP/deb/etc/cscanner/agent.conf")" = 600
       - name: Build RPM with Fedora systemd macros
         run: |
-          docker run --rm -e VERSION -v "$PWD:/src" -w /src fedora:latest bash -ec '
+          mkdir "$RUNNER_TEMP/rpm-src"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/rpm-src"
+          docker run --rm -e VERSION -v "$RUNNER_TEMP/rpm-src:/src" -w /src fedora:latest bash -ec '
             dnf install -y rpm-build systemd-rpm-macros golang
             bash packaging/linux/build-rpm.sh
             set -- dist/*.rpm
@@ -150,6 +152,9 @@ jobs:
             rpm -qp --scripts "$1" > /tmp/scriptlets
             if grep -F "%systemd_" /tmp/scriptlets; then exit 1; fi
           '
+
+      - name: Enroll DEB agent and verify fleet after server restart
+        run: bash scripts/test-linux-enrollment.sh "$RUNNER_TEMP/deb/usr/libexec/cscanner/cscanner-agent"
 
   server-image:
     name: Server image smoke test
