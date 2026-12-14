@@ -73,7 +73,9 @@ func newEnrolledServerWith(t *testing.T) (*httptest.Server, *store.Store, *enrol
 		t.Fatalf("encoding the policy public key: %v", err)
 	}
 	auditLog, auditPath := testAuditLog(t)
+	data := store.NewMemory()
 	s, err := New(Config{
+		Data:            data,
 		Addr:            "127.0.0.1:0",
 		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		TLSCertFile:     certFile,
@@ -104,7 +106,7 @@ func newEnrolledServerWith(t *testing.T) (*httptest.Server, *store.Store, *enrol
 	}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	return srv, s.data, authority, signingKey, auditPath
+	return srv, data, authority, signingKey, auditPath
 }
 
 // keyPEM encodes the agent's private key as the credential file holds it.
