@@ -470,7 +470,9 @@ reproducible-build step: it writes the per-product binaries and `SHA256SUMS` und
 it does not tag, package or publish. The workflow builds with one pinned patched Go release
 (`GO_VERSION`, 1.27.5 at the time of writing), not with `go.mod`'s 1.22 language minimum: build
 the release with a patched toolchain. The Linux job also scans it with `govulncheck` v1.11.0,
-so a called advisory in the toolchain or a dependency fails the build. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
+so a called advisory in the toolchain or a dependency fails the build. Because that pin leaves
+`go.mod`'s minimum unbuilt, a fourth job reads `go-version-file: go.mod` and builds, vets and
+tests with the 1.22 toolchain, so the pin cannot hide a minimum-toolchain break. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
 and [`UPGRADE.md`](UPGRADE.md) §3.
 
 Versioning: SemVer per product. Pre-1.0, minor bumps may change behaviour; protocol and schema
@@ -517,7 +519,7 @@ runs, then stop. Do not start a later increment in the same change.
 | 24 | Readiness (`/readyz`: store writability, free space, catalogue) and one webhook for a failed rollout wave or a silent device | done |
 | 25 | Read-only audit view over the API and the console, with the retention rule stated in the answer and the documents | done |
 | 26 | Operator CLI `audit` command: the API's filters and retention facts in a terminal table | done |
-| 27 | CI hardening: `-race` tests, a `govulncheck` scan and a Windows build-and-test job, all on the patched toolchain the release build uses | done |
+| 27 | CI hardening: `-race` tests, a `govulncheck` scan and a Windows build-and-test job on the patched toolchain the release build uses, plus a job that builds and tests with `go.mod`'s minimum toolchain | done |
 
 ### Release blockers
 
@@ -536,7 +538,11 @@ longer depends on one machine, and a repeat build of the same version was checke
 identical `SHA256SUMS` on the development host. Since increment 27 the Linux job also runs
 `go test -race ./...` and `govulncheck`, and a Windows job builds and tests, all on one pinned
 patched toolchain rather than on `go.mod`'s 1.22 language minimum, because `govulncheck` reports
-54 standard-library advisories against this code when it is built with 1.22.12. That job still
+54 standard-library advisories against this code when it is built with 1.22.12. That pin would
+otherwise stop anyone noticing a break at the minimum, so a fourth job installs Go from
+`go-version-file: go.mod` — the lowest version the module claims to support — and builds, vets and
+tests with it; it runs no scan, since the minimum toolchain's own standard library has advisories
+the code cannot fix without leaving the minimum. That job still
 builds version `0.0.0-ci.N` and publishes nothing: no product is tagged, it builds no package and
 signs nothing, so §8's release procedure still has no release to name. |
 | 5 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
@@ -730,7 +736,9 @@ the runner has — and a second step scans the module with `govulncheck`, pinned
 step fails the job when this code calls a known vulnerability, as it should. The pin is not
 `v1.1.4`: that release embeds `golang.org/x/tools` v0.29.0, whose SSA builder panics on Go 1.27
 code (`panic: unexpected expr: *ast.KeyValueExpr`) instead of scanning it, which the first run of
-this job proved. `v1.11.0` scans the 1.27.5 toolchain the other jobs use. A new Windows job builds, vets and
+this job proved. `v1.11.0` scans the 1.27.5 toolchain the other jobs use. The 1.22.12 job was checked the same
+way on this host: `go build ./...`, `go vet ./...` and `go test ./...` all pass with
+`GOTOOLCHAIN=go1.22.12`, so the new job has a passing baseline to hold. A new Windows job builds, vets and
 tests on `windows-latest`, so the Windows-only files (the service dispatch, the SCM restart helper
 and the Windows readiness code) compile and pass on the platform they ship to; it does not run
 `-race`, which needs a separate gcc toolchain there, and the service end-to-end harness stays

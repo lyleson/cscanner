@@ -71,6 +71,29 @@ jobs:
       - name: Test
         run: go test ./...
 
+  test-minimum:
+    name: Test (minimum Go from go.mod)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Deliberately go-version-file, not the GO_VERSION above: this job holds the
+      # workflow to the language minimum in go.mod, so raising the pin used by the
+      # other jobs cannot quietly drop support for the minimum toolchain.
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      # No govulncheck here on purpose: the scan belongs to the patched toolchain
+      # that builds the release, and the minimum toolchain's own standard library
+      # has advisories this code cannot fix without leaving the minimum.
+
   release-build:
     name: Release build (not published)
     runs-on: ubuntu-latest
