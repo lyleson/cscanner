@@ -465,3 +465,250 @@ outside this server. The count is reported, never hidden.
    longer exists.
 3. Stop the server (`docker stop cscanner-server`); export an audit archive.
 4. Delete the database and the `data_dir` volume only after the archive is verified.
+
+## 10. First installation check (release blocker 1)
+
+`DEVELOPMENT.md` §10 keeps "nothing has been installed" as its first release blocker. This
+section is the run that closes it: one clean Windows endpoint with the agent MSI, one server
+with a packaged server, and the SCM recovery policy watched restarting a killed agent. Run every
+step and write the observed value into §10.9. A step that is not run is not evidence; record it
+as skipped with the reason.
+
+What this run does **not** prove: that the `.deb` and `.rpm` install (they are a different
+package from the container image, so install each on its own host if you have one), that the
+binaries are signed (blocker 2, needs your certificate), that an update installs and rolls back
+(that is `scripts/windows-service-e2e.ps1` and the Linux harness in `DEVELOPMENT.md` §4), or that
+a backup restores onto this host (blocker 3, §6).
+
+### 10.1 What you need
+
+| Item | Detail |
+| --- | --- |
+| Endpoint | One Windows 10/11 x64 machine that has never had CScanner. Nothing is installed on it before step 10.5. |
+| Server | One host that can run the container image (Docker or Podman). The server has **no MSI**: it ships as this container image and as `.deb`/`.rpm`. |
+| Build machine | The checkout, Go, and WiX (`dotnet tool install --global wix --version 5.*`) for the MSI. |
+| Recorded facts | Version, date, host names, both artifact hashes, and every observed value in §10.9. |
+
+Choose one server name or address that the endpoint can resolve, for example `cscanner-test`,
+and use it everywhere below. `SERVERURL` must match a name in the server certificate, or the
+agent refuses the connection.
+
+### 10.2 Build and identify the artifacts
+
+On the build machine:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging/windows/build-msi.ps1 -Version 1.0.0
+Get-FileHash dist\cscanner-agent-1.0.0-x64.msi -Algorithm SHA256
+```
+
+On the server host, from the repository root:
+
+```bash
+docker build -f packaging/server/Dockerfile --build-arg VERSION=1.0.0 -t cscanner-server:1.0.0 .
+docker image inspect --format '{{.Id}}' cscanner-server:1.0.0
+```
+
+Record both hashes. A run without them cannot be repeated.
+
+### 10.3 Make the server certificate and the operator account
+
+The server image takes its certificate from `/etc/cscanner/tls`; without one it makes a
+development certificate that names only `127.0.0.1` and `localhost`, which no other host can use.
+Make a certificate for your server name. `openssl` is present on any Linux host and in Git Bash:
+
+```bash
+openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 \
+  -keyout server.key -out server.crt \
+  -subj "/CN=cscanner-test" \
+  -addext "subjectAltName=DNS:cscanner-test,IP:10.0.0.50"
+```
+
+Put `DNS:` for the name and `IP:` for the address the endpoint uses, then copy both files to
+`/etc/cscanner/tls/server.crt` and `/etc/cscanner/tls/server.key` on the server. This is a test
+certificate: label it as one and do not reuse it in production.
+
+```bash
+sudo mkdir -p /etc/cscanner/tls
+sudo cp server.crt server.key /etc/cscanner/tls/
+sudo chmod 755 /etc/cscanner
+# The image runs as the distroless nonroot user (65532), so it must be able to read these.
+sudo chown -R 65532:65532 /etc/cscanner
+sudo chmod 600 /etc/cscanner/tls/server.key
+```
+
+Write one single-use enrollment token. Give it a short life, because a spent token is the only
+thing that stops a copy of it enrolling a second host:
+
+```bash
+sudo tee /etc/cscanner/enroll-tokens.json >/dev/null <<'EOF'
+{"tokens":[{"token":"first-install-token-0001","label":"win-endpoint-01","expires_at":"2026-12-16T00:00:00Z"}]}
+EOF
+sudo chown 65532:65532 /etc/cscanner/enroll-tokens.json
+sudo chmod 600 /etc/cscanner/enroll-tokens.json
+```
+
+Add the operator account. `-add-operator` reads the password from stdin, so it stays out of the
+shell history:
+
+```bash
+read -rs OPERATOR_PASSWORD
+printf '%s' "$OPERATOR_PASSWORD" | sudo docker run --rm -i \
+  -v /etc/cscanner:/etc/cscanner cscanner-server:1.0.0 \
+  -add-operator alice -role admin -users-file /etc/cscanner/users.json
+```
+
+### 10.4 Start the server and check it
+
+```bash
+docker run -d --name cscanner-server --restart unless-stopped -p 8443:8443 \
+  -v /etc/cscanner:/etc/cscanner:ro \
+  -v cscanner-data:/data \
+  cscanner-server:1.0.0
+```
+
+| Check | Command | Expected |
+| --- | --- | --- |
+| Image starts | `docker ps --filter name=cscanner-server` | `Up`, not restarting |
+| No development certificate | `docker logs cscanner-server` | no line containing `development TLS certificate` |
+| Liveness | `curl -fsS --cacert server.crt https://cscanner-test:8443/healthz` | HTTP 200 |
+| Readiness | `curl -sS --cacert server.crt -o /dev/null -w '%{http_code}\n' https://cscanner-test:8443/readyz` | `200`. The body says `degraded` when no catalogue is loaded, which is expected here |
+| Operator sign-in works | `curl -fsS -u alice: --cacert server.crt https://cscanner-test:8443/api/v1/devices` | `{"devices":[]}` — prompts for the password |
+| Unauthenticated read is refused | `curl -sS -o /dev/null -w '%{http_code}\n' --cacert server.crt https://cscanner-test:8443/api/v1/devices` | `401`. A request with no credentials leaves no record |
+| A wrong password is refused and recorded | `curl -sS -o /dev/null -w '%{http_code}\n' -u alice:wrong-password --cacert server.crt https://cscanner-test:8443/api/v1/devices` | `401` |
+| Audit trail answers | `curl -fsS -u alice: --cacert server.crt 'https://cscanner-test:8443/api/v1/admin/audit?limit=5'` | JSON with a `records` list and a `retention` object; the wrong password appears as action `auth.refused` with outcome `refused` |
+
+Keep `server.crt`; the endpoint needs a copy as its `-server-ca`.
+
+### 10.5 Confirm the endpoint is clean, then install the MSI
+
+In an elevated PowerShell on the endpoint, before anything is copied there:
+
+```powershell
+Get-Service cscanner-agent -ErrorAction SilentlyContinue   # expect nothing
+Test-Path 'C:\Program Files\CScanner'                      # expect False
+Test-Path 'C:\ProgramData\CScanner'                        # expect False
+Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'} -MaxEvents 5 |
+  Format-Table TimeCreated, Id, Message                    # note the newest event id and time
+```
+
+Copy the MSI and `server.crt` to `C:\Temp\`, and put the certificate where the service can read
+it without a space in the path, because `AGENTARGS` is inserted into the service command line
+verbatim:
+
+```powershell
+New-Item -ItemType Directory -Force 'C:\ProgramData\CScanner' | Out-Null
+Copy-Item C:\Temp\server.crt 'C:\ProgramData\CScanner\server-ca.pem' -Force
+Start-Process msiexec.exe -Wait -PassThru -ArgumentList @(
+  '/i','C:\Temp\cscanner-agent-1.0.0-x64.msi',
+  'SERVERURL=https://cscanner-test:8443',
+  'AGENTARGS="-server-ca C:\ProgramData\CScanner\server-ca.pem"',
+  '/l*v','C:\Temp\cscanner-msi-install.log')
+```
+
+`-PassThru` gives you the exit code: `0` is success, `3010` is success that wants a restart.
+Any other value means the install failed; read `C:\Temp\cscanner-msi-install.log`.
+
+| Check | Command | Expected |
+| --- | --- | --- |
+| Files installed | `Get-ChildItem 'C:\Program Files\CScanner\Agent'` | `cscanner-agent.exe`, `LICENSE` |
+| Service registered | `sc.exe qc cscanner-agent` | `START_TYPE : 4 AUTO_START`, `SERVICE_START_NAME : LocalSystem`, command line with `-service "cscanner-agent" -state-dir "C:\ProgramData\CScanner\Agent" -server "https://cscanner-test:8443"` and your `-server-ca` |
+| Recovery policy registered | `sc.exe qfailure cscanner-agent` | reset period 86400 and three `RESTART` actions, each `Delay = 120000 milliseconds` |
+| Service not started | `sc.exe query cscanner-agent` | `STATE : 1  STOPPED` — the package does not start it, because there is no identity yet |
+| State directory created | `Test-Path 'C:\ProgramData\CScanner\Agent'` | `True` |
+| Registry points at it | `Get-ItemProperty 'HKLM:\Software\CScanner\Agent'` | `StateDir` = `C:\ProgramData\CScanner\Agent` |
+| Token is not in the command line | `sc.exe qc cscanner-agent` | the output contains no enrollment token |
+
+### 10.6 Enroll, then start the service
+
+```powershell
+& 'C:\Program Files\CScanner\Agent\cscanner-agent.exe' `
+  -server https://cscanner-test:8443 `
+  -state-dir 'C:\ProgramData\CScanner\Agent' `
+  -server-ca 'C:\ProgramData\CScanner\server-ca.pem' `
+  -enroll-token first-install-token-0001 -once
+sc.exe start cscanner-agent
+sc.exe query cscanner-agent
+```
+
+The `-once` run prints JSON lines and ends with `"msg":"sync completed"`. Then:
+
+| Check | Command | Expected |
+| --- | --- | --- |
+| Identity persisted | `Get-ChildItem 'C:\ProgramData\CScanner\Agent'` | `agent-id`, `credential.json` |
+| Service runs | `sc.exe query cscanner-agent` | `STATE : 4  RUNNING` |
+| Device enrolled on the server | `curl -fsS -u alice: --cacert server.crt https://cscanner-test:8443/api/v1/devices` | one device with `"platform":"windows"`, `"agent_version":"1.0.0"` and `syncs` of 1 or more |
+| Service syncs on its own | wait one minute, then repeat the device read | `syncs` and `last_seen` have moved on |
+| Console shows the device | open `https://cscanner-test:8443/` in a browser and sign in as `alice` | the endpoint is listed with its OS and patch state |
+
+The agent writes its log to stdout. As a service, stdout goes nowhere, so the server's device view
+is how you see whether the service is working. That is deliberate: there is no log file on the
+endpoint yet, and this run does not add one.
+
+### 10.7 Watch the SCM restart a killed agent (the blocker's third part)
+
+This takes about two and a half minutes. Record the clock times.
+
+```powershell
+$before = Get-Process cscanner-agent
+$before.Id, $before.StartTime, $before.Path
+Stop-Process -Name cscanner-agent -Force
+Get-Date -Format o                       # the kill time
+sc.exe query cscanner-agent              # expect STOPPED or STOP_PENDING
+```
+
+Wait, and watch the System event log. The SCM writes a 7031 (`terminated unexpectedly` plus the
+corrective action it will take) and then restarts the service 120 seconds later:
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'} -MaxEvents 10 |
+  Format-Table TimeCreated, Id, Message
+```
+
+| Check | Command | Expected |
+| --- | --- | --- |
+| The crash is recorded | the event table above | a 7031 for `CScanner Agent` at the kill time, naming a corrective action of 120000 milliseconds |
+| The restart is recorded | the event table above | a 7036 saying the service is running, about 120 s after the kill |
+| The service is back | `sc.exe query cscanner-agent` | `STATE : 4  RUNNING` |
+| It is a new process | `(Get-Process cscanner-agent).Id`, `StartTime` | a new PID and a start time after the kill |
+| It synced again | the device read from 10.6 | `syncs` has grown by one since the restart |
+| No restart loop | repeat the event table after five minutes | no further 7031 or 7034 for this service |
+
+A service that stays STOPPED here, or that comes back but never syncs, does not close the
+blocker. Send back the event table and the device read in that case.
+
+### 10.8 Optional: uninstall and check what is left
+
+```powershell
+Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/x','C:\Temp\cscanner-agent-1.0.0-x64.msi','/l*v','C:\Temp\cscanner-msi-remove.log'
+sc.exe query cscanner-agent                  # expect "The specified service does not exist"
+Test-Path 'C:\Program Files\CScanner\Agent'  # expect False
+Test-Path 'C:\ProgramData\CScanner\Agent'    # expect True: queued findings are kept on purpose
+```
+
+### 10.9 Record the result
+
+Fill this in and keep it with the release record. A `Pass` needs the observed value, not a tick.
+
+| # | Check | Expected | Observed | Pass |
+| --- | --- | --- | --- | --- |
+| 1 | MSI hash | recorded | | |
+| 2 | Container image id | recorded | | |
+| 3 | Server starts with the supplied certificate | no development certificate in the log | | |
+| 4 | `/healthz` answers 200 | 200 | | |
+| 5 | `/readyz` answers | 200, `degraded` without a catalogue | | |
+| 6 | Unauthenticated device read refused | 401, and no audit record | | |
+| 7 | Wrong password is in the audit trail | one `auth.refused` record, outcome `refused` | | |
+| 8 | Endpoint was clean before install | no service, no directories | | |
+| 9 | MSI exit code | 0 | | |
+| 10 | Service command line and recovery policy | as in 10.5 | | |
+| 11 | Service stopped after install | `STOPPED` | | |
+| 12 | Enrollment succeeded | `agent-id` and `credential.json` written | | |
+| 13 | Service started and synced | `RUNNING`, device listed, `syncs` ≥ 1 | | |
+| 14 | Killed agent restarted by the SCM | running again after about 120 s | | |
+| 15 | Restarted agent synced | `syncs` grew | | |
+| 16 | Uninstall (optional) | service gone, state directory kept | | |
+
+When this table is complete, `DEVELOPMENT.md` §10 blocker 1 can say what was installed, on which
+host and OS build, with which hashes, and which of the four packages it still does not cover.
+Until then the blocker stands.
