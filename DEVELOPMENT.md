@@ -466,6 +466,10 @@ with the offline release key → publish TUF metadata → record release in the 
 *unapproved* → operator approves into channels. `VERSION=1.0.0 scripts/build-release.sh` is the
 reproducible-build step: it writes the per-product binaries and `SHA256SUMS` under
 `dist/release/`, and stops there — packaging, signing and publication are separate steps.
+`scripts/sign-windows.ps1` is the Windows signing step blocker 2 needs: it signs the MSI and
+`cscanner-agent.exe` with the owner's certificate (a `.pfx` or a store thumbprint), timestamps
+them, verifies each with `signtool verify /pa` and prints both SHA-256 hashes. It cannot run
+without that certificate, so the step is prepared but unperformed.
 `.github/workflows/ci.yml` runs that step, with the tests, on every push and pull request;
 it does not tag, package or publish. The workflow builds with one pinned patched Go release
 (`GO_VERSION`, 1.27.5 at the time of writing), not with `go.mod`'s 1.22 language minimum: build
@@ -533,7 +537,7 @@ and do not publish a package, binary or image, while one is open.
 | # | Blocker | Why it blocks a release |
 | --- | --- | --- |
 | 1 | **Only the MSI has been built, and nothing installed** | The MSI builds with WiX 5.0.2: `packaging/windows/build-msi.ps1` installs the pinned `WixToolset.Util.wixext/5.0.2` itself, so the host needs only the WiX tool. Its service row and recovery actions were read back out of the built package, and the recovery policy the MSI installs and the unit policy the `.deb`/`.rpm` install are now asserted from the shipped files by `TestShippedWindowsRecoveryPolicy` and `TestShippedLinuxUnitPolicy`, in an ordinary `go test ./...` on any host. All of that is artifact-level: the `.deb`, `.rpm` and container image still need `dpkg-deb`, `rpmbuild` and a container engine, which this host does not have; none of the four has been installed on a clean endpoint or server; and no supervisor has yet been watched retrying a crashed agent. §4 lists the commands and the host each needs, and `DEPLOYMENT.md` §10 is the run that closes this item: the exact install, enrol, start, crash-and-restart and uninstall steps with a table to record the observed values. |
-| 2 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. Needs the owner's code-signing certificate and a signing step in §8's release procedure. Owner-only decision. |
+| 2 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. `scripts/sign-windows.ps1` is the signing step §8's release procedure names: it signs the MSI and `cscanner-agent.exe` with a `.pfx` or a store thumbprint, timestamps them, verifies each with `signtool verify /pa` and prints both hashes, and it refuses to choose a certificate itself. The script parses and its refusal path was run; it has not signed anything, because only the owner's code-signing certificate is missing. Owner-only decision. |
 | 3 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. |
 | 4 | **No release tag, and packaging and signing are manual** | `.github/workflows/ci.yml`
 runs the tests and `scripts/build-release.sh` on every push and pull request, so the build no

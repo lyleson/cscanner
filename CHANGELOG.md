@@ -134,6 +134,9 @@ product is tagged, its entries move under that version.
 
 ### Build
 
+- `scripts/sign-windows.ps1` signs the Windows MSI and its executable with the owner's
+  certificate, timestamps and verifies them, and prints both hashes; it is prepared and unrun
+  until that certificate exists (`DEVELOPMENT.md` §10 blocker 2).
 - CI (`.github/workflows/ci.yml`) runs the tests and the reproducible release build on every
   push and pull request; it neither tags nor publishes. The Linux job runs the tests under the
   race detector and scans the module with `govulncheck`, and a Windows job builds, vets and tests;

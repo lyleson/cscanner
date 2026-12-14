@@ -88,6 +88,15 @@ if command -v pwsh >/dev/null 2>&1; then
     fi
     # The exit code has to come from the parse, not from a trailing `exit 0`: a missing
     # file is reported as a failure, not as well-formed XML.
+        sign_path=$(cd -- "$root/scripts" && pwd)/sign-windows.ps1
+    if command -v cygpath >/dev/null 2>&1; then
+        sign_path=$(cygpath -w "$sign_path")
+    fi
+    if pwsh -NoProfile -Command "if (-not (Test-Path -LiteralPath '$sign_path')) { exit 2 }; \$tok = \$null; \$errs = \$null; [void][System.Management.Automation.Language.Parser]::ParseFile('$sign_path', [ref]\$tok, [ref]\$errs); if (\$errs) { \$errs | ForEach-Object { Write-Error \$_.Message }; exit 1 }; exit 0" >/dev/null 2>&1; then
+        ok "sign-windows.ps1 parses"
+    else
+        fail "sign-windows.ps1 does not parse"
+    fi
     if pwsh -NoProfile -Command "if (-not (Test-Path -LiteralPath '$pwsh_path')) { exit 2 }; try { [xml]\$null = Get-Content -Raw -LiteralPath '$pwsh_path'; exit 0 } catch { Write-Error \$_; exit 1 }" >/dev/null 2>&1; then
         ok "cscanner-agent.wxs parses as XML"
     else
