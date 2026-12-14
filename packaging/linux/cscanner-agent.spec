@@ -4,8 +4,8 @@
 # spec packages a payload instead of compiling: no source archive and no build
 # dependencies.
 #
-# %systemd_post/%systemd_preun/%systemd_postun_with_restart come from systemd-rpm-macros
-# and are what enable the unit on install and stop it on removal. Like the .deb, the
+# Service lifecycle macros come from systemd-rpm-macros
+# and enable the unit on install and stop it on removal. Like the .deb, the
 # package enables the unit but does not start it: the endpoint is unconfigured and
 # unenrolled until the operator follows DEPLOYMENT.md section 4.
 
@@ -15,7 +15,7 @@ Release:        1%{?dist}
 Summary:        CScanner endpoint agent
 
 License:        MIT
-URL:            https://github.com/cscanner/cscanner
+URL:            https://github.com/lyleson/cscanner
 
 Requires:       systemd
 AutoReqProv:    no
