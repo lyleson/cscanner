@@ -14,6 +14,8 @@ mkdir -p dist/acceptance
 # uploaded directory, so it is <artifact>/acceptance/<name>.md.
 find . -mindepth 3 -type f -path '*/acceptance/*.md' \
     ! -path './dist/acceptance/*' -exec cp {} dist/acceptance/ \;
+# An artifact that uploads a single evidence file puts it at its root.
+find . -mindepth 2 -maxdepth 2 -type f -name 'server-image.md' -exec cp {} dist/acceptance/ \;
 
 # Per-product binary directories. upload-artifact strips dist/release, so they
 # arrive as <artifact>/agent-v<version>, <artifact>/cli-v<version>, and so on.
