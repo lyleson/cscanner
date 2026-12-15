@@ -157,6 +157,28 @@ try {
     }
     $evidence["enrollment"] = "agent-id and credential.json written; sync completed"
 
+    # Prove the installed agent can read its identity and CA as LocalSystem
+    # before the SCM starts it. A .cmd wrapper keeps the quoting simple and
+    # captures the error the service itself cannot log.
+    $systemCmd = Join-Path $lab "system-check.cmd"
+    $systemLog = Join-Path $lab "system-check.log"
+    @(
+        "@echo off",
+        "`"$exe`" -server $url -state-dir `"$serviceState`" -server-ca `"$ca`" -once > `"$systemLog`" 2>&1"
+    ) | Set-Content -Path $systemCmd -Encoding ascii
+    $diagName = "cscanner-system-check"
+    try {
+        New-Service -Name $diagName -BinaryPathName "cmd.exe /c `"$systemCmd`"" -StartupType Manual | Out-Null
+        Start-Service -Name $diagName
+        Wait-For { (Get-Service $diagName).Status -eq "Stopped" } 180 "LocalSystem once run"
+    } finally {
+        Remove-Service -Name $diagName -ErrorAction SilentlyContinue
+    }
+    $systemOut = if (Test-Path $systemLog) { Get-Content $systemLog -Raw } else { "" }
+    if ($systemOut -notmatch '"msg":"sync completed"') {
+        throw "the installed agent cannot run as LocalSystem: $systemOut"
+    }
+
     $scStart = (& sc.exe start cscanner-agent 2>&1) -join "`n"
     Write-Host $scStart
     try {
@@ -169,21 +191,6 @@ try {
         Write-Host "SCM events:`n$($events -join "`n")"
         if (Test-Path $serverLog) { Write-Host "server log:`n$(Get-Content $serverLog -Raw)" }
         if (Test-Path $serverErr) { Write-Host "server err:`n$(Get-Content $serverErr -Raw)" }
-        # Run the same agent once as LocalSystem through a temporary service, so
-        # the error the real service could not log is visible.
-        $diagName = "cscanner-system-check"
-        $diagLog = Join-Path $lab "system-check.log"
-        $diagCommand = "cmd.exe /c `"`"$exe`" -server $url -state-dir `"$serviceState`" -server-ca `"$ca`" -once > `"$diagLog`" 2>&1`""
-        try {
-            New-Service -Name $diagName -BinaryPathName $diagCommand -StartupType Manual | Out-Null
-            Start-Service -Name $diagName
-            Wait-For { (Get-Service $diagName).Status -eq "Stopped" } 180 "LocalSystem once run"
-        } catch {
-            Write-Host "LocalSystem diagnostic failed: $_"
-        } finally {
-            Remove-Service -Name $diagName -ErrorAction SilentlyContinue
-        }
-        if (Test-Path $diagLog) { Write-Host "LocalSystem once log:`n$(Get-Content $diagLog -Raw)" }
         throw
     }
     Wait-For {
