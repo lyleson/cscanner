@@ -41,7 +41,9 @@ if (-not $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Adm
 }
 
 $lab = "C:\cscanner-lab"
-$ca = Join-Path $lab "server-ca.pem"
+# Keep the CA where DEPLOYMENT.md section 10.5 puts it: under ProgramData, which
+# the LocalSystem service can read without relying on the root directory ACL.
+$ca = Join-Path $env:ProgramData "CScanner\server-ca.pem"
 $dataDir = Join-Path $lab "data"
 $serverExe = Join-Path $lab "cscanner-server.exe"
 $usersFile = Join-Path $lab "users.json"
@@ -106,6 +108,7 @@ try {
     Wait-For {
         Test-Path (Join-Path $dataDir "tls\server.crt")
     } 60 "the server's development TLS certificate"
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $ca) | Out-Null
     Copy-Item (Join-Path $dataDir "tls\server.crt") $ca -Force
     Wait-For {
         $code = & curl.exe -sS -o NUL -w "%{http_code}" --cacert $ca "$url/healthz"
@@ -124,7 +127,6 @@ try {
     }
     $evidence["wrong_password_audit"] = "auth.refused present"
 
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $ca) | Out-Null
     $argLine = "/i `"$Msi`" /qn /norestart /L*v `"$msiLog`" SERVERURL=$url AGENTARGS=`"-server-ca $ca`""
     $install = Start-Process msiexec.exe -ArgumentList $argLine -Wait -PassThru
     if ($install.ExitCode -ne 0) { throw "MSI install failed with exit code $($install.ExitCode); see $msiLog" }
@@ -167,6 +169,21 @@ try {
         Write-Host "SCM events:`n$($events -join "`n")"
         if (Test-Path $serverLog) { Write-Host "server log:`n$(Get-Content $serverLog -Raw)" }
         if (Test-Path $serverErr) { Write-Host "server err:`n$(Get-Content $serverErr -Raw)" }
+        # Run the same agent once as LocalSystem through a temporary service, so
+        # the error the real service could not log is visible.
+        $diagName = "cscanner-system-check"
+        $diagLog = Join-Path $lab "system-check.log"
+        $diagCommand = "cmd.exe /c `"`"$exe`" -server $url -state-dir `"$serviceState`" -server-ca `"$ca`" -once > `"$diagLog`" 2>&1`""
+        try {
+            New-Service -Name $diagName -BinaryPathName $diagCommand -StartupType Manual | Out-Null
+            Start-Service -Name $diagName
+            Wait-For { (Get-Service $diagName).Status -eq "Stopped" } 180 "LocalSystem once run"
+        } catch {
+            Write-Host "LocalSystem diagnostic failed: $_"
+        } finally {
+            Remove-Service -Name $diagName -ErrorAction SilentlyContinue
+        }
+        if (Test-Path $diagLog) { Write-Host "LocalSystem once log:`n$(Get-Content $diagLog -Raw)" }
         throw
     }
     Wait-For {
