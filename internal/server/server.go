@@ -34,7 +34,7 @@ import (
 // development server; a deployment configures Enrollment and TLS.
 type Config struct {
 	Addr      string
-	Data      *store.Store
+	Data      store.Backend
 	Catalogue *patch.Catalogue
 	Logger    *slog.Logger
 	// TLSCertFile and TLSKeyFile are the server's certificate and key. They are
@@ -84,7 +84,7 @@ type Enrollment struct {
 type Server struct {
 	log       *slog.Logger
 	http      *http.Server
-	data      *store.Store
+	data      store.Backend
 	catalogue *patch.Catalogue
 	enroll    *Enrollment
 	accounts  *accounts.Set

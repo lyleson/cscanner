@@ -71,6 +71,14 @@ state before that lands.
 
 ## 4. Build and test
 
+Pushes to `master`/`main` also exercise the service recovery harnesses
+on disposable hosted Windows and Linux runners. These jobs register temporary services
+and run separately from the standard Go tests. Package checks build unsigned lab
+versions, exercise MSI installation and removal, upgrade and remove DEB and RPM
+packages in containers, and probe the isolated server image over HTTPS. Linux
+enrollment, queue recovery and backup restore use the extracted DEB agent and a
+loopback server. CI discards the packages and does not publish releases.
+
 ```bash
 go build ./...
 go vet ./...
@@ -466,7 +474,7 @@ with the offline release key → publish TUF metadata → record release in the 
 *unapproved* → operator approves into channels. `VERSION=1.0.0 scripts/build-release.sh` is the
 reproducible-build step: it writes the per-product binaries and `SHA256SUMS` under
 `dist/release/`, and stops there — packaging, signing and publication are separate steps.
-`VERSION=1.0.0 scripts/package-release.sh` is the packaging step: it runs that build, makes the MSI, the `.deb`, the `.rpm` and the image on whichever host has each tool, and writes one `dist/release/SHA256SUMS` over all of it. A tool that is missing is named with the host it needs, and the script exits non-zero even though it keeps what it did build, because a release with a missing package is not a release.
+`VERSION=1.0.0 scripts/package-release.sh` is the packaging step: it runs that build, makes the MSI, the `.deb`, the `.rpm` and the image on whichever host has each tool, and writes one `dist/release/SHA256SUMS` over binaries and packages built successfully in this invocation. Verify from the repository root with `sha256sum --strict -c dist/release/SHA256SUMS`. The local image ID is recorded separately in `dist/image-id.txt`. Rebuild the manifest after signing or combining artifacts across hosts. A tool that is missing is named with the host it needs, and the script exits non-zero even though it keeps what it did build, because a release with a missing package is not a release.
 `scripts/sign-windows.ps1` is the Windows signing step blocker 2 needs: it signs the MSI and
 `cscanner-agent.exe` with the owner's certificate (a `.pfx` or a store thumbprint), timestamps
 them, verifies each with `signtool verify /pa` and prints both SHA-256 hashes. It cannot run
@@ -494,10 +502,11 @@ document in the same change as the code.
 
 ## 10. Roadmap and current status
 
-This is the working instruction for continuing the project: take the first unfinished
-increment, finish it end to end (code, tests, docs in the same change), keep
-[`ARCHITECTURE.md`](ARCHITECTURE.md) §4.4 and [`README.md`](README.md) §5 truthful about what
-runs, then stop. Do not start a later increment in the same change.
+Continue through related increments of the active milestone in one session. Keep each
+checkpoint buildable and recoverable, run relevant tests, and commit code, tests and
+documentation together. Record blockers and unverified scenarios, then continue independent
+work. Preserve security review, compatibility, licensing and release approval requirements.
+Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 
 | # | Increment | Status |
 | --- | --- | --- |
@@ -552,7 +561,7 @@ otherwise stop anyone noticing a break at the minimum, so a fourth job installs 
 tests with it; it runs no scan, since the minimum toolchain's own standard library has advisories
 the code cannot fix without leaving the minimum. That job still
 builds version `0.0.0-ci.N` and publishes nothing: no product is tagged, it builds no package and
-signs nothing, so §8's release procedure still has no release to name. `scripts/package-release.sh` was run twice for 1.0.0 on the development host and produced identical `dist/release/SHA256SUMS` over 37 files, so the packaging step is reproducible too; it built no MSI, `.deb`, `.rpm` or image on that host, because it has no .NET SDK/WiX, `dpkg-deb`, `rpmbuild` or container engine. |
+signs nothing, so §8's release procedure still has no release to name. `scripts/package-release.sh` was run twice for 1.0.0 on the development host and produced identical `dist/release/SHA256SUMS` over 37 files, but that historical manifest included existing outputs and does not establish package reproducibility; it built no MSI, `.deb`, `.rpm` or image on that host, because it has no .NET SDK/WiX, `dpkg-deb`, `rpmbuild` or container engine. |
 | 5 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
 
 Closed by increment 22, and so no longer a blocker: **no console for releases or rollouts** (the

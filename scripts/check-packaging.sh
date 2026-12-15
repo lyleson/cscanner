@@ -64,7 +64,7 @@ echo "windows MSI: service definition and install properties"
 wxs="$root/packaging/windows/cscanner-agent.wxs"
 has "$wxs" 'Name="cscanner-agent"' "MSI registers the cscanner-agent service"
 has "$wxs" 'Id="SERVERURL" Secure="yes"' "MSI takes the server URL as a property"
-has "$wxs" "<Launch Condition=\"SERVERURL\"" "MSI refuses an install without a server URL"
+has "$wxs" '<Launch Condition="SERVERURL OR (Installed AND REMOVE~=&quot;ALL&quot;)"' "MSI refuses an install without a server URL and allows removal without one"
 has "$wxs" '-state-dir &quot;[CommonAppDataFolder]CScanner\Agent&quot;' "service ImagePath keeps state under ProgramData"
 has "$root/packaging/windows/build-msi.ps1" "WixToolset.Util.wixext/5.0.2" "MSI build installs and loads the pinned util extension the failure actions need"
 

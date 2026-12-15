@@ -36,7 +36,7 @@
     <Property Id="CHANNEL" Value="stable" Secure="yes" />
     <Property Id="AGENTARGS" Secure="yes" />
 
-    <Launch Condition="SERVERURL"
+    <Launch Condition="SERVERURL OR (Installed AND REMOVE~=&quot;ALL&quot;)"
             Message="Set SERVERURL to the management server base URL, for example: msiexec /i cscanner-agent.msi SERVERURL=https://cscanner.example.internal" />
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of the CScanner Agent is already installed." />

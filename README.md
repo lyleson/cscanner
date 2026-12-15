@@ -124,6 +124,9 @@ Implemented today:
   per-request signature, so an unenrolled, revoked or impersonating device is refused before
   any item is applied.
 - `GET /healthz`, `GET /api/v1/devices` (JSON) and `GET /` (read-only HTML console).
+  Filter the device table by platform, incomplete assessment, open findings, missing
+  patches or pending reboot. Overview totals stay fleet-wide. Missing reports and
+  incomplete catalogue verdicts count as incomplete assessments.
   `/healthz` stays open; the device view and the console require an operator account from
   `-users-file`, presented as HTTP Basic credentials (a browser prompts, a script passes
   `-u`). Accounts carry an `admin` or `viewer` role; a refused sign-in and every

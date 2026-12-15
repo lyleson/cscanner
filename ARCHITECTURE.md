@@ -252,7 +252,10 @@ the other.
   Non-finding data ages out after 90 days by default. The reported queue state is stored
   with the device and exposed in `GET /api/v1/devices`, so pressure is visible to an
   operator rather than only in the agent's own log.
-- `store`: one atomically replaced JSON document per server with a `schema_version` guard.
+- Server handlers use `store.Backend`. The current `store.Store` implementation uses one
+  atomically replaced JSON document per server with a `schema_version` guard. A missing
+  document initializes a new store. An existing zero-byte document stops startup to
+  protect enrollment and revocation history. Restore a verified backup before restarting.
   Single process, single node. It holds devices, their issued identities, the spent-token
   ledger, reported items and derived findings. Every other package depends on
   `internal/store`'s interface, not on its format, so a shared-database implementation can

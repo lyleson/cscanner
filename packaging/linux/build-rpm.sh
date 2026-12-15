@@ -52,21 +52,29 @@ install -m 0600 "$root/packaging/linux/agent.conf" "$payload/agent.conf"
 install -m 0644 "$root/LICENSE" "$payload/LICENSE"
 
 mkdir -p "$topdir/BUILD" "$topdir/BUILDROOT" "$topdir/RPMS" "$topdir/SOURCES" "$topdir/SPECS" "$topdir/SRPMS"
+# Isolate outputs from previous builds, including other architectures.
+rpmdir=$(mktemp -d "$topdir/RPMS/run.XXXXXXXX")
 rpmbuild -bb "$root/packaging/linux/cscanner-agent.spec" \
+    --define "_rpmdir $rpmdir" \
     --define "_topdir $topdir" \
     --define "agent_version $version" \
     --define "payload $payload" \
     --target "$arch"
 
-package=$(find "$topdir/RPMS" -name 'cscanner-agent-*.rpm' -type f | sort | tail -n 1)
-if [ -z "$package" ]; then
-    echo "rpmbuild reported success but produced no package under $topdir/RPMS" >&2
+shopt -s nullglob
+packages=("$rpmdir"/*/cscanner-agent-*."$arch".rpm)
+if [ "${#packages[@]}" -ne 1 ]; then
+    echo "expected exactly one agent RPM under $rpmdir" >&2
     exit 1
 fi
-
+package=${packages[0]}
 mv "$package" "$dist/"
 out="$dist/$(basename "$package")"
+rmdir "$(dirname "$package")" "$rpmdir"
 echo "built $out"
 echo "contents:"
 rpm -qlp "$out" | sed 's/^/  /'
 sha256sum "$out"
+if [ "${1:-}" = --print-path ]; then
+    printf '%s\n' "$out" >&3
+fi

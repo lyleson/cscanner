@@ -77,6 +77,8 @@ type consoleView struct {
 	Releases    []v1.ReleaseView
 	Rollouts    []v1.RolloutView
 	Devices     []deviceView
+	FleetFilter string
+	Incomplete  int
 	Audit       []audit.Event
 	AuditOldest *time.Time
 	AuditOn     bool
@@ -85,6 +87,36 @@ type consoleView struct {
 	AuditDamaged   int
 	AuditTruncated bool
 	Retention      string
+}
+
+func incompleteAssessment(d deviceView) bool {
+	return d.Patch == nil || !d.Patch.Complete || d.Verdict == nil || !d.Verdict.Complete
+}
+
+// filterFleet narrows the request-local slice without changing the stored fleet.
+func filterFleet(devices []deviceView, filter string) []deviceView {
+	out := devices[:0]
+	for _, d := range devices {
+		var match bool
+		switch filter {
+		case "incomplete":
+			match = incompleteAssessment(d)
+		case "findings":
+			match = d.OpenFindings > 0
+		case "missing":
+			match = d.Patch != nil && d.Patch.Missing > 0
+		case "reboot":
+			match = d.Patch != nil && d.Patch.PendingReboot
+		case "windows", "linux":
+			match = d.Platform == filter
+		default:
+			return devices
+		}
+		if match {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // handleConsole renders the read-only fleet, release and rollout view.
@@ -101,6 +133,14 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		AuditOn:    s.audit != nil,
 		Retention:  audit.RetentionPolicy,
 	}
+	// Count coverage across the whole fleet before narrowing the device table.
+	for _, d := range view.Devices {
+		if incompleteAssessment(d) {
+			view.Incomplete++
+		}
+	}
+	view.FleetFilter = r.URL.Query().Get("fleet")
+	view.Devices = filterFleet(view.Devices, view.FleetFilter)
 	auditPart := s.consoleAudit()
 	view.Audit = auditPart.Events
 	view.AuditOldest = auditPart.Oldest
@@ -195,6 +235,10 @@ const consoleHTML = `<!doctype html>
   h1 { font-size: 1.5rem; margin: 0; letter-spacing: -0.01em; }
   h2 { font-size: 1rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 2rem 0 .5rem; }
   .sub { color: var(--muted); }
+  nav { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0 1rem; }
+  nav a { padding: .4rem .75rem; color: inherit; border: 1px solid var(--line); border-radius: .45rem; text-decoration: none; }
+  nav a:hover, nav a:focus-visible { text-decoration: underline; }
+  nav a[aria-current] { background: #155e75; color: white; }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; margin-bottom: .5rem; }
   .card { border: 1px solid var(--line); border-radius: .5rem; padding: .75rem 1rem; }
   .card b { display: block; font-size: 1.5rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
@@ -274,15 +318,20 @@ const consoleHTML = `<!doctype html>
   <h1>CScanner</h1>
   <span class="sub">server <code>{{.Version}}</code> &middot; read-only view &middot; <span class="nowrap">{{ts .Now}}</span></span>
 </header>
+<nav aria-label="Console sections">
+  <a href="#devices">Devices</a><a href="#releases">Releases</a>
+  <a href="#rollouts">Rollouts</a><a href="#audit">Audit trail</a>
+</nav>
 
 <div class="cards">
   <div class="card"><b>{{.Totals.Devices}}</b><span>devices</span></div>
   <div class="card"><b>{{.Totals.OpenFindings}}</b><span>open findings</span></div>
   <div class="card"><b>{{.Totals.MissingPatches}}</b><span>missing patches</span></div>
-  <div class="card{{if .Totals.IncompletePatches}} warn{{end}}"><b>{{.Totals.IncompletePatches}}</b><span>incomplete assessments</span></div>
+  <div class="card{{if .Incomplete}} warn{{end}}"><b>{{.Incomplete}}</b><span>incomplete assessments</span></div>
   <div class="card"><b>{{.Totals.PendingReboot}}</b><span>pending reboot</span></div>
 </div>
 
+<section id="releases">
 <h2>Releases</h2>
 {{if .Releases}}
 <div class="scroll">
@@ -308,6 +357,9 @@ const consoleHTML = `<!doctype html>
 <p class="empty">No release decisions yet. An operator approves one release per channel and its exact package hash before any agent will install it.</p>
 {{end}}
 
+</section>
+
+<section id="rollouts">
 <h2>Rollouts</h2>
 {{if .Rollouts}}
 <div class="scroll">
@@ -364,7 +416,20 @@ const consoleHTML = `<!doctype html>
 <p class="empty">No rollouts have been planned. An approved release is offered to the whole channel until an operator narrows it with a staged plan.</p>
 {{end}}
 
+</section>
+
+<section id="devices">
 <h2>Devices</h2>
+<nav aria-label="Filter devices">
+  <a href="/#devices"{{if eq .FleetFilter ""}} aria-current="page"{{end}}>All devices</a>
+  <a href="/?fleet=incomplete#devices"{{if eq .FleetFilter "incomplete"}} aria-current="page"{{end}}>Incomplete assessments</a>
+  <a href="/?fleet=findings#devices"{{if eq .FleetFilter "findings"}} aria-current="page"{{end}}>Open findings</a>
+  <a href="/?fleet=missing#devices"{{if eq .FleetFilter "missing"}} aria-current="page"{{end}}>Missing patches</a>
+  <a href="/?fleet=reboot#devices"{{if eq .FleetFilter "reboot"}} aria-current="page"{{end}}>Pending reboot</a>
+  <a href="/?fleet=windows#devices"{{if eq .FleetFilter "windows"}} aria-current="page"{{end}}>Windows</a>
+  <a href="/?fleet=linux#devices"{{if eq .FleetFilter "linux"}} aria-current="page"{{end}}>Linux</a>
+</nav>
+<p>Showing {{len .Devices}} of {{.Totals.Devices}} devices. Overview totals cover the entire fleet.</p>
 {{if .Devices}}
 <div class="scroll">
 <table class="stack">
@@ -432,10 +497,15 @@ const consoleHTML = `<!doctype html>
   </tbody>
 </table>
 </div>
+{{else if .Totals.Devices}}
+<p class="empty">No devices match this filter. <a href="/#devices">Show all devices</a></p>
 {{else}}
 <p class="empty">No devices have synced yet. Start an agent with <code>--server</code> pointing at this instance.</p>
 {{end}}
 
+</section>
+
+<section id="audit">
 <h2>Audit trail</h2>
 {{if not .AuditOn}}
 <p class="empty">The audit trail is off. It is written when operator accounts are configured with <code>-users-file</code>, and the server never edits it.</p>
@@ -470,6 +540,8 @@ const consoleHTML = `<!doctype html>
 {{else}}
 <p class="empty">No audit records yet. A refused sign-in and every administrative decision are appended here, and nothing else.</p>
 {{end}}
+
+</section>
 
 <footer>
   Inventory snapshots and patch state are reported by the agents and stored as sent.
