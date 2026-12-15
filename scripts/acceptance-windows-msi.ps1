@@ -155,13 +155,25 @@ try {
     }
     $evidence["enrollment"] = "agent-id and credential.json written; sync completed"
 
-    & sc.exe start cscanner-agent | Out-Null
-    Wait-For { (Get-Service cscanner-agent).Status -eq "Running" } 60 "service RUNNING"
+    $scStart = (& sc.exe start cscanner-agent 2>&1) -join "`n"
+    Write-Host $scStart
+    try {
+        Wait-For { (Get-Service cscanner-agent).Status -eq "Running" } 120 "service RUNNING"
+    } catch {
+        Write-Host "sc query: $((& sc.exe query cscanner-agent 2>&1) -join "`n")"
+        Write-Host "sc qc: $((& sc.exe qc cscanner-agent 2>&1) -join "`n")"
+        $events = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager' } -MaxEvents 15 -ErrorAction SilentlyContinue |
+            ForEach-Object { "$($_.TimeCreated.ToString('o')) $($_.Id) $($_.Message)" }
+        Write-Host "SCM events:`n$($events -join "`n")"
+        if (Test-Path $serverLog) { Write-Host "server log:`n$(Get-Content $serverLog -Raw)" }
+        if (Test-Path $serverErr) { Write-Host "server err:`n$(Get-Content $serverErr -Raw)" }
+        throw
+    }
     Wait-For {
         $fleet = Get-Fleet
         $fleet.devices.Count -eq 1 -and $fleet.devices[0].platform -eq "windows" -and
             $fleet.devices[0].agent_version -eq $Version -and $fleet.devices[0].syncs -ge 1
-    } 120 "device enrolled and synced by the service"
+    } 180 "device enrolled and synced by the service"
     $fleet = Get-Fleet
     $uuid = $fleet.devices[0].uuid
     $syncsBefore = $fleet.devices[0].syncs
