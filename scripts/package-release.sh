@@ -81,8 +81,15 @@ else
     skip ".deb: needs dpkg-deb (a Debian/Ubuntu host or container)"
 fi
 if command -v rpmbuild >/dev/null 2>&1; then
-    if VERSION="$version" ARCH=x86_64 bash "$root/packaging/linux/build-rpm.sh" >/dev/null; then
-        ok "rpm: dist/cscanner-agent-$version-1.x86_64.rpm"
+    # build-rpm.sh prints the path it actually wrote as "built <path>"; report that
+    # path, not a guessed file name, so a wrong name is never shown as built.
+    if rpm_out=$(VERSION="$version" ARCH=x86_64 bash "$root/packaging/linux/build-rpm.sh"); then
+        rpm_path=$(printf '%s\n' "$rpm_out" | sed -n 's/^built //p' | tail -n 1)
+        if [ -n "$rpm_path" ] && [ -f "$rpm_path" ]; then
+            ok "rpm: ${rpm_path#"$root"/}"
+        else
+            skip ".rpm: packaging/linux/build-rpm.sh did not report a built package"
+        fi
     else
         skip ".rpm: packaging/linux/build-rpm.sh failed"
     fi
