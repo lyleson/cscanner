@@ -272,8 +272,6 @@ func New(cfg Config) (*Agent, error) {
 		a.installer = &update.Installer{LivePath: exe, StateDir: cfg.StateDir, Service: cfg.Service, Logger: cfg.Logger}
 	} else if cfg.UpdateInstall {
 		return nil, errors.New("--update-install requires --update-url")
-	} else if cfg.Service != "" {
-		return nil, errors.New("--service requires --update-url")
 	}
 	tlsConfig := &tls.Config{
 		MinVersion:         tls.VersionTLS12,

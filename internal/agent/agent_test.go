@@ -145,6 +145,24 @@ func runAgent(t *testing.T, a *Agent, ctx context.Context) error {
 	}
 }
 
+// The MSI always passes -service so an update can restart the SCM service. A
+// service name without an update origin is valid: the agent runs normally and
+// simply has no installer to restart.
+func TestServiceNameWithoutUpdateURLIsAccepted(t *testing.T) {
+	a, err := New(Config{
+		ServerURL: "https://example.test",
+		StateDir:  t.TempDir(),
+		Service:   "cscanner-agent",
+		Logger:    quietLogger(),
+	})
+	if err != nil {
+		t.Fatalf("New with a service name and no update URL: %v", err)
+	}
+	if a.installer != nil {
+		t.Error("an agent without an update URL has an installer")
+	}
+}
+
 func TestRunSyncsAndKeepsGoing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

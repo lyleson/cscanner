@@ -132,6 +132,9 @@ approval.
 
 ### Agent
 
+- The agent accepts `-service` without `-update-url`, so the MSI-installed SCM service
+  starts before an update origin is configured. A service name alone does not create an
+  installer; it only lets a later verified update restart the service.
 - Persisted device identity and a durable, bounded local queue that preserves item order,
   reports pressure, prunes low-value logs first, and never discards findings or patch reports
   inside the bounds.

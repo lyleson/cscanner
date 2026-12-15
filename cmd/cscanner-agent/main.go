@@ -39,7 +39,7 @@ func run() error {
 		updateURL   = flag.String("update-url", "", "TUF update repository base URL; enables self-update checks (requires -state-dir)")
 		tufRoot     = flag.String("tuf-root", "", "initial trusted TUF root metadata file, used until a verified rotation replaces it")
 		updateKeep  = flag.Bool("update-install", false, "install a verified update instead of only staging it; the post-install health check still decides")
-		service     = flag.String("service", "", "service that runs this agent (a systemd unit on Linux, an SCM service name on Windows); a successful install restarts it so the new build takes over (requires -update-url)")
+		service     = flag.String("service", "", "service that runs this agent (a systemd unit on Linux, an SCM service name on Windows); a successful update install restarts it so the new build takes over")
 		restart     = flag.String("restart-service", "", "internal: stop and start the Windows service named here; it is the detached half of a -service restart")
 		selftest    = flag.Bool("selftest", false, "check the local state and exit; this is the post-install health check")
 		once        = flag.Bool("once", false, "perform a single sync attempt and exit")
