@@ -81,7 +81,8 @@ enrollment, queue recovery and backup restore use the extracted DEB agent and a
 loopback server; the restored server must accept a sync from the already-enrolled
 agent without a new token. CI writes the observed values into acceptance evidence
 markdown artifacts and uploads the laboratory packages as workflow artifacts. It
-does not tag, publish or create a public release.
+does not tag, publish or create a public release; the three laboratory tags were pushed to
+`origin` separately with owner approval, and no GitHub release exists.
 
 ```bash
 go build ./...
@@ -516,8 +517,9 @@ and [`UPGRADE.md`](UPGRADE.md) §3.
   Maintainer email: pending owner confirmation; do not invent one. The MIT licence and
   existing contributor attribution are preserved.
 - Laboratory release version: `0.1.0-alpha.1`. Production release target: `1.0.0`.
-- Tags to prepare, subject to the version mappings above:
-  `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1`, `linux-agent-v0.1.0-alpha.1`.
+- Tags, subject to the version mappings above: `server-v0.1.0-alpha.1`,
+  `win-agent-v0.1.0-alpha.1` and `linux-agent-v0.1.0-alpha.1`. With the owner's approval they
+  are pushed to `origin` and point at the final commit. No GitHub release exists.
 - Packages, checksums and release manifests are built at `0.1.0-alpha.1`; CI keeps them as
   workflow artifacts. Nothing is published publicly without the owner's explicit approval.
 - Trusted code signing is deferred to the production release. Unsigned laboratory packages
@@ -587,7 +589,7 @@ release is recorded here and in `AGENTS.md` §6.
 | 1 | **Installation, enrollment, service recovery and uninstall acceptance** | Closed for the laboratory release by owner decision (2026-12-15), on condition that the automated acceptance run generates the evidence. CI builds the `0.1.0-alpha.1` MSI, `.deb`, `.rpm` and server image. The Windows job runs `scripts/acceptance-windows-msi.ps1`: clean-runner check, MSI install, service registration and recovery policy, enrollment, service sync, kill and SCM restart, sync growth and uninstall with retained state. The Linux job installs, upgrades, removes and purges the `.deb`; the RPM job does the same in Fedora; the image job probes HTTPS on loopback; the service recovery harnesses exercise real systemd and SCM restarts. Evidence markdown is uploaded as a workflow artifact. The manual `DEPLOYMENT.md` §10 runbook stays as the operator procedure on real hosts; it is no longer a gate for the laboratory release. |
 | 2 | **Windows code signing** | Deferred to the production `1.0.0` release by owner decision (2026-12-15). Unsigned laboratory packages are approved for controlled testing and do not block laboratory development. `scripts/sign-windows.ps1` and its certificate methods stay in place; run it with the owner's `.pfx` or store thumbprint for a trusted production build. |
 | 3 | **Backup and restore with an enrolled agent** | Closed for the laboratory release by owner decision (2026-12-15), on condition that the automated validation generates the evidence. `scripts/test-linux-enrollment.sh` enrolls a DEB-extracted agent, records identity and sync count, writes the backup, checks the archive holds the CA, policy key and audit trail, refuses a restore over a populated directory, restores into an empty directory, and proves the same enrolled agent syncs again without an enrollment token. Observed values are written to an evidence artifact. The manual `DEPLOYMENT.md` §6.1 runbook stays as the operator procedure. |
-| 4 | **Laboratory tags, packages, checksums and manifests** | Prepared by owner decision (2026-12-15). Laboratory version `0.1.0-alpha.1`, with tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and `linux-agent-v0.1.0-alpha.1`, subject to the MSI/RPM version mappings in §4. CI packages and checksums are workflow artifacts, not a public release. Public publication needs the owner's explicit approval; production target is `1.0.0`. |
+| 4 | **Laboratory tags, packages, checksums and manifests** | Prepared by owner decision (2026-12-15). Laboratory version `0.1.0-alpha.1`, with tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and `linux-agent-v0.1.0-alpha.1`, subject to the MSI/RPM version mappings in §4. The owner approved pushing the three tags, and they are pushed to `origin` pointing at the final commit. No GitHub release exists. CI packages and checksums are workflow artifacts, not a public release. Public publication needs the owner's explicit approval; production target is `1.0.0`. |
 | 5 | **MSIX** | Closed by formal owner decision (2026-12-15): no MSIX package is provided for this release. The technical reasons remain: `desktop6:Service` cannot carry the SCM recovery actions and an immutable MSIX install path defeats in-place update and rollback. |
 
 Closed by increment 22, and so no longer a blocker: **no console for releases or rollouts** (the

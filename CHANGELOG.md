@@ -5,11 +5,13 @@ Publisher, manufacturer and public-facing maintainer: **Kline**; the maintainer 
 pending confirmation. Unsigned laboratory packages are approved for controlled testing and
 trusted signing is deferred to production. `DEVELOPMENT.md` §10 records the owner decisions
 and what remains for a production release. Nothing is published publicly without owner
-approval.
+approval. The three laboratory tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and
+`linux-agent-v0.1.0-alpha.1` are pushed to `origin` with owner approval; no GitHub release
+exists.
 
 ## Unreleased
 
-### Laboratory release 0.1.0-alpha.1 (prepared, not publicly published)
+### Laboratory release 0.1.0-alpha.1 (tags pushed, no GitHub release)
 
 - Product identity: MSI `Manufacturer` and `.deb` `Maintainer` are Kline; CScanner remains the
   product name. The MIT licence and contributor attribution are unchanged.
@@ -22,6 +24,9 @@ approval.
   without re-enrollment. Packages and evidence are workflow artifacts, not a public release.
 - Owner decisions recorded: installation and backup/restore accepted through disposable test
   environments with generated evidence; code signing deferred to production; no MSIX.
+- Tags: with owner approval, `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and
+  `linux-agent-v0.1.0-alpha.1` are pushed to `origin` and point at the final commit. No GitHub
+  release exists; packages, checksums and manifests stay workflow artifacts.
 
 ### Server
 
