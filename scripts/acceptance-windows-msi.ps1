@@ -168,11 +168,13 @@ try {
     ) | Set-Content -Path $systemCmd -Encoding ascii
     $diagName = "cscanner-system-check"
     try {
-        New-Service -Name $diagName -BinaryPathName "cmd.exe /c `"$systemCmd`"" -StartupType Manual | Out-Null
-        Start-Service -Name $diagName
-        Wait-For { (Get-Service $diagName).Status -eq "Stopped" } 180 "LocalSystem once run"
+        $action = New-ScheduledTaskAction -Execute $env:ComSpec -Argument "/c `"$systemCmd`""
+        $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+        Register-ScheduledTask -TaskName $diagName -Action $action -Principal $principal -Force | Out-Null
+        Start-ScheduledTask -TaskName $diagName
+        Wait-For { (Get-ScheduledTask -TaskName $diagName).State -eq "Ready" } 180 "LocalSystem once run"
     } finally {
-        Remove-Service -Name $diagName -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $diagName -Confirm:$false -ErrorAction SilentlyContinue
     }
     $systemOut = if (Test-Path $systemLog) { Get-Content $systemLog -Raw } else { "" }
     if ($systemOut -notmatch '"msg":"sync completed"') {
