@@ -138,7 +138,9 @@ try {
         throw "service command line does not carry the server URL and CA: $($svc.PathName)"
     }
     $recovery = (& sc.exe qfailure cscanner-agent) -join "`n"
-    if ($LASTEXITCODE -ne 0 -or ([regex]::Matches($recovery, "RESTART\s*:?\s*120000", "IgnoreCase")).Count -lt 3) {
+    if ($LASTEXITCODE -ne 0 -or
+        ([regex]::Matches($recovery, "RESTART\s*--\s*Delay\s*=\s*120000", "IgnoreCase")).Count -ne 3 -or
+        $recovery -notmatch "RESET_PERIOD[\s\S]*86400") {
         throw "unexpected recovery policy: $recovery"
     }
     if ($svc.PathName.Contains($token)) { throw "enrollment token appears in the service command line" }
