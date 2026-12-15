@@ -10,12 +10,14 @@ root=$(cd -- "$root" && pwd)
 cd "$root"
 mkdir -p dist/acceptance
 
-# Evidence markdown from each job.
-find . -mindepth 2 -type f -path '*/dist/acceptance/*.md' \
+# Evidence markdown from each job. upload-artifact keeps the path below the
+# uploaded directory, so it is <artifact>/acceptance/<name>.md.
+find . -mindepth 3 -type f -path '*/acceptance/*.md' \
     ! -path './dist/acceptance/*' -exec cp {} dist/acceptance/ \;
 
-# Per-product binary directories.
-find . -mindepth 1 -type d -path '*/dist/release/*-v*' | while read -r dir; do
+# Per-product binary directories. upload-artifact strips dist/release, so they
+# arrive as <artifact>/agent-v<version>, <artifact>/cli-v<version>, and so on.
+find . -mindepth 2 -maxdepth 2 -type d -name '*-v*' | while read -r dir; do
     cp -r "$dir" .
 done
 

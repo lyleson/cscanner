@@ -7,6 +7,10 @@ set -euo pipefail
 umask 077
 agent=${1:?pass the extracted agent path}
 evidence_dir=${EVIDENCE_DIR:-}
+if [[ -n "$evidence_dir" ]]; then
+    mkdir -p "$evidence_dir"
+    evidence_dir=$(cd -- "$evidence_dir" && pwd)
+fi
 lab=$(mktemp -d)
 pid=
 cleanup() {
@@ -97,7 +101,6 @@ jq -e '(.items | length) == 0' state/queue.json
 syncs_after=$(jq -r '.devices[0].syncs' fleet.json)
 echo "linux agent and backup/restore acceptance passed: device $uuid_before, syncs $syncs_before -> $syncs_after"
 if [[ -n "$evidence_dir" ]]; then
-    mkdir -p "$evidence_dir"
     cat >"$evidence_dir/linux-acceptance.md" <<EOF
 # Linux agent and backup/restore acceptance evidence
 
