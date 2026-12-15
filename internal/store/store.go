@@ -34,10 +34,12 @@ import (
 //
 // Version 2 added the release approvals (`releases`), version 3 the rollouts
 // (`rollouts`) and version 4 the device group each device belongs to and the
-// wave targets that name devices and groups. An older document has none of the
-// added fields, so it is read as-is, migrated in memory and written back in the
-// current shape on the next change; no existing field is reinterpreted.
-const schemaVersion = 4
+// wave targets that name devices and groups, and version 5 the vulnerability
+// assessment and lifecycle-managed vulnerability findings. An older document
+// has none of the added fields, so it is read as-is, migrated in memory and
+// written back in the current shape on the next change; no existing field is
+// reinterpreted.
+const schemaVersion = 5
 
 // minStateVersion is the oldest format this build can read. A document newer
 // than schemaVersion is refused rather than half-understood, because a server
@@ -150,9 +152,15 @@ type Device struct {
 	// Assessment holds the server-derived patch findings. They live apart from
 	// the agent's Findings because they are replaced as a set by each complete
 	// assessment, whereas agent findings are upserted (ARCHITECTURE.md §6.1.4).
-	Assessment []Finding      `json:"assessment,omitempty"`
-	JobResult  []v1.JobResult `json:"job_results,omitempty"`
-	Logs       []v1.LogEntry  `json:"logs,omitempty"`
+	Assessment []Finding `json:"assessment,omitempty"`
+	// VulnFindings holds server-derived CVE findings detected from inventory
+	// and patch state against vulnerability intelligence. Unlike patch
+	// findings, resolved entries stay on record with lifecycle timestamps until
+	// retention removes them, and an incomplete assessment never resolves them.
+	VulnFindings []Finding       `json:"vuln_findings,omitempty"`
+	Vuln         *VulnAssessment `json:"vulnerability_assessment,omitempty"`
+	JobResult    []v1.JobResult  `json:"job_results,omitempty"`
+	Logs         []v1.LogEntry   `json:"logs,omitempty"`
 
 	// Identity is absent until the device enrolls.
 	Identity *Identity `json:"identity,omitempty"`
@@ -172,6 +180,25 @@ type Finding struct {
 	FirstSeen  time.Time         `json:"first_seen"`
 	LastSeen   time.Time         `json:"last_seen"`
 	Evidence   map[string]string `json:"evidence,omitempty"`
+
+	// Enrichment carried from vulnerability intelligence.
+	Summary        string  `json:"summary,omitempty"`
+	CVSSScore      float64 `json:"cvss_score,omitempty"`
+	CVSSVector     string  `json:"cvss_vector,omitempty"`
+	EPSSScore      float64 `json:"epss_score,omitempty"`
+	EPSSPercentile float64 `json:"epss_percentile,omitempty"`
+	KEV            bool    `json:"kev,omitempty"`
+	KEVAdded       string  `json:"kev_added,omitempty"`
+	KEVDueDate     string  `json:"kev_due_date,omitempty"`
+
+	// Lifecycle and triage state. State is open, resolved or exception;
+	// Acknowledged records an operator acknowledgement of an open finding.
+	ResolvedAt     *time.Time `json:"resolved_at,omitempty"`
+	Acknowledged   bool       `json:"acknowledged,omitempty"`
+	AcknowledgedAt *time.Time `json:"acknowledged_at,omitempty"`
+	AcknowledgedBy string     `json:"acknowledged_by,omitempty"`
+	Note           string     `json:"note,omitempty"`
+	Reopens        int        `json:"reopens,omitempty"`
 }
 
 // Open opens (and creates if needed) the store in dir.
@@ -1017,6 +1044,11 @@ func (d *Device) openFindings() int {
 			n++
 		}
 	}
+	for _, f := range d.VulnFindings {
+		if f.State == v1.FindingOpen {
+			n++
+		}
+	}
 	return n
 }
 
@@ -1038,25 +1070,30 @@ func (d *Device) pruneSeen(now time.Time) {
 
 // DeviceSummary is the read model used by the API and the console.
 type DeviceSummary struct {
-	UUID            string         `json:"uuid"`
-	Platform        string         `json:"platform"`
-	Arch            string         `json:"arch"`
-	AgentVersion    string         `json:"agent_version"`
-	Channel         string         `json:"channel"`
-	ProtocolVersion int            `json:"protocol_version"`
-	PolicyRevision  int64          `json:"policy_revision"`
-	Jobs            []JobView      `json:"jobs,omitempty"`
-	FirstSeen       time.Time      `json:"first_seen"`
-	LastSeen        time.Time      `json:"last_seen"`
-	Syncs           int            `json:"syncs"`
-	OS              *v1.OSInfo     `json:"os,omitempty"`
-	SoftwareCount   int            `json:"software_count"`
-	InventoryAt     *time.Time     `json:"inventory_at,omitempty"`
-	Patch           *PatchSummary  `json:"patch,omitempty"`
-	Queue           *v1.QueueState `json:"queue,omitempty"`
-	Findings        []Finding      `json:"findings,omitempty"`
-	OpenFindings    int            `json:"open_findings"`
-	Identity        *IdentityView  `json:"identity,omitempty"`
+	UUID            string          `json:"uuid"`
+	Platform        string          `json:"platform"`
+	Arch            string          `json:"arch"`
+	AgentVersion    string          `json:"agent_version"`
+	Channel         string          `json:"channel"`
+	ProtocolVersion int             `json:"protocol_version"`
+	PolicyRevision  int64           `json:"policy_revision"`
+	Jobs            []JobView       `json:"jobs,omitempty"`
+	FirstSeen       time.Time       `json:"first_seen"`
+	LastSeen        time.Time       `json:"last_seen"`
+	Syncs           int             `json:"syncs"`
+	OS              *v1.OSInfo      `json:"os,omitempty"`
+	SoftwareCount   int             `json:"software_count"`
+	InventoryAt     *time.Time      `json:"inventory_at,omitempty"`
+	Patch           *PatchSummary   `json:"patch,omitempty"`
+	Queue           *v1.QueueState  `json:"queue,omitempty"`
+	Findings        []Finding       `json:"findings,omitempty"`
+	OpenFindings    int             `json:"open_findings"`
+	Identity        *IdentityView   `json:"identity,omitempty"`
+	Vuln            *VulnAssessment `json:"vulnerability_assessment,omitempty"`
+
+	// Inventory is the raw snapshot for server-side vulnerability correlation;
+	// it is never serialised into the API.
+	Inventory *v1.InventoryItem `json:"-"`
 
 	// Reported is the raw patch item, for the server's own assessment. It is
 	// never serialised: the API exposes the verdict, not the raw report.
@@ -1109,9 +1146,10 @@ func (s *Store) Devices() []DeviceSummary {
 
 	out := make([]DeviceSummary, 0, len(s.state.Devices))
 	for _, d := range s.state.Devices {
-		findings := make([]Finding, 0, len(d.Findings)+len(d.Assessment))
+		findings := make([]Finding, 0, len(d.Findings)+len(d.Assessment)+len(d.VulnFindings))
 		findings = append(findings, d.Findings...)
 		findings = append(findings, d.Assessment...)
+		findings = append(findings, d.VulnFindings...)
 		sum := DeviceSummary{
 			UUID:            d.UUID,
 			Platform:        d.Platform,
@@ -1131,6 +1169,14 @@ func (s *Store) Devices() []DeviceSummary {
 			sum.SoftwareCount = len(inv.Software)
 			at := inv.CollectedAt
 			sum.InventoryAt = &at
+			copyInv := *inv
+			copyInv.Software = append([]v1.SoftwareItem(nil), inv.Software...)
+			sum.Inventory = &copyInv
+		}
+		if d.Vuln != nil {
+			v := *d.Vuln
+			v.Reasons = append([]string(nil), d.Vuln.Reasons...)
+			sum.Vuln = &v
 		}
 		if d.Queue != nil {
 			queue := *d.Queue

@@ -31,6 +31,7 @@ import (
 	"cscanner/internal/server"
 	"cscanner/internal/store"
 	"cscanner/internal/tlsutil"
+	"cscanner/internal/vulnintel"
 )
 
 func main() {
@@ -60,7 +61,17 @@ func run() error {
 		restorePath = flag.String("restore", "", "replace the data directory with the archive at this path and exit; the data directory must be empty or absent")
 		showVersion = flag.Bool("version", false, "print version and exit")
 		logLevel    = flag.String("log-level", "info", "log level: debug, info, warn, error")
+		vulnFeeds   = flag.String("vuln-feeds", "nvd,kev,epss", "comma-separated public vulnerability feeds to ingest: nvd, kev, epss, vendor; use none to disable ingestion")
+		vulnNVDURL  = flag.String("vuln-nvd-url", vulnintel.DefaultNVDURL, "NVD CVE API 2.0 endpoint")
+		vulnKEVURL  = flag.String("vuln-kev-url", vulnintel.DefaultKEVURL, "CISA KEV JSON feed endpoint")
+		vulnEPSSURL = flag.String("vuln-epss-url", vulnintel.DefaultEPSSURL, "FIRST EPSS CSV endpoint")
+		vulnNVDKey  = flag.String("vuln-nvd-api-key", "", "optional NVD API key (defaults to CSCANNER_NVD_API_KEY); never logged")
+		vulnEvery   = flag.Duration("vuln-sync-interval", 6*time.Hour, "how often vulnerability intelligence feeds refresh")
+		vulnMaxAge  = flag.Duration("vuln-max-age", 24*time.Hour, "how old a successful feed update may be before assessments are treated as incomplete")
+		vulnNoStart = flag.Bool("vuln-no-startup-refresh", false, "do not refresh vulnerability feeds when the server starts")
 	)
+	var vendorFeeds stringList
+	flag.Var(&vendorFeeds, "vuln-vendor-feed", "repeatable name=url vendor advisory feed (JSON advisories with fixed versions)")
 	flag.Parse()
 
 	if *showVersion {
@@ -162,6 +173,23 @@ func run() error {
 		defer auditLog.Close()
 	}
 
+	intel, err := vulnintel.Open(filepath.Join(dir, "vuln-intel.json"))
+	if err != nil {
+		return fmt.Errorf("opening vulnerability intelligence: %w", err)
+	}
+	feedConfigs, err := vulnerabilityFeedConfigs(*vulnFeeds, *vulnNVDURL, *vulnKEVURL, *vulnEPSSURL, vendorFeeds)
+	if err != nil {
+		return err
+	}
+	var intelFetcher *vulnintel.Fetcher
+	if len(feedConfigs) > 0 {
+		key := *vulnNVDKey
+		if key == "" {
+			key = os.Getenv("CSCANNER_NVD_API_KEY")
+		}
+		intelFetcher = &vulnintel.Fetcher{Store: intel, Configs: feedConfigs, NVDAPIKey: key}
+	}
+
 	catalogue := patch.Empty()
 	if *catPath != "" {
 		catalogue, err = patch.LoadFile(*catPath)
@@ -226,6 +254,11 @@ func run() error {
 		ReadyMinFree:      *readyMin,
 		NotifyURL:         *notifyURL,
 		NotifySilentAfter: *notifyAfter,
+		Intel:             intel,
+		IntelFetcher:      intelFetcher,
+		IntelInterval:     *vulnEvery,
+		IntelMaxAge:       *vulnMaxAge,
+		IntelSyncOnStart:  !*vulnNoStart,
 	}
 	if *enrollFile != "" {
 		enrollment, err := newEnrollment(dir, *enrollFile)
@@ -279,6 +312,8 @@ func run() error {
 		"catalogue_version", catalogue.Version,
 		"catalogue_entries", len(catalogue.Entries),
 		"catalogue_baselines", len(catalogue.Baselines),
+		"vuln_intel_path", intel.Path(),
+		"vuln_feeds", len(feedConfigs),
 		"enrollment", cfg.Enrollment != nil,
 		"operator_accounts", accountCount,
 		"audit_log", auditPath,
@@ -300,6 +335,67 @@ func run() error {
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)
 	}
+}
+
+// stringList collects repeatable flag values.
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+
+func (s *stringList) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
+// vulnerabilityFeedConfigs turns the operator flags into feed declarations.
+// A vendor feed flag is name=url; names are unique so health stays readable.
+func vulnerabilityFeedConfigs(list, nvdURL, kevURL, epssURL string, vendors stringList) ([]vulnintel.FeedConfig, error) {
+	var out []vulnintel.FeedConfig
+	seen := map[string]bool{}
+	for _, raw := range strings.Split(list, ",") {
+		name := strings.ToLower(strings.TrimSpace(raw))
+		if name == "" {
+			continue
+		}
+		if name == "none" {
+			if len(vendors) > 0 {
+				return nil, errors.New("-vuln-vendor-feed cannot be combined with -vuln-feeds none")
+			}
+			return nil, nil
+		}
+		var cfg vulnintel.FeedConfig
+		switch name {
+		case "nvd":
+			cfg = vulnintel.FeedConfig{Name: "nvd", Kind: vulnintel.KindNVD, URL: nvdURL}
+		case "kev":
+			cfg = vulnintel.FeedConfig{Name: "kev", Kind: vulnintel.KindKEV, URL: kevURL}
+		case "epss":
+			cfg = vulnintel.FeedConfig{Name: "epss", Kind: vulnintel.KindEPSS, URL: epssURL}
+		case "vendor":
+			continue // vendor feeds are declared one by one with -vuln-vendor-feed
+		default:
+			return nil, fmt.Errorf("unknown vulnerability feed %q (want nvd, kev, epss, vendor or none)", name)
+		}
+		if seen[cfg.Name] {
+			continue
+		}
+		seen[cfg.Name] = true
+		out = append(out, cfg)
+	}
+	for i, raw := range vendors {
+		name, rawURL, ok := strings.Cut(strings.TrimSpace(raw), "=")
+		name = strings.ToLower(strings.TrimSpace(name))
+		rawURL = strings.TrimSpace(rawURL)
+		if !ok || name == "" || rawURL == "" {
+			return nil, fmt.Errorf("-vuln-vendor-feed[%d]: want name=url", i)
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("-vuln-vendor-feed: duplicate feed name %q", name)
+		}
+		seen[name] = true
+		out = append(out, vulnintel.FeedConfig{Name: name, Kind: vulnintel.KindVendor, URL: rawURL})
+	}
+	return out, nil
 }
 
 // newEnrollment loads the enrollment token file and opens (or creates) the

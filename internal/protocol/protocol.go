@@ -69,6 +69,8 @@ const (
 	// CodeUnknownRollout answers a rollout decision for an id the server does
 	// not hold, so a script can tell it from a malformed request.
 	CodeUnknownRollout = "unknown_rollout"
+	// CodeUnknownFinding answers triage for a CVE the device does not hold.
+	CodeUnknownFinding = "unknown_finding"
 
 	// Policy and jobs (AGENT_SPEC.md §8, §10). An agent rejects a policy it
 	// cannot verify or that moves backwards, and the server rejects a job

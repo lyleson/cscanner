@@ -20,7 +20,10 @@ hosted service.
 > that install the service definitions and their supervisor retry policy (Windows MSI, Linux
 > `.deb`/`.rpm`, server container image). The console renders the fleet, the release
 > decisions and the rollouts: [`DEVELOPMENT.md`](DEVELOPMENT.md)
-> §10 lists every release blocker. The documents below are normative: implementation work must
+> §10 lists every release blocker. Server-side vulnerability intelligence is implemented:
+> NVD, CISA KEV, EPSS and vendor advisory ingestion, local storage, incremental/scheduled
+> refresh, CVE correlation with vendor version matching, enrichment, finding lifecycle, feed
+> health and console findings. The documents below are normative: implementation work must
 > comply with them. See [`AGENTS.md`](AGENTS.md) for the change-control rules that protect them.
 
 ---
@@ -215,6 +218,19 @@ Implemented today:
   leaves the previous findings in place, and a device with no catalogue baseline is
   reported as `catalogue_gap`, never as patched.
 
+- Vulnerability intelligence: the server ingests NVD CVE API 2.0, CISA KEV, FIRST EPSS and
+  repeatable vendor advisory feeds (`-vuln-feeds`, `-vuln-vendor-feed name=url`), stores data in
+  `<data-dir>/vuln-intel.json`, refreshes incrementally on a schedule (`-vuln-sync-interval`,
+  default 6h), and correlates each device's software and patch inventory against vendor fixed
+  versions and NVD CPE ranges. Findings include CVSS, CISA KEV and EPSS enrichment, plus
+  lifecycle state: open, resolved, reopened, acknowledged or exception. Operators read feed
+  health at `GET /api/v1/admin/vuln-intel`, force a refresh with
+  `POST /api/v1/admin/vuln-intel/refresh`, and triage findings with
+  `POST /api/v1/admin/findings`; both writes are admin-only and audited. The console shows feed
+  health and the actual findings. An incomplete endpoint report or an unavailable, failed or
+  stale feed marks the assessment incomplete and never clean, and never resolves existing
+  findings. Detection tests and fixed acceptance criteria are in `DEVELOPMENT.md` §10
+  increment 28.
 - Packaging: `packaging/` builds the Windows agent MSI (the service plus its SCM failure
   actions), the Linux agent `.deb` and `.rpm` (the systemd unit with `Restart=on-failure`) and
   the server container image, stamping the release version into each binary. The agent

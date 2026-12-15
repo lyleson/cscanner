@@ -206,6 +206,20 @@ the other.
   agent's own findings and recomputed on read for display. An incomplete report stores no
   verdict and leaves the previous findings in place; a device with no baseline is reported
   as `catalogue_gap`, never as patched.
+- `vulnerability intelligence` (`internal/vulnintel`): the server fetches NVD CVE API 2.0,
+  CISA KEV, FIRST EPSS and operator-configured vendor advisory feeds on a schedule
+  (`-vuln-sync-interval`, default 6h), with incremental NVD `lastMod` windows and
+  ETag/Last-Modified conditional requests. Data is stored locally in
+  `<data-dir>/vuln-intel.json` (schema 1, atomic, 0600). Each device's inventory and complete
+  patch report are correlated against vendor fixed versions (Debian/Ubuntu dpkg order, Red Hat
+  RPM order, Microsoft build/KB rules) and NVD CPE ranges. Detected CVEs carry CVSS, CISA KEV
+  and EPSS enrichment and a persisted lifecycle: open, resolved (with `resolved_at`), reopened
+  with a reopen count, and operator acknowledgement or exception through
+  `POST /api/v1/admin/findings` (audited). An incomplete report or an unavailable, failed or
+  stale feed marks the assessment incomplete with reasons and never resolves previous findings
+  or presents the endpoint as clean. Feed health is served at `GET /api/v1/admin/vuln-intel`,
+  forced through `POST /api/v1/admin/vuln-intel/refresh`, and rendered with the actual findings
+  in the console.
 - `enrollment` (design in `AGENT_SPEC.md` §4): single-use tokens from an
   operator-supplied file, a persisted Ed25519 agent CA under the data directory, a device id
   the server issues, and a client certificate bound to it. With enrollment configured, a sync
@@ -318,6 +332,8 @@ no independently downloadable executable plugin exists in the initial release.
 | `release` | channel, version, sha256, state (approved/rejected), not_before, decided_at, decided_by | The channel's install pointer. Approval is a server decision; authenticity is a TUF decision |
 | `rollout` | id, channel, version, sha256, waves (percent, device ids, groups, promote_on_health, starts_after, window), starts_at, state (active/halted/cancelled), created_at, created_by | Narrows the channel's pointer wave by wave; progress and failures are derived from device reports, not stored |
 | `device` (group) | device id, group | Set by an admin through `POST /api/v1/admin/device-group`; a wave can target the group by name, and a device cannot set its own |
+| `vulnerability_intel` | feed statuses, CVEs (CVSS/KEV/EPSS/CPE), vendor advisories (package/product, fixed versions/build/KBs) | Server-local `<data-dir>/vuln-intel.json`, schema 1; never trusted by or sent to agents |
+| `vuln_finding` | device id, CVE, severity, CVSS/EPSS/KEV enrichment, evidence, first/last seen, state (open/resolved/exception), acknowledged, note, resolved_at, reopens | Server-derived per device in `state.json`; lifecycle is preserved across assessments and incomplete never resolves |
 | `audit_event` | actor, action, object, before/after digest, timestamp | Append-only |
 
 Local agent tables mirror the subset the agent needs to queue results and hold policy.

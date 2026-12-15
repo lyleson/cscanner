@@ -3,6 +3,7 @@ package server
 import (
 	"html/template"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"cscanner/internal/protocol"
 	"cscanner/internal/protocol/v1"
 	"cscanner/internal/store"
+	"cscanner/internal/vulnintel"
 )
 
 // The console is server-rendered HTML with no external assets, so it works on
@@ -87,6 +89,30 @@ type consoleView struct {
 	AuditDamaged   int
 	AuditTruncated bool
 	Retention      string
+
+	IntelHealth    vulnintel.HealthView
+	VulnRows       []vulnFindingRow
+	VulnIncomplete int
+}
+
+// vulnFindingRow is one detected CVE with its endpoint and triage label.
+type vulnFindingRow struct {
+	DeviceID string
+	Finding  store.Finding
+	Triage   string
+}
+
+func findingTriage(f store.Finding) string {
+	switch {
+	case f.State == v1.FindingResolved:
+		return "resolved"
+	case f.State == v1.FindingException:
+		return "exception (accepted)"
+	case f.Acknowledged:
+		return "acknowledged"
+	default:
+		return "open"
+	}
 }
 
 func incompleteAssessment(d deviceView) bool {
@@ -122,23 +148,42 @@ func filterFleet(devices []deviceView, filter string) []deviceView {
 // handleConsole renders the read-only fleet, release and rollout view.
 func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
+	devices := s.deviceViews()
 	view := consoleView{
-		Version:    buildinfo.Version,
-		Now:        now,
-		Enrollment: s.enroll != nil,
-		Totals:     s.data.Totals(),
-		Releases:   s.releaseViews(),
-		Rollouts:   s.rolloutViews(now),
-		Devices:    s.deviceViews(),
-		AuditOn:    s.audit != nil,
-		Retention:  audit.RetentionPolicy,
+		Version:     buildinfo.Version,
+		Now:         now,
+		Enrollment:  s.enroll != nil,
+		Totals:      s.data.Totals(),
+		Releases:    s.releaseViews(),
+		Rollouts:    s.rolloutViews(now),
+		Devices:     devices,
+		AuditOn:     s.audit != nil,
+		Retention:   audit.RetentionPolicy,
+		IntelHealth: s.vulnIntelHealth(now),
 	}
 	// Count coverage across the whole fleet before narrowing the device table.
-	for _, d := range view.Devices {
+	for _, d := range devices {
 		if incompleteAssessment(d) {
 			view.Incomplete++
 		}
+		if d.Vuln == nil || !d.Vuln.Complete {
+			view.VulnIncomplete++
+		}
+		for _, f := range d.Findings {
+			if f.Source == v1.SourceVuln {
+				view.VulnRows = append(view.VulnRows, vulnFindingRow{DeviceID: d.UUID, Finding: f, Triage: findingTriage(f)})
+			}
+		}
 	}
+	sort.Slice(view.VulnRows, func(i, j int) bool {
+		if view.VulnRows[i].Finding.KEV != view.VulnRows[j].Finding.KEV {
+			return view.VulnRows[i].Finding.KEV
+		}
+		if view.VulnRows[i].Finding.Identifier == view.VulnRows[j].Finding.Identifier {
+			return view.VulnRows[i].DeviceID < view.VulnRows[j].DeviceID
+		}
+		return view.VulnRows[i].Finding.Identifier < view.VulnRows[j].Finding.Identifier
+	})
 	view.FleetFilter = r.URL.Query().Get("fleet")
 	view.Devices = filterFleet(view.Devices, view.FleetFilter)
 	auditPart := s.consoleAudit()
@@ -319,8 +364,8 @@ const consoleHTML = `<!doctype html>
   <span class="sub">server <code>{{.Version}}</code> &middot; read-only view &middot; <span class="nowrap">{{ts .Now}}</span></span>
 </header>
 <nav aria-label="Console sections">
-  <a href="#devices">Devices</a><a href="#releases">Releases</a>
-  <a href="#rollouts">Rollouts</a><a href="#audit">Audit trail</a>
+  <a href="#vulnerabilities">Vulnerabilities</a><a href="#devices">Devices</a>
+  <a href="#releases">Releases</a><a href="#rollouts">Rollouts</a><a href="#audit">Audit trail</a>
 </nav>
 
 <div class="cards">
@@ -329,7 +374,62 @@ const consoleHTML = `<!doctype html>
   <div class="card"><b>{{.Totals.MissingPatches}}</b><span>missing patches</span></div>
   <div class="card{{if .Incomplete}} warn{{end}}"><b>{{.Incomplete}}</b><span>incomplete assessments</span></div>
   <div class="card"><b>{{.Totals.PendingReboot}}</b><span>pending reboot</span></div>
+  <div class="card{{if not .IntelHealth.Available}} warn{{end}}"><b>{{.IntelHealth.Status}}</b><span>intelligence feeds</span></div>
+  <div class="card{{if .VulnIncomplete}} warn{{end}}"><b>{{.VulnIncomplete}}</b><span>incomplete vulnerability assessments</span></div>
 </div>
+
+<section id="vulnerabilities">
+<h2>Vulnerability intelligence</h2>
+{{if .IntelHealth.Feeds}}
+<div class="scroll">
+<table class="stack">
+  <thead><tr><th>Feed</th><th>Kind</th><th>Status</th><th>Last success</th><th>Last error</th><th>Items</th></tr></thead>
+  <tbody>
+  {{range .IntelHealth.Feeds}}
+    <tr>
+      <td class="mono" data-label="Feed">{{.Name}}</td>
+      <td data-label="Kind">{{.Kind}}</td>
+      <td data-label="Status"><span class="badge{{if ne .Status "fresh"}} warn{{end}}">{{.Status}}</span></td>
+      <td data-label="Last success">{{if .LastSuccess}}{{ago .LastSuccess}}<br><span class="muted nowrap">{{ts .LastSuccess}}</span>{{else}}<span class="muted">never</span>{{end}}</td>
+      <td data-label="Last error">{{if .LastError}}<span class="wrap">{{.LastError}}</span>{{else}}<span class="muted">&mdash;</span>{{end}}</td>
+      <td class="num" data-label="Items">{{.Items}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="empty">No vulnerability feeds are configured. Vulnerability assessment is unavailable, not clean.</p>
+{{end}}
+<p class="muted">Data updated <span class="nowrap">{{ts .IntelHealth.UpdatedAt}}</span> &middot; {{.IntelHealth.CVEs}} CVEs &middot; {{.IntelHealth.Advisories}} vendor advisories &middot; stale after {{.IntelHealth.StaleAfter}}.</p>
+{{if not .IntelHealth.Available}}
+<p class="empty"><strong>Intelligence is {{.IntelHealth.Status}}.</strong> Endpoints with an unavailable, failed or stale feed are not assessed as clean; previous findings stay in place and the reasons are: {{range $i, $r := .IntelHealth.Reasons}}{{if $i}}; {{end}}{{$r}}{{end}}</p>
+{{end}}
+{{if .VulnRows}}
+<div class="scroll">
+<table class="stack">
+  <thead><tr><th>Device</th><th>CVE</th><th>Severity</th><th>CVSS</th><th>EPSS</th><th>KEV</th><th>Matched package</th><th>Lifecycle</th><th>Last seen</th></tr></thead>
+  <tbody>
+  {{range .VulnRows}}
+    <tr>
+      <td data-label="Device"><span class="mono">{{.DeviceID}}</span></td>
+      <td data-label="CVE"><span class="mono">{{.Finding.Identifier}}</span>{{if .Finding.Summary}}<br><span class="muted wrap">{{.Finding.Summary}}</span>{{end}}</td>
+      <td class="{{.Finding.Severity}}" data-label="Severity">{{.Finding.Severity}}</td>
+      <td class="num" data-label="CVSS">{{if .Finding.CVSSScore}}{{printf "%.1f" .Finding.CVSSScore}}{{else}}<span class="muted">not published</span>{{end}}</td>
+      <td class="num" data-label="EPSS">{{if index .Finding.Evidence "epss_score"}}{{.Finding.EPSSScore}} ({{.Finding.EPSSPercentile}} pct){{else}}<span class="muted">not published</span>{{end}}</td>
+      <td data-label="KEV">{{if .Finding.KEV}}<span class="badge warn">KEV</span>{{if .Finding.KEVDueDate}}<br><span class="muted nowrap">due {{.Finding.KEVDueDate}}</span>{{end}}{{else}}<span class="muted">no</span>{{end}}</td>
+      <td data-label="Matched package"><span class="wrap">{{index .Finding.Evidence "packages"}}</span>{{with index .Finding.Evidence "installed"}}<br><span class="muted">installed {{.}}</span>{{end}}{{with index .Finding.Evidence "fixed"}} &middot; fixed {{.}}{{end}}{{with index .Finding.Evidence "advisories"}}<br><span class="muted">{{.}}</span>{{end}}</td>
+      <td data-label="Lifecycle"><span class="badge{{if ne .Finding.State "open"}} warn{{end}}">{{.Finding.State}}</span><br><span class="muted">{{.Triage}}{{if .Finding.ResolvedAt}} {{tsp .Finding.ResolvedAt}}{{end}}{{if .Finding.Reopens}} &middot; reopened {{.Finding.Reopens}}x{{end}}{{if .Finding.Note}}<br>{{.Finding.Note}}{{end}}</span></td>
+      <td data-label="Last seen">{{ago .Finding.LastSeen}}<br><span class="muted nowrap">{{ts .Finding.LastSeen}}</span><br><span class="muted">first {{ts .Finding.FirstSeen}}</span></td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="empty">{{if .VulnIncomplete}}No vulnerability findings are recorded. {{.VulnIncomplete}} endpoint(s) have an incomplete vulnerability assessment and are not clean.{{else if .IntelHealth.Available}}No known vulnerability findings match the current intelligence for the assessed endpoints.{{else}}No endpoints are assessed as clean while intelligence is unavailable.{{end}}</p>
+{{end}}
+</section>
 
 <section id="releases">
 <h2>Releases</h2>
@@ -468,6 +568,7 @@ const consoleHTML = `<!doctype html>
             <br><span class="muted">assessment: {{if .Verdict.Complete}}{{len .Verdict.Outstanding}} outstanding{{else}}not assessed{{end}}{{if .Verdict.ExpectedBuild}} &middot; expected build {{.Verdict.ExpectedBuild}}{{end}}{{if .Verdict.CatalogueVersion}} &middot; catalogue {{.Verdict.CatalogueVersion}}{{end}}</span>
             {{if .Verdict.Notices}}<br><span class="muted">notices: {{range $i, $n := .Verdict.Notices}}{{if $i}}, {{end}}{{$n.Code}}{{end}}</span>{{end}}
           {{end}}
+          <br><span class="muted">vulnerabilities: {{if .Vuln}}{{if .Vuln.Complete}}{{.Vuln.FindingsCount}} detected &middot; {{.Vuln.OpenCount}} open{{else}}<span class="badge warn">not assessed</span> {{range $i, $r := .Vuln.Reasons}}{{if $i}}; {{end}}{{$r}}{{end}}{{end}}{{else}}<span class="badge warn">not assessed</span>{{end}}</span>
         {{else}}<span class="muted">no patch report</span>{{end}}
       </td>
       <td data-label="Findings">
@@ -552,6 +653,10 @@ const consoleHTML = `<!doctype html>
   Each assessment finding records the <code>catalogue_version</code> that judged
   it, so a verdict that changes on unchanged device data is explained.
   Remediation stays with the OS update mechanism.
+  Vulnerability findings come from server-side correlation of reported software
+  and patch inventory against NVD, CISA KEV, EPSS and vendor fixed-version
+  advisories. A stale or unavailable feed, or an incomplete endpoint report,
+  leaves the endpoint <strong>not assessed</strong>, never clean.
   Release decisions and rollout progress are shown exactly as the API reports
   them: a plan can only narrow the release its channel already approved, and a
   wave stops offering it when its maintenance window closes.

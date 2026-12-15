@@ -62,6 +62,11 @@ const (
 	// ActionRolloutCancel ends a rollout, which returns the channel to its
 	// pointer for every device.
 	ActionRolloutCancel = "rollout.cancel"
+	// ActionVulnIntelRefresh forces an operator-triggered refresh of the
+	// vulnerability intelligence feeds.
+	ActionVulnIntelRefresh = "vuln_intel.refresh"
+	// ActionFindingTriage acknowledges, accepts or reopens a vulnerability finding.
+	ActionFindingTriage = "finding.triage"
 )
 
 // Outcomes. Allowed means the server authorised the action and carried it out;

@@ -126,6 +126,13 @@ notification webhook is operator-configured, outbound only, and does not follow 
 body names a device and the failure text that device reported, so the endpoint it reaches is as
 sensitive as the console it complements and belongs on the management network.
 
+Vulnerability intelligence feeds are untrusted external input: they are fetched over HTTPS
+(plain HTTP only on loopback for tests), response bodies are capped at 64 MiB, vendor batches
+are validated before merging, URLs are operator-configured rather than device-supplied, and the
+feed URL and parse results are never treated as code or sent to agents. A stale, failed or
+missing feed makes vulnerability assessment incomplete rather than clean, and feed and triage
+administrative actions are audited (`vuln_intel.refresh`, `finding.triage`).
+
 Row 5 is covered as well: failures are counted per attempted account and per peer address, and
 at five consecutive failures the key is locked out with a cooldown of thirty seconds that
 doubles per further failure and stops at five minutes. A locked key is refused `429

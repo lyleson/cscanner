@@ -11,6 +11,28 @@ exists.
 
 ## Unreleased
 
+### Vulnerability intelligence (increment 28)
+
+- Automated ingestion of NVD CVE API 2.0, CISA KEV, FIRST EPSS and repeatable vendor advisory
+  JSON feeds, with HTTPS-only URLs (loopback exception for tests), response size limits, ETag /
+  Last-Modified conditional requests and incremental NVD `lastMod` windows.
+- Local intelligence storage at `<data-dir>/vuln-intel.json` (schema 1, atomic, 0600),
+  included in backup/restore; scheduled refresh at `-vuln-sync-interval` (default 6h).
+- Per-device CVE correlation using Debian/Ubuntu dpkg ordering, Red Hat RPM ordering, Microsoft
+  build/KB rules and NVD CPE product ranges; findings carry CVSS, CISA KEV and EPSS enrichment.
+- Finding lifecycle: open, resolved with `resolved_at`, reopened with a reopen count, and
+  operator acknowledgement or exception through audited `POST /api/v1/admin/findings`. An
+  incomplete endpoint report or unavailable, failed or stale feed keeps previous findings and
+  is never shown as clean.
+- Feed health API `GET /api/v1/admin/vuln-intel`, audited manual refresh
+  `POST /api/v1/admin/vuln-intel/refresh`, and console integration showing feed freshness and
+  actual CVE findings with enrichment, matched package/fixed version and lifecycle state.
+- Server state document schema 5 adds persisted vulnerability findings and assessment status;
+  schema 1-4 documents migrate on open. No agent protocol change.
+- Detection accuracy and lifecycle tests in `internal/vulnintel`, `internal/store` and
+  `internal/server`; fixed acceptance criteria in `DEVELOPMENT.md` §10 increment 28. Public
+  endpoints were tested with local fixtures, not fetched live from the development host.
+
 ### Laboratory release 0.1.0-alpha.1 (tags pushed, no GitHub release)
 
 - Product identity: MSI `Manufacturer` and `.deb` `Maintainer` are Kline; CScanner remains the

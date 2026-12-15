@@ -19,6 +19,8 @@ any release that alters a version relationship.
 | Inventory/report schema version | `content_hash` payload `schema_version` | `1` |
 | Patch state schema version | `patch[]` item fields (`installed`, `complete`, …) | `1` (additive fields only; §4.1) |
 | Patch catalogue version | Server `patch_entry` / `os_release_baseline` data | `1` |
+| Vulnerability intelligence store schema | Server `<data-dir>/vuln-intel.json` `schema_version` | `1` |
+| Server state document schema | `state.json` `schema_version` | `5` (migrated from 1-4 on open; §4.4) |
 
 Server, Windows agent and Linux agent versions are independent. Protocol, policy schema,
 inventory schema and update metadata versions are the *contract* between them. The laboratory
@@ -174,8 +176,26 @@ keeps its shape: a wave whose window has closed stops carrying the `update` dire
 agent reads exactly as it reads a channel with no approved release. A plan without
 `window_seconds` behaves as before and has no end, so a stored schema 4 plan needs no
 migration. The device group and the wave targets are stored in the
-state document, which is schema 4; a schema 3 document has neither and is read as-is, so the
-upgrade needs no manual migration.
+state document, which was schema 4 when groups landed; a schema 3 document has neither and is
+read as-is, so the upgrade needs no manual migration. The current schema is 5 (§4.4).
+
+### 4.4 Vulnerability intelligence (server-side, additive)
+
+Increment 28 adds server-side vulnerability intelligence. It changes no agent wire type:
+agents keep reporting the same inventory and patch state, and the server correlates them.
+
+| Addition | Compatibility rule |
+| --- | --- |
+| `GET /api/v1/admin/vuln-intel`, `POST /api/v1/admin/vuln-intel/refresh`, `POST /api/v1/admin/findings` | Operator-only, additive API. Reading health takes a viewer; refresh and triage take an admin. No agent calls them. |
+| `vulnerability_assessment` on devices and enriched fields on findings (`cvss_score`, `cvss_vector`, `epss_score`, `epss_percentile`, `kev`, `kev_added`, `kev_due_date`, `resolved_at`, `acknowledged*`, `note`, `reopens`) | Additive JSON fields. Older clients ignore them. Finding states remain `open`, `resolved`, `exception`; acknowledgement is a separate boolean. |
+| Error code `unknown_finding` | Stable additive v1 vocabulary for triage of a CVE the device does not hold. |
+| Local intelligence store `vuln-intel.json`, schema 1 | Server-local file under the data directory, included in backup/restore. A newer schema is refused at open. It is separate from `state.json`. |
+| Server state document schema 5 | Adds `vuln_findings` and `vulnerability_assessment` per device. A schema 1-4 document has none and is read and migrated on open; no existing field changes meaning. |
+
+Feed data is untrusted input: parsers reject oversized bodies, enforce HTTPS except loopback,
+and validate the whole vendor batch before merging. An unavailable, failed or stale feed never
+resolves a finding or marks an endpoint clean; `COMPATIBILITY.md` support windows are
+unchanged because no agent protocol version moves.
 
 ## 5. Deprecation and migration policy
 

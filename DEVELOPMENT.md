@@ -575,6 +575,54 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 25 | Read-only audit view over the API and the console, with the retention rule stated in the answer and the documents | done |
 | 26 | Operator CLI `audit` command: the API's filters and retention facts in a terminal table | done |
 | 27 | CI hardening: `-race` tests, a `govulncheck` scan and a Windows build-and-test job on the patched toolchain the release build uses, plus a job that builds and tests with `go.mod`'s minimum toolchain | done |
+| 28 | Vulnerability intelligence: NVD, CISA KEV, EPSS and vendor feeds; local store; incremental/scheduled refresh; CVE correlation; CVSS/KEV/EPSS enrichment; finding lifecycle; feed health; console integration | done (tests pass; live public endpoints not fetched from this host, see below) |
+
+### Vulnerability intelligence milestone acceptance criteria (increment 28)
+
+Fixed before implementation. Every criterion is covered by automated tests in
+`internal/vulnintel`, `internal/store` and `internal/server`.
+
+1. **Automated ingestion** — NVD CVE API 2.0 JSON, CISA KEV JSON, FIRST EPSS CSV and
+   repeatable `-vuln-vendor-feed name=url` advisory JSON are fetched by one scheduler.
+   Feed URLs require HTTPS except loopback (tests), response bodies are size-limited, and
+   one feed failing never stops the others.
+2. **Local storage** — intelligence is stored in `<data-dir>/vuln-intel.json` (schema 1),
+   written atomically with mode 0600, and survives a restart.
+3. **Incremental and scheduled updates** — NVD requests use `lastModStartDate` /
+   `lastModEndDate` after the first successful sync; feeds use ETag / Last-Modified
+   conditional requests; the server refreshes at `-vuln-sync-interval` (default 6h) and on
+   startup unless `-vuln-no-startup-refresh` is set.
+4. **CVE correlation** — complete inventory and a complete agent patch report are required.
+   Vendor package advisories match package name, distribution and release, using Debian
+   (`dpkg`) ordering for Debian/Ubuntu, RPM ordering for Red Hat family and dotted build
+   ordering for Microsoft builds/KBs; NVD CPE product ranges cover CVEs without a vendor
+   fixed-version advisory.
+5. **Enrichment** — findings carry CVSS score/vector, CISA KEV flag and due date, and EPSS
+   score/percentile; a value a source did not publish is shown as not published, not invented.
+6. **Findings lifecycle** — a detected CVE is open with first/last seen; a complete later
+   assessment that no longer matches resolves it with `resolved_at`; a re-detected or
+   manually reopened CVE reopens with a reopen count; operators can acknowledge, mark an
+   exception or reopen through `POST /api/v1/admin/findings`, with an audit record.
+7. **Never clean when incomplete** — an incomplete patch report, missing inventory, stale
+   feed, failed feed or missing configuration makes the vulnerability assessment incomplete
+   with explicit reasons; previous findings are kept untouched and never resolved.
+8. **Detection accuracy** — `TestDetectionAccuracy` requires an exact finding set (zero false
+   positives and zero false negatives) across vulnerable and fixed versions, wrong-vendor
+   advisories, Windows KB/build resolution, NVD CPE ranges, enrichment, incomplete reports,
+   stale feeds and missing feeds.
+9. **Feed health and freshness** — `GET /api/v1/admin/vuln-intel` reports per-feed status
+   (`fresh`, `stale`, `degraded`, `unavailable`), last success, last error and data counts;
+   `POST /api/v1/admin/vuln-intel/refresh` forces a refresh for an admin and is audited.
+10. **Console integration** — `/` shows feed health, actual CVE findings with CVSS, EPSS, KEV,
+    matched package/fixed version, lifecycle/triage, and marks incomplete endpoints
+    `not assessed` instead of clean.
+
+Verification on this host (2026-12-15): `go build ./...`, `go vet ./...` and
+`go test ./...` pass; new tests are `internal/vulnintel/intel_test.go`,
+`internal/store/vuln_test.go` and `internal/server/vulnintel_test.go`. The public feed
+endpoints (NVD, CISA KEV, EPSS) were not fetched live from this host; ingestion is tested
+against local HTTP fixtures in their documented formats. A real public refresh remains to be
+observed in a networked deployment.
 
 ### Release blockers and owner decisions
 

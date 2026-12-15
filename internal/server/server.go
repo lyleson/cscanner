@@ -28,6 +28,7 @@ import (
 	"cscanner/internal/protocol"
 	"cscanner/internal/protocol/v1"
 	"cscanner/internal/store"
+	"cscanner/internal/vulnintel"
 )
 
 // Config configures a Server. Addr plus defaults is a local, unauthenticated
@@ -70,6 +71,21 @@ type Config struct {
 	// notifications.
 	NotifyURL         string
 	NotifySilentAfter time.Duration
+	// Intel is the local vulnerability intelligence store. nil uses an empty
+	// in-memory store, which makes vulnerability assessments incomplete rather
+	// than clean.
+	Intel *vulnintel.Store
+	// IntelFetcher performs scheduled and manual feed refreshes. nil disables
+	// automatic refreshes; imported data can still be used and assessed.
+	IntelFetcher *vulnintel.Fetcher
+	// IntelInterval is how often feeds refresh when IntelFetcher is set; 0 uses
+	// six hours. IntelMaxAge is how old a successful refresh may be before it
+	// counts as stale; 0 uses 24 hours.
+	IntelInterval time.Duration
+	IntelMaxAge   time.Duration
+	// IntelSyncOnStart refreshes feeds when ListenAndServe starts. Production
+	// wires this on unless the operator disables startup refresh.
+	IntelSyncOnStart bool
 }
 
 // Enrollment is the enrollment authority: the single-use tokens that may enroll
@@ -101,6 +117,16 @@ type Server struct {
 	notifyDone  chan struct{}
 	notifyStart sync.Once
 	notifyStop  sync.Once
+
+	intel          *vulnintel.Store
+	intelFetcher   *vulnintel.Fetcher
+	intelInterval  time.Duration
+	intelMaxAge    time.Duration
+	intelSyncStart bool
+	intelStart     sync.Once
+	intelCancelMu  sync.Mutex
+	intelCancel    context.CancelFunc
+	intelRefreshMu sync.Mutex
 }
 
 // New builds a server. It does not start listening. A nil data store means
@@ -159,17 +185,34 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	intel := cfg.Intel
+	if intel == nil {
+		intel = vulnintel.NewMemory()
+	}
+	intelInterval := cfg.IntelInterval
+	if intelInterval <= 0 {
+		intelInterval = 6 * time.Hour
+	}
+	intelMaxAge := cfg.IntelMaxAge
+	if intelMaxAge <= 0 {
+		intelMaxAge = 24 * time.Hour
+	}
 	s := &Server{
-		log:       log,
-		data:      data,
-		catalogue: catalogue,
-		enroll:    cfg.Enrollment,
-		accounts:  cfg.Accounts,
-		audit:     cfg.Audit,
-		policyKey: cfg.PolicyPublicKey,
-		replay:    newReplayCache(),
-		minFree:   minFree,
-		notifier:  notifier,
+		log:            log,
+		data:           data,
+		catalogue:      catalogue,
+		enroll:         cfg.Enrollment,
+		accounts:       cfg.Accounts,
+		audit:          cfg.Audit,
+		policyKey:      cfg.PolicyPublicKey,
+		replay:         newReplayCache(),
+		minFree:        minFree,
+		notifier:       notifier,
+		intel:          intel,
+		intelFetcher:   cfg.IntelFetcher,
+		intelInterval:  intelInterval,
+		intelMaxAge:    intelMaxAge,
+		intelSyncStart: cfg.IntelSyncOnStart,
 	}
 	if notifier != nil {
 		s.notifyDone = make(chan struct{})
@@ -212,6 +255,10 @@ func New(cfg Config) (*Server, error) {
 	// The audit trail is served read-only; a viewer may read it.
 	mux.Handle("GET "+v1.PathAudit, s.operatorRoute(s.handleAudit))
 	mux.Handle("POST "+v1.PathRolloutPrefix+"{id}", s.operatorRoute(s.handleSetRolloutState))
+	// Vulnerability intelligence health, manual refresh and finding triage.
+	mux.Handle("GET "+v1.PathVulnIntel, s.operatorRoute(s.handleVulnIntel))
+	mux.Handle("POST "+v1.PathVulnIntelRefresh, s.operatorRoute(s.handleVulnIntelRefresh))
+	mux.Handle("POST "+v1.PathFindings, s.operatorRoute(s.handleTriageFinding))
 
 	s.http = &http.Server{
 		Addr:              cfg.Addr,
@@ -264,6 +311,7 @@ func (s *Server) TLS() bool { return s.http.TLSConfig != nil }
 // nil rather than http.ErrServerClosed.
 func (s *Server) ListenAndServe() error {
 	s.startNotifier()
+	s.startIntelligenceLoop()
 	var err error
 	if s.http.TLSConfig != nil {
 		err = s.http.ListenAndServeTLS("", "")
@@ -280,6 +328,7 @@ func (s *Server) ListenAndServe() error {
 // also ends the notification loop, so a shutdown does not wait on a webhook.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.stopNotifier()
+	s.stopIntelligenceLoop()
 	return s.http.Shutdown(ctx)
 }
 
@@ -373,6 +422,10 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, protocol.CodeInternalError,
 			"the batch could not be persisted; retry it")
 		return
+	}
+
+	if err := s.refreshDeviceVuln(req.Agent.UUID, time.Now().UTC()); err != nil {
+		s.log.Error("vulnerability assessment after sync failed", "device_id", req.Agent.UUID, "error", err)
 	}
 
 	s.log.Info("sync ingested",

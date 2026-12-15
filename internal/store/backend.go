@@ -22,6 +22,8 @@ type Backend interface {
 	Apply(req *v1.SyncRequest, received time.Time, assess Assessor) ([]string, []v1.RejectedItem, error)
 	Devices() []DeviceSummary
 	Totals() Totals
+	ApplyVulnAssessment(deviceID string, in VulnAssessmentInput, at time.Time) error
+	TriageVulnFinding(deviceID, identifier, action, actor, note string, at time.Time) (Finding, error)
 	Policy() (PolicyDoc, bool)
 	CreateJob(j Job) (Job, error)
 	DueJobs(deviceID string, now time.Time) []v1.Job

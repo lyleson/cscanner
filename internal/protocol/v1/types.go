@@ -393,6 +393,15 @@ const (
 // read-only. It is a read, so a viewer may use it; it appends nothing.
 const PathAudit = "/api/v1/admin/audit"
 
+// Vulnerability intelligence endpoints. Reading health takes a viewer; forcing
+// a refresh and triaging a finding take an admin. They are server-side operator
+// APIs and are never part of the agent protocol.
+const (
+	PathVulnIntel        = "/api/v1/admin/vuln-intel"
+	PathVulnIntelRefresh = "/api/v1/admin/vuln-intel/refresh"
+	PathFindings         = "/api/v1/admin/findings"
+)
+
 // AuditRetentionView states the trail's retention rule and how far back the file
 // reaches, so a reader of the answer does not have to guess either.
 type AuditRetentionView struct {
