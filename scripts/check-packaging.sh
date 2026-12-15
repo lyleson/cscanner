@@ -36,6 +36,8 @@ for script in \
     "$root/packaging/linux/build-rpm.sh" \
     "$root/scripts/build-release.sh" \
     "$root/scripts/package-release.sh" \
+    "$root/scripts/assemble-lab-manifest.sh" \
+    "$root/scripts/test-linux-enrollment.sh" \
     "$root/scripts/check-packaging.sh"; do
     if bash -n "$script" 2>/dev/null; then ok "bash -n $(basename "$script")"; else fail "bash -n $script"; fi
 done
@@ -54,6 +56,7 @@ echo "deb and rpm: unit and configuration installed, service not started before 
 has "$root/packaging/linux/build-deb.sh" "/lib/systemd/system/cscanner-agent.service" "deb installs the unit"
 has "$root/packaging/linux/build-deb.sh" "/etc/cscanner/agent.conf" "deb installs the configuration"
 has "$root/packaging/linux/deb/control" "Depends: systemd" "deb depends on systemd"
+has "$root/packaging/linux/deb/control" "Maintainer: Kline" "deb maintainer is Kline"
 has "$root/packaging/linux/deb/postinst" "deb-systemd-helper enable" "deb enables but does not start the unit"
 has "$root/packaging/linux/cscanner-agent.spec" "%systemd_post cscanner-agent.service" "rpm enables the unit"
 has "$root/packaging/linux/cscanner-agent.spec" "%systemd_preun cscanner-agent.service" "rpm stops the unit on removal"
@@ -63,6 +66,7 @@ echo
 echo "windows MSI: service definition and install properties"
 wxs="$root/packaging/windows/cscanner-agent.wxs"
 has "$wxs" 'Name="cscanner-agent"' "MSI registers the cscanner-agent service"
+has "$wxs" 'Manufacturer="Kline"' "MSI manufacturer is Kline"
 has "$wxs" 'Id="SERVERURL" Secure="yes"' "MSI takes the server URL as a property"
 has "$wxs" '<Launch Condition="SERVERURL OR (Installed AND REMOVE~=&quot;ALL&quot;)"' "MSI refuses an install without a server URL and allows removal without one"
 has "$wxs" '-state-dir &quot;[CommonAppDataFolder]CScanner\Agent&quot;' "service ImagePath keeps state under ProgramData"
@@ -97,6 +101,15 @@ if command -v pwsh >/dev/null 2>&1; then
         ok "sign-windows.ps1 parses"
     else
         fail "sign-windows.ps1 does not parse"
+    fi
+    accept_path=$(cd -- "$root/scripts" && pwd)/acceptance-windows-msi.ps1
+    if command -v cygpath >/dev/null 2>&1; then
+        accept_path=$(cygpath -w "$accept_path")
+    fi
+    if pwsh -NoProfile -Command "if (-not (Test-Path -LiteralPath '$accept_path')) { exit 2 }; \$tok = \$null; \$errs = \$null; [void][System.Management.Automation.Language.Parser]::ParseFile('$accept_path', [ref]\$tok, [ref]\$errs); if (\$errs) { \$errs | ForEach-Object { Write-Error \$_.Message }; exit 1 }; exit 0" >/dev/null 2>&1; then
+        ok "acceptance-windows-msi.ps1 parses"
+    else
+        fail "acceptance-windows-msi.ps1 does not parse"
     fi
     if pwsh -NoProfile -Command "if (-not (Test-Path -LiteralPath '$pwsh_path')) { exit 2 }; try { [xml]\$null = Get-Content -Raw -LiteralPath '$pwsh_path'; exit 0 } catch { Write-Error \$_; exit 1 }" >/dev/null 2>&1; then
         ok "cscanner-agent.wxs parses as XML"

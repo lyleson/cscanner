@@ -1,10 +1,27 @@
 # Changelog
 
-CScanner is pre-alpha: no product has a tagged release yet, and `DEVELOPMENT.md` §10 records
-what still blocks one. Entries start at the first commit and are grouped by product; when a
-product is tagged, its entries move under that version.
+CScanner is preparing its laboratory release `0.1.0-alpha.1` (production target `1.0.0`).
+Publisher, manufacturer and public-facing maintainer: **Kline**; the maintainer email is
+pending confirmation. Unsigned laboratory packages are approved for controlled testing and
+trusted signing is deferred to production. `DEVELOPMENT.md` §10 records the owner decisions
+and what remains for a production release. Nothing is published publicly without owner
+approval.
 
 ## Unreleased
+
+### Laboratory release 0.1.0-alpha.1 (prepared, not publicly published)
+
+- Product identity: MSI `Manufacturer` and `.deb` `Maintainer` are Kline; CScanner remains the
+  product name. The MIT licence and contributor attribution are unchanged.
+- Version compatibility: MSI ProductVersion maps `0.1.0-alpha.1` to `0.1.0.1`; RPM Version maps
+  `0.1.0-alpha.1` to `0.1.0~alpha.1`; Debian keeps `0.1.0-alpha.1`; the server image tag is
+  `cscanner-server:0.1.0-alpha.1`.
+- Automated acceptance: CI packages the laboratory artifacts, writes acceptance evidence
+  markdown, exercises Windows MSI install/enroll/sync/SCM recovery/uninstall and Linux
+  DEB/RPM install/upgrade/remove. The backup/restore check proves the enrolled agent reconnects
+  without re-enrollment. Packages and evidence are workflow artifacts, not a public release.
+- Owner decisions recorded: installation and backup/restore accepted through disposable test
+  environments with generated evidence; code signing deferred to production; no MSIX.
 
 ### Server
 
@@ -138,8 +155,14 @@ product is tagged, its entries move under that version.
   container image on whichever host has each tool, and writes one `dist/release/SHA256SUMS`;
   it names a missing tool and exits non-zero, and it still tags, signs and publishes nothing.
 - `scripts/sign-windows.ps1` signs the Windows MSI and its executable with the owner's
-  certificate, timestamps and verifies them, and prints both hashes; it is prepared and unrun
-  until that certificate exists (`DEVELOPMENT.md` §10 blocker 2).
+  certificate, timestamps and verifies them, and prints both hashes; trusted signing is
+  deferred to the production `1.0.0` release, and unsigned laboratory packages are approved
+  for controlled testing (`DEVELOPMENT.md` §10).
+- `scripts/acceptance-windows-msi.ps1` runs the Windows MSI acceptance sequence on a clean
+  disposable host and writes the observed values to a markdown evidence file.
+- `scripts/test-linux-enrollment.sh` also checks restore refusal over a populated target and
+  audit trail survival, and writes Linux/backup-restore acceptance evidence when
+  `EVIDENCE_DIR` is set.
 - CI (`.github/workflows/ci.yml`) runs the tests and the reproducible release build on every
   push and pull request; it neither tags nor publishes. The Linux job runs the tests under the
   race detector and scans the module with `govulncheck`, and a Windows job builds, vets and tests;

@@ -27,7 +27,7 @@
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
   <Package Name="CScanner Windows Agent"
-           Manufacturer="CScanner"
+           Manufacturer="Kline"
            Version="$(var.Version)"
            UpgradeCode="8a5f3c1e-6b2d-4e77-9c0a-2f4b7d9e1a33"
            Scope="perMachine">

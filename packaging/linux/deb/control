@@ -1,7 +1,7 @@
 Package: cscanner-agent
 Version: @VERSION@
 Architecture: @ARCH@
-Maintainer: CScanner maintainers <maintainers@example.invalid>
+Maintainer: Kline
 Section: admin
 Priority: optional
 Depends: systemd

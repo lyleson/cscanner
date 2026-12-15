@@ -7,8 +7,12 @@ remediating vulnerabilities and missing patches across Windows and Linux endpoin
 designed to run entirely inside the operator's own infrastructure, with no dependency on a
 hosted service.
 
-> **Status: pre-alpha.**
-> The architectural source of truth and a working Go server/agent pair are in place: protocol
+> **Status: laboratory release 0.1.0-alpha.1 (pre-alpha).**
+> Publisher, manufacturer and public-facing maintainer: **Kline** (maintainer email pending
+> confirmation). Production release target: `1.0.0`. Unsigned laboratory packages are approved
+> for controlled testing; trusted signing is deferred to production. Nothing is published
+> publicly without the owner's approval. The architectural source of truth and a working Go
+> server/agent pair are in place: protocol
 > v1 wire types, durable ingestion, Windows and Linux collection, patch assessment, the durable
 > local agent queue, token-based enrollment with a server-issued device identity, and transport
 > authentication (mutual TLS with signed sync envelopes), signed policy delivery, job
@@ -308,8 +312,10 @@ private keys must never be committed to this repository.
 CScanner is released under the MIT License; see [`LICENSE`](LICENSE). The same terms cover the
 binaries and packages built from this repository, which carry the licence in their metadata
 (the RPM `License:` field, the container image's `org.opencontainers.image.licenses` label and
-the `.deb` copyright file).
+the `.deb` copyright file). Existing contributor attribution is preserved.
 
 The name **CScanner** and the vector mark in `assets/logo.svg` are the project's identity
 and must be used consistently in documentation, configuration, package metadata and
-release artifacts.
+release artifacts. The publisher, manufacturer and public-facing maintainer is **Kline**:
+the MSI `Manufacturer` and the `.deb` `Maintainer` name Kline. The public maintainer email
+is pending owner confirmation and is not invented in package metadata.

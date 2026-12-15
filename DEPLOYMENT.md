@@ -408,13 +408,14 @@ it underneath.
 After a restore, verify `/healthz`, the console, and one sync per platform. Enrolled agents
 keep their identity because the CA travelled with the backup.
 
-### 6.1 Restore onto a real host (release blocker 3)
+### 6.1 Restore onto a real host (owner-approved automated evidence)
 
-`DEVELOPMENT.md` §10 keeps "nothing has been restored onto a real host" as blocker 3. The
-commands above are tested in-process and against the built binary, but no backup has been
-restored onto a clean server with an enrolled agent attached. This is that run. Do it on the
-server from §10, after its agent is enrolled and syncing, and write the observed value into
-§6.2.
+By owner decision of 2026-12-15, the laboratory release accepts the automated backup/restore
+validation in `scripts/test-linux-enrollment.sh` (run by CI) as evidence: it backs up a
+server, refuses a restore over a populated target, restores into an empty directory and proves
+the enrolled agent syncs again without re-enrolling. The observed values go to the CI evidence
+artifact. This manual run on the server from §10 remains the operator procedure for a real
+host; write the observed value into §6.2.
 
 Use the same shell as §10.3–10.4, with the same `cscanner-test` name and certificate.
 
@@ -515,8 +516,9 @@ A `Pass` needs the observed value, not a tick.
 What this does **not** prove: a restore onto different hardware or another OS build (the
 container hides that difference, which is why the `-backup` refusal cases are tested
 in-process), a restore across two real server versions (that is the upgrade test in
-`UPGRADE.md` §7), or any `.deb`/`.rpm` install. When the table is complete, `DEVELOPMENT.md` §10
-blocker 3 can say which host, which version and which agent synced after the restore.
+`UPGRADE.md` §7), or any `.deb`/`.rpm` install. When the table is complete for a production host, record which
+host, which version and which agent synced after the restore. The laboratory release accepts
+the automated CI evidence instead (`DEVELOPMENT.md` §10 item 3).
 
 ## 7. High availability and scale
 
@@ -576,19 +578,25 @@ outside this server. The count is reported, never hidden.
 3. Stop the server (`docker stop cscanner-server`); export an audit archive.
 4. Delete the database and the `data_dir` volume only after the archive is verified.
 
-## 10. First installation check (release blocker 1)
+## 10. First installation check (owner-approved automated evidence)
 
-`DEVELOPMENT.md` §10 keeps "nothing has been installed" as its first release blocker. This
-section is the run that closes it: one clean Windows endpoint with the agent MSI, one server
-with a packaged server, and the SCM recovery policy watched restarting a killed agent. Run every
-step and write the observed value into §10.9. A step that is not run is not evidence; record it
-as skipped with the reason.
+By owner decision of 2026-12-15, the laboratory release accepts the automated CI acceptance
+runs as evidence for installation, enrollment, service recovery and uninstallation. On a
+disposable Windows runner, `scripts/acceptance-windows-msi.ps1` installs the MSI, enrolls the
+agent, starts the service, kills it, waits for the SCM recovery action, checks the restarted
+agent syncs and uninstalls; Linux jobs install/upgrade/remove the `.deb` and `.rpm`, enroll the
+DEB agent and validate backup/restore; the image job probes HTTPS. Observed values are written
+to CI evidence artifacts. This manual runbook remains the operator procedure for a real
+endpoint and server: one clean Windows endpoint with the agent MSI, one server with a packaged
+server, and the SCM recovery policy watched restarting a killed agent. Run every step and write
+the observed value into §10.9. A step that is not run is not evidence; record it as skipped
+with the reason.
 
 What this run does **not** prove: that the `.deb` and `.rpm` install (they are a different
 package from the container image, so install each on its own host if you have one), that the
-binaries are signed (blocker 2, needs your certificate), that an update installs and rolls back
+binaries are signed (trusted signing is deferred to production, `DEVELOPMENT.md` §10 item 2), that an update installs and rolls back
 (that is `scripts/windows-service-e2e.ps1` and the Linux harness in `DEVELOPMENT.md` §4), or that
-a backup restores onto this host (blocker 3, §6).
+a backup restores onto this host (the automated check is described in §6.1).
 
 ### 10.1 What you need
 
@@ -819,6 +827,6 @@ Fill this in and keep it with the release record. A `Pass` needs the observed va
 | 15 | Restarted agent synced | `syncs` grew | | |
 | 16 | Uninstall (optional) | service gone, state directory kept | | |
 
-When this table is complete, `DEVELOPMENT.md` §10 blocker 1 can say what was installed, on which
-host and OS build, with which hashes, and which of the four packages it still does not cover.
-Until then the blocker stands.
+When this table is complete for a production host, record what was installed, on which host and
+OS build, with which hashes, and which packages were not covered. The laboratory release accepts
+the automated CI evidence instead (`DEVELOPMENT.md` §10 item 1).

@@ -73,11 +73,15 @@ state before that lands.
 
 Pushes to `master`/`main` also exercise the service recovery harnesses
 on disposable hosted Windows and Linux runners. These jobs register temporary services
-and run separately from the standard Go tests. Package checks build unsigned lab
-versions, exercise MSI installation and removal, upgrade and remove DEB and RPM
+and run separately from the standard Go tests. Package checks build the unsigned
+laboratory release `0.1.0-alpha.1`, exercise MSI installation, enrollment, service
+recovery and removal on a clean Windows runner, upgrade and remove DEB and RPM
 packages in containers, and probe the isolated server image over HTTPS. Linux
 enrollment, queue recovery and backup restore use the extracted DEB agent and a
-loopback server. CI discards the packages and does not publish releases.
+loopback server; the restored server must accept a sync from the already-enrolled
+agent without a new token. CI writes the observed values into acceptance evidence
+markdown artifacts and uploads the laboratory packages as workflow artifacts. It
+does not tag, publish or create a public release.
 
 ```bash
 go build ./...
@@ -383,16 +387,27 @@ There is no MSIX package, deliberately. `desktop6:Service` declares only name, s
 account and arguments, so an MSIX service cannot carry the SCM recovery actions, and an MSIX
 install path is immutable, so the agent's in-place install and retained `.previous` rollback
 cannot work there. Shipping one would ship an agent that cannot self-update (AGENTS.md §2.5);
-an MSIX distribution needs a different update path and an owner decision (§10 item 5).
+by owner decision of 2026-12-15 there is no MSIX for the laboratory release either, and that
+blocker is closed (§10 item 5).
+
+Product identity and version compatibility: the product name is **CScanner**; the MSI
+`Manufacturer` and the `.deb` `Maintainer` are **Kline**. The public maintainer email is
+pending owner confirmation, so the `.deb` carries `Maintainer: Kline` with no invented email.
+The MIT licence and existing contributor attribution are unchanged.
 
 The packages carry the MIT licence chosen by the owner, including the notice itself, which
 that licence requires to travel with every copy: the RPM `License:` field and
 `/usr/share/licenses/cscanner-agent/LICENSE`, the `.deb` copyright file, the MSI's installed
 `LICENSE`, and the container image's `org.opencontainers.image.licenses` label plus
-`/licenses/LICENSE`. The maintainer address is still the placeholder
-`maintainers@example.invalid` in `packaging/linux/deb/control`, and the MSI's `Manufacturer`
-is the project name rather than a signed publisher, so both need the owner's real details
-before a public release.
+`/licenses/LICENSE`.
+
+Laboratory version `0.1.0-alpha.1` compatibility: Windows Installer accepts only numeric
+`ProductVersion`, so `build-msi.ps1` maps `MAJOR.MINOR.PATCH-prerelease.N` to
+`MAJOR.MINOR.PATCH.N` for the MSI package version while the binary string, VERSIONINFO
+string fields and artifact name keep `0.1.0-alpha.1` (file version `0.1.0.0`). RPM forbids a
+hyphen in `Version`, so `build-rpm.sh` maps SemVer pre-release `-` to `~`
+(`0.1.0~alpha.1`), which RPM sorts before `0.1.0`. Debian keeps `0.1.0-alpha.1`. The server
+image tag is `cscanner-server:0.1.0-alpha.1`.
 
 ### Backup and restore (increment 14)
 
@@ -475,12 +490,16 @@ with the offline release key → publish TUF metadata → record release in the 
 reproducible-build step: it writes the per-product binaries and `SHA256SUMS` under
 `dist/release/`, and stops there — packaging, signing and publication are separate steps.
 `VERSION=1.0.0 scripts/package-release.sh` is the packaging step: it runs that build, makes the MSI, the `.deb`, the `.rpm` and the image on whichever host has each tool, and writes one `dist/release/SHA256SUMS` over binaries and packages built successfully in this invocation. Verify from the repository root with `sha256sum --strict -c dist/release/SHA256SUMS`. The local image ID is recorded separately in `dist/image-id.txt`. Rebuild the manifest after signing or combining artifacts across hosts. A tool that is missing is named with the host it needs, and the script exits non-zero even though it keeps what it did build, because a release with a missing package is not a release.
-`scripts/sign-windows.ps1` is the Windows signing step blocker 2 needs: it signs the MSI and
+`scripts/sign-windows.ps1` is the Windows signing step: it signs the MSI and
 `cscanner-agent.exe` with the owner's certificate (a `.pfx` or a store thumbprint), timestamps
-them, verifies each with `signtool verify /pa` and prints both SHA-256 hashes. It cannot run
-without that certificate, so the step is prepared but unperformed.
-`.github/workflows/ci.yml` runs that step, with the tests, on every push and pull request;
-it does not tag, package or publish. The workflow builds with one pinned patched Go release
+them, verifies each with `signtool verify /pa` and prints both SHA-256 hashes. By owner
+decision of 2026-12-15, trusted signing is deferred until the production `1.0.0` release;
+unsigned laboratory packages are approved for controlled testing. The script is kept and the
+laboratory build does not fail because the certificate is absent.
+`.github/workflows/ci.yml` runs the tests, the release build, the laboratory package jobs
+and the acceptance evidence jobs on every push and pull request; it uploads laboratory
+packages and evidence as workflow artifacts, and does not tag, publish or create a public
+release. The workflow builds with one pinned patched Go release
 (`GO_VERSION`, 1.27.5 at the time of writing), not with `go.mod`'s 1.22 language minimum: build
 the release with a patched toolchain. The Linux job also scans it with `govulncheck` v1.11.0,
 so a called advisory in the toolchain or a dependency fails the build.
@@ -490,6 +509,23 @@ so a called advisory in the toolchain or a dependency fails the build.
 `go.mod`'s minimum unbuilt, a fourth job reads `go-version-file: go.mod` and builds, vets and
 tests with the 1.22 toolchain, so the pin cannot hide a minimum-toolchain break. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
 and [`UPGRADE.md`](UPGRADE.md) §3.
+
+### Laboratory release 0.1.0-alpha.1 (owner decision, 2026-12-15)
+
+- Product: CScanner. Publisher, manufacturer and public-facing maintainer: **Kline**.
+  Maintainer email: pending owner confirmation; do not invent one. The MIT licence and
+  existing contributor attribution are preserved.
+- Laboratory release version: `0.1.0-alpha.1`. Production release target: `1.0.0`.
+- Tags to prepare, subject to the version mappings above:
+  `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1`, `linux-agent-v0.1.0-alpha.1`.
+- Packages, checksums and release manifests are built at `0.1.0-alpha.1`; CI keeps them as
+  workflow artifacts. Nothing is published publicly without the owner's explicit approval.
+- Trusted code signing is deferred to the production release. Unsigned laboratory packages
+  are approved for controlled testing. `scripts/sign-windows.ps1` stays in the repository.
+- Installation, service recovery and backup/restore acceptance use isolated, disposable
+  environments. CI generates the evidence automatically wherever possible, and
+  `scripts/acceptance-windows-msi.ps1` does the Windows MSI install, enrollment, service
+  recovery and uninstall run on a clean runner.
 
 Versioning: SemVer per product. Pre-1.0, minor bumps may change behaviour; protocol and schema
 versions still follow the deprecation policy in `COMPATIBILITY.md`.
@@ -538,32 +574,21 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 26 | Operator CLI `audit` command: the API's filters and retention facts in a terminal table | done |
 | 27 | CI hardening: `-race` tests, a `govulncheck` scan and a Windows build-and-test job on the patched toolchain the release build uses, plus a job that builds and tests with `go.mod`'s minimum toolchain | done |
 
-### Release blockers
+### Release blockers and owner decisions
 
-These are the reasons CScanner is a pre-alpha engine rather than a shippable product. None is
-closed by a later increment without being named here; do not describe CScanner as shippable,
-and do not publish a package, binary or image, while one is open.
+The owner decisions of 2026-12-15 replace the open laboratory-release blocker list. CScanner is
+still a laboratory product: do not call it production-ready and do not publish a package,
+binary or image publicly without the owner's explicit approval. Trusted code signing remains a
+requirement for the production `1.0.0` release. What the owner approved for the laboratory
+release is recorded here and in `AGENTS.md` §6.
 
-| # | Blocker | Why it blocks a release |
+| # | Item | Status after the owner decisions |
 | --- | --- | --- |
-| 1 | **Only lab packages are built in CI; none is installed on a real endpoint or server** | The MSI builds with WiX 5.0.2: `packaging/windows/build-msi.ps1` installs the pinned `WixToolset.Util.wixext/5.0.2` itself, so the host needs only the WiX tool. Its service row and recovery actions were read back out of the built package, and the recovery policy the MSI installs and the unit policy the `.deb`/`.rpm` install are asserted from the shipped files by `TestShippedWindowsRecoveryPolicy` and `TestShippedLinuxUnitPolicy`, in an ordinary `go test ./...` on any host. CI now also builds unsigned lab packages on disposable hosted runners: the MSI installs and uninstalls on a clean Windows runner and its service registration, recovery configuration and retained state are checked; the `.deb` and `.rpm` install, upgrade and remove in containers; the image is probed over HTTPS on loopback; and the service recovery harnesses watch the Linux unit and Windows service restart after a crash. Those runs are disposable runners, not the real hosts `DEPLOYMENT.md` §10 names, and this development host still has no WiX, `dpkg-deb`, `rpmbuild` or container engine. The §10 run on a clean endpoint and server, with its table of observed values, is still the run that closes this item. |
-| 2 | **Windows binaries are unsigned** | Application control and SmartScreen refuse or warn on an unsigned MSI and service binary. `scripts/sign-windows.ps1` is the signing step §8's release procedure names: it signs the MSI and `cscanner-agent.exe` with a `.pfx` or a store thumbprint, timestamps them, verifies each with `signtool verify /pa` and prints both hashes, and it refuses to choose a certificate itself. The script parses and its refusal path was run; it has not signed anything, because only the owner's code-signing certificate is missing. Owner-only decision. |
-| 3 | **Nothing has been restored onto a real host** | Backup and restore exist (`cscanner-server -backup` / `-restore`, `DEPLOYMENT.md` §6) and are tested in-process and against the built binary on this host, including the refusals: a non-empty data directory, an archive entry that escapes the target or is a link, and a `state.json` whose `schema_version` this build does not support. What is untested is the operational path: no backup has been restored onto a clean server with enrolled agents attached, and the upgrade test crosses one boundary against a frozen document rather than against two real builds. CI now runs that sequence against a loopback server and the extracted `.deb` agent on a disposable Linux runner, including an offline queue drained after the restore, but that is not the real server host `DEPLOYMENT.md` §6.1 names. `DEPLOYMENT.md` §6.1 is the run that closes it, on the server from §10: back up, record the device id, delete the data, restore into an empty volume, and make the enrolled agent sync without re-enrolling; §6.2 holds the table to fill in. |
-| 4 | **No release tag, and packaging and signing are manual** | `.github/workflows/ci.yml`
-runs the tests and `scripts/build-release.sh` on every push and pull request, so the build no
-longer depends on one machine, and a repeat build of the same version was checked to produce
-identical `SHA256SUMS` on the development host. Since increment 27 the Linux job also runs
-`go test -race ./...` and `govulncheck`, and a Windows job builds and tests, all on one pinned
-patched toolchain rather than on `go.mod`'s 1.22 language minimum, because `govulncheck` reports
-54 standard-library advisories against this code when it is built with 1.22.12. That pin would
-otherwise stop anyone noticing a break at the minimum, so a fourth job installs Go from
-`go-version-file: go.mod` — the lowest version the module claims to support — and builds, vets and
-tests with it; it runs no scan, since the minimum toolchain's own standard library has advisories
-the code cannot fix without leaving the minimum. That job still
-builds version `0.0.0-ci.N` and publishes nothing. The lab package jobs build unsigned packages
-at `0.0.1` and discard them, and no product is tagged and nothing is signed, so §8's release
-procedure still has no release to name. `scripts/package-release.sh` was run twice for 1.0.0 on the development host and produced identical `dist/release/SHA256SUMS` over 37 files, but that historical manifest included existing outputs and does not establish package reproducibility; it built no MSI, `.deb`, `.rpm` or image on that host, because it has no .NET SDK/WiX, `dpkg-deb`, `rpmbuild` or container engine. |
-| 5 | **MSIX deliberately not provided** | An MSIX service (`desktop6:Service`) declares only name, startup type, account and arguments — it cannot carry the SCM recovery actions in `DEPLOYMENT.md` §4 — and a package's install path is immutable, so the agent's in-place install, retained `.previous` and rollback cannot run there. An MSIX agent would be one that cannot self-update (AGENTS.md §2.5). Reopen as an owner decision if an MSIX distribution is wanted; it needs a different update path, not a manifest. |
+| 1 | **Installation, enrollment, service recovery and uninstall acceptance** | Closed for the laboratory release by owner decision (2026-12-15), on condition that the automated acceptance run generates the evidence. CI builds the `0.1.0-alpha.1` MSI, `.deb`, `.rpm` and server image. The Windows job runs `scripts/acceptance-windows-msi.ps1`: clean-runner check, MSI install, service registration and recovery policy, enrollment, service sync, kill and SCM restart, sync growth and uninstall with retained state. The Linux job installs, upgrades, removes and purges the `.deb`; the RPM job does the same in Fedora; the image job probes HTTPS on loopback; the service recovery harnesses exercise real systemd and SCM restarts. Evidence markdown is uploaded as a workflow artifact. The manual `DEPLOYMENT.md` §10 runbook stays as the operator procedure on real hosts; it is no longer a gate for the laboratory release. |
+| 2 | **Windows code signing** | Deferred to the production `1.0.0` release by owner decision (2026-12-15). Unsigned laboratory packages are approved for controlled testing and do not block laboratory development. `scripts/sign-windows.ps1` and its certificate methods stay in place; run it with the owner's `.pfx` or store thumbprint for a trusted production build. |
+| 3 | **Backup and restore with an enrolled agent** | Closed for the laboratory release by owner decision (2026-12-15), on condition that the automated validation generates the evidence. `scripts/test-linux-enrollment.sh` enrolls a DEB-extracted agent, records identity and sync count, writes the backup, checks the archive holds the CA, policy key and audit trail, refuses a restore over a populated directory, restores into an empty directory, and proves the same enrolled agent syncs again without an enrollment token. Observed values are written to an evidence artifact. The manual `DEPLOYMENT.md` §6.1 runbook stays as the operator procedure. |
+| 4 | **Laboratory tags, packages, checksums and manifests** | Prepared by owner decision (2026-12-15). Laboratory version `0.1.0-alpha.1`, with tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and `linux-agent-v0.1.0-alpha.1`, subject to the MSI/RPM version mappings in §4. CI packages and checksums are workflow artifacts, not a public release. Public publication needs the owner's explicit approval; production target is `1.0.0`. |
+| 5 | **MSIX** | Closed by formal owner decision (2026-12-15): no MSIX package is provided for this release. The technical reasons remain: `desktop6:Service` cannot carry the SCM recovery actions and an immutable MSIX install path defeats in-place update and rollback. |
 
 Closed by increment 22, and so no longer a blocker: **no console for releases or rollouts** (the
 former item 3). The console at `/` now renders the release decisions and the rollouts beside

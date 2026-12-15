@@ -19,11 +19,15 @@
     with WIX0144. The add goes to the user-level cache (-g), never into the
     repository.
 
-    The MSI is left unsigned: signing needs the project owner's code-signing
-    certificate, which DEVELOPMENT.md section 10 tracks as a release blocker.
+    The MSI is left unsigned: trusted signing is deferred to the production
+    release, and unsigned laboratory packages are approved for controlled
+    testing (DEVELOPMENT.md section 10).
 
 .PARAMETER Version
-    The agent version stamped into the binary and the package, for example 1.2.0.
+    The agent version stamped into the binary and the package, for example 1.2.0
+    or 0.1.0-alpha.1. MSI ProductVersion must be numeric, so a SemVer pre-release
+    identifier becomes the fourth field: 0.1.0-alpha.1 builds package version
+    0.1.0.1 while the binary and artifact name keep 0.1.0-alpha.1.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File packaging/windows/build-msi.ps1 -Version 1.2.0
@@ -42,8 +46,24 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $dist = Join-Path $root "dist"
 $stage = Join-Path $dist "stage/windows-amd64"
 
-if ($Version -notmatch '^\d+\.\d+\.\d+') {
-    throw "Version must be numeric (MAJOR.MINOR.PATCH) for MSI, got '$Version'."
+if ($Version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$') {
+    throw "Version must be SemVer (MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-prerelease) for MSI, got '$Version'."
+}
+$major = [int]$Matches[1]
+$minor = [int]$Matches[2]
+$patch = [int]$Matches[3]
+$prerelease = $Matches[4]
+if ($major -gt 255 -or $minor -gt 255 -or $patch -gt 65535) {
+    throw "Version '$Version' does not fit the Windows Installer ProductVersion limits (major and minor <= 255, patch <= 65535)."
+}
+$msiVersion = "$major.$minor.$patch"
+if ($prerelease) {
+    # Windows Installer accepts only numeric ProductVersion fields. Use the
+    # trailing numeric pre-release identifier (alpha.1 -> 1) as the revision.
+    if ($prerelease -notmatch '(?:^|\.)(\d+)$') {
+        throw "Version '$Version' has a pre-release identifier with no trailing number; MSI ProductVersion cannot express it."
+    }
+    $msiVersion = "$major.$minor.$patch.$([int]$Matches[1])"
 }
 if ($Version -eq "0.0.0") {
     Write-Warning "building development version 0.0.0; pass -Version for a release"
@@ -107,7 +127,7 @@ try {
     & $WixExe build (Join-Path $PSScriptRoot "cscanner-agent.wxs") `
         -arch x64 `
         -ext $utilExtension `
-        -d "Version=$Version" `
+        -d "Version=$msiVersion" `
         -d "Stage=$stage" `
         -o $Output
     if ($LASTEXITCODE -ne 0) { throw "wix build failed with exit code $LASTEXITCODE" }

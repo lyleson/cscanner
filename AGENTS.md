@@ -85,13 +85,36 @@ These are mandatory and must survive future conversations, refactors and agents:
 - Preserve existing dependencies and configuration; do not upgrade or replace them
   incidentally.
 
-Continue through related increments of the active milestone in one session. Keep each
+The product owner authorises multiple related development increments within one session.
+Do not stop after each increment or ask again for work already authorised. Keep each
 checkpoint buildable and recoverable, run relevant tests, and commit code, tests and
 documentation together. Record blockers and unverified scenarios, then continue independent
 work. Preserve security review, compatibility, licensing and release approval requirements.
+If an external dependency prevents completion, document the exact blocker and continue with
+independent tasks.
 
 ## 5. Escalation
 
 Ask the project owner when a request would: weaken a §2 decision; change signing or key
 custody; alter the update trust model; change the licensing of the project; or introduce
 remote code execution or executable plugin loading.
+
+## 6. Product owner decisions (2026-12-15)
+
+These decisions are recorded with the owner's approval. They do not weaken §2.
+
+- The product name is **CScanner**. The publisher, manufacturer and public-facing maintainer
+  is **Kline**. The maintainer email is pending owner confirmation and must not be invented.
+  The MIT licence and existing contributor attribution are preserved.
+- The laboratory release is `0.1.0-alpha.1`; the production release target is `1.0.0`.
+- Trusted code signing is deferred until the production release. Unsigned laboratory
+  packages are approved for controlled testing; `scripts/sign-windows.ps1` and the signing
+  steps stay in place and are not removed.
+- Acceptance for installation, service recovery and backup/restore may use isolated,
+  disposable test environments that generate the evidence automatically into
+  `DEPLOYMENT.md` tables. Evidence must come from a real run and must not be marked verified
+  when it was not run.
+- No MSIX package is provided for this laboratory release. This is a closed product owner
+  decision, not an open release blocker.
+- Preparing the laboratory tags, packages, checksums and manifests does not permit public
+  publication. Public release still needs the owner's explicit approval.

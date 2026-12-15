@@ -11,6 +11,9 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 version=${VERSION:-0.0.0}
+# RPM does not allow a hyphen in Version. A SemVer pre-release such as
+# 0.1.0-alpha.1 becomes 0.1.0~alpha.1, which RPM sorts before 0.1.0.
+rpm_version=${version/-/\~}
 arch=${ARCH:-x86_64}
 go_exe=${GO_EXE:-}
 dist="$root/dist"
@@ -57,7 +60,7 @@ rpmdir=$(mktemp -d "$topdir/RPMS/run.XXXXXXXX")
 rpmbuild -bb "$root/packaging/linux/cscanner-agent.spec" \
     --define "_rpmdir $rpmdir" \
     --define "_topdir $topdir" \
-    --define "agent_version $version" \
+    --define "agent_version $rpm_version" \
     --define "payload $payload" \
     --target "$arch"
 
