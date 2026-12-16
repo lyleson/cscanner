@@ -1,6 +1,8 @@
 package vulnintel
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -20,7 +22,7 @@ import (
 const (
 	DefaultNVDURL  = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 	DefaultKEVURL  = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
-	DefaultEPSSURL = "https://api.first.org/data/v1/epss?format=csv"
+	DefaultEPSSURL = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
 )
 
 // Fetcher performs automated, incremental ingestion from the configured feeds.
@@ -31,6 +33,9 @@ type Fetcher struct {
 	Now       func() time.Time
 	NVDAPIKey string
 	MaxBody   int64
+	// NVDInterval overrides the wait between NVD pages. Zero selects the
+	// documented NVD limit: 6 seconds without an API key, 600ms with one.
+	NVDInterval time.Duration
 }
 
 // FeedResult reports one feed's outcome in this refresh.
@@ -54,6 +59,8 @@ const (
 	maxNVDLookbackDays  = 119
 	maxNVDPages         = 1000
 	nvdIncrementalSlack = 2 * time.Minute
+	nvdKeyInterval      = 600 * time.Millisecond
+	nvdNoKeyInterval    = 6 * time.Second
 )
 
 func (f *Fetcher) now() time.Time {
@@ -75,6 +82,30 @@ func (f *Fetcher) maxBody() int64 {
 		return f.MaxBody
 	}
 	return defaultMaxBody
+}
+
+func (f *Fetcher) nvdInterval() time.Duration {
+	if f.NVDInterval > 0 {
+		return f.NVDInterval
+	}
+	if f.NVDAPIKey != "" {
+		return nvdKeyInterval
+	}
+	return nvdNoKeyInterval
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // Refresh fetches every configured feed. One feed failing never prevents the
@@ -208,6 +239,35 @@ func (f *Fetcher) get(ctx context.Context, rawURL string, etag, lastModified str
 	return f.getWithHeaders(ctx, rawURL, etag, lastModified, nil)
 }
 
+type httpStatusError struct {
+	code       int
+	host       string
+	retryAfter time.Duration
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("HTTP %d from %s", e.code, e.host)
+}
+
+func parseRetryAfter(value string) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(value); err == nil {
+		if seconds < 0 {
+			return 0
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	if when, err := http.ParseTime(value); err == nil {
+		if d := time.Until(when); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
 func (f *Fetcher) getWithHeaders(ctx context.Context, rawURL string, etag, lastModified string, headers map[string]string) (httpResult, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -242,7 +302,10 @@ func (f *Fetcher) getWithHeaders(ctx context.Context, rawURL string, etag, lastM
 		return httpResult{etag: etag, lastModified: lastModified, notModified: true}, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return httpResult{}, fmt.Errorf("HTTP %d from %s", resp.StatusCode, u.Host)
+		return httpResult{}, &httpStatusError{
+			code: resp.StatusCode, host: u.Host,
+			retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
+		}
 	}
 	limit := f.maxBody()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
@@ -251,6 +314,23 @@ func (f *Fetcher) getWithHeaders(ctx context.Context, rawURL string, etag, lastM
 	}
 	if int64(len(raw)) > limit {
 		return httpResult{}, fmt.Errorf("feed body exceeds the %d byte limit", limit)
+	}
+	// The EPSS daily CSV is a gzip file served as a plain download, so Go's
+	// transport does not decompress it. Detect the gzip magic and enforce the
+	// same size limit on the expanded data.
+	if len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
+		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			return httpResult{}, fmt.Errorf("decoding gzip feed body: %w", err)
+		}
+		defer zr.Close()
+		raw, err = io.ReadAll(io.LimitReader(zr, limit+1))
+		if err != nil {
+			return httpResult{}, fmt.Errorf("decoding gzip feed body: %w", err)
+		}
+		if int64(len(raw)) > limit {
+			return httpResult{}, fmt.Errorf("expanded feed body exceeds the %d byte limit", limit)
+		}
 	}
 	return httpResult{
 		body: raw, etag: resp.Header.Get("ETag"), lastModified: resp.Header.Get("Last-Modified"),
@@ -315,6 +395,44 @@ type nvdCPEMatch struct {
 	VersionEndExcluding   string `json:"versionEndExcluding"`
 }
 
+// retryWait decides whether a failed NVD page is worth retrying. Rate limits,
+// 5xx responses and transport/read failures are transient; local validation,
+// size-limit, redirect and 4xx errors are not.
+func retryWait(err error, base time.Duration, attempt int) (time.Duration, bool) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return 0, false
+	}
+	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) {
+		if statusErr.code != http.StatusTooManyRequests && statusErr.code < 500 {
+			return 0, false
+		}
+		if statusErr.retryAfter > 0 {
+			return minDuration(statusErr.retryAfter, 2*time.Minute), true
+		}
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "byte limit") || strings.Contains(msg, "must use https") ||
+		strings.Contains(msg, "invalid feed URL") || strings.Contains(msg, "invalid NVD URL") {
+		return 0, false
+	}
+	wait := base
+	for i := 0; i < attempt; i++ {
+		wait *= 2
+		if wait >= 60*time.Second {
+			return 60 * time.Second, true
+		}
+	}
+	return wait, true
+}
+
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func (f *Fetcher) fetchNVD(ctx context.Context, cfg FeedConfig, prev FeedStatus) (map[string]CVE, string, string, error) {
 	now := f.now()
 	base, err := url.Parse(cfg.URL)
@@ -343,7 +461,22 @@ func (f *Fetcher) fetchNVD(ctx context.Context, cfg FeedConfig, prev FeedStatus)
 		if f.NVDAPIKey != "" {
 			headers = map[string]string{"apiKey": f.NVDAPIKey}
 		}
+		if page > 0 {
+			if err := sleepContext(ctx, f.nvdInterval()); err != nil {
+				return nil, "", "", err
+			}
+		}
 		res, err := f.getWithHeaders(ctx, pageURL.String(), etagForPage(page, prev), lastModifiedForPage(page, prev), headers)
+		for attempt := 0; err != nil; attempt++ {
+			wait, retry := retryWait(err, f.nvdInterval(), attempt)
+			if !retry || attempt >= 5 {
+				break
+			}
+			if err := sleepContext(ctx, wait); err != nil {
+				return nil, "", "", err
+			}
+			res, err = f.getWithHeaders(ctx, pageURL.String(), etagForPage(page, prev), lastModifiedForPage(page, prev), headers)
+		}
 		if err != nil {
 			return nil, "", "", err
 		}

@@ -15,7 +15,11 @@ exists.
 
 - Automated ingestion of NVD CVE API 2.0, CISA KEV, FIRST EPSS and repeatable vendor advisory
   JSON feeds, with HTTPS-only URLs (loopback exception for tests), response size limits, ETag /
-  Last-Modified conditional requests and incremental NVD `lastMod` windows.
+  Last-Modified conditional requests and incremental NVD `lastMod` windows. The EPSS default is
+  the official gzip daily CSV (`epss_scores-current.csv.gz`), with size-limited decompression;
+  the old API URL returned JSON only. NVD pages are paced to the documented limit (6s without a
+  key, 600ms with a key) and retried on HTTP 429, 5xx and broken response streams. Long initial
+  syncs allow 60 minutes in the scheduler and manual refresh.
 - Local intelligence storage at `<data-dir>/vuln-intel.json` (schema 1, atomic, 0600),
   included in backup/restore; scheduled refresh at `-vuln-sync-interval` (default 6h).
 - Per-device CVE correlation using Debian/Ubuntu dpkg ordering, Red Hat RPM ordering, Microsoft
@@ -30,8 +34,9 @@ exists.
 - Server state document schema 5 adds persisted vulnerability findings and assessment status;
   schema 1-4 documents migrate on open. No agent protocol change.
 - Detection accuracy and lifecycle tests in `internal/vulnintel`, `internal/store` and
-  `internal/server`; fixed acceptance criteria in `DEVELOPMENT.md` §10 increment 28. Public
-  endpoints were tested with local fixtures, not fetched live from the development host.
+  `internal/server`; fixed acceptance criteria in `DEVELOPMENT.md` §10 increment 28. A live
+  refresh on 2026-12-16 returned 447,921 NVD CVEs, 1,828 KEV entries and 427,306 EPSS scores
+  with all feeds fresh; the first full NVD sync took 29m55s without an API key.
 
 ### Laboratory release 0.1.0-alpha.1 (tags pushed, no GitHub release)
 

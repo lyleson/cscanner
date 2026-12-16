@@ -617,12 +617,16 @@ Fixed before implementation. Every criterion is covered by automated tests in
     matched package/fixed version, lifecycle/triage, and marks incomplete endpoints
     `not assessed` instead of clean.
 
-Verification on this host (2026-12-15): `go build ./...`, `go vet ./...` and
-`go test ./...` pass; new tests are `internal/vulnintel/intel_test.go`,
-`internal/store/vuln_test.go` and `internal/server/vulnintel_test.go`. The public feed
-endpoints (NVD, CISA KEV, EPSS) were not fetched live from this host; ingestion is tested
-against local HTTP fixtures in their documented formats. A real public refresh remains to be
-observed in a networked deployment.
+Verification on this host: `go build ./...`, `go vet ./...` and `go test ./...` pass; new
+tests are `internal/vulnintel/intel_test.go`, `internal/store/vuln_test.go` and
+`internal/server/vulnintel_test.go`. A live refresh against the default public endpoints
+succeeded on 2026-12-16: NVD returned 447,921 CVEs, CISA KEV returned 1,828 entries and
+EPSS returned 427,306 scores; all three feeds reported `fresh` and health reported
+`available`. The first full NVD sync took 29m55s without an API key at the NVD rate limit.
+The live check found two mismatches that are now fixed: the old FIRST EPSS API URL returned
+JSON (100 rows), not bulk CSV, so the default is the official gzip daily CSV with a
+size-limited expander; and NVD needs 6-second page pacing plus retries for HTTP 429 and
+broken HTTP/2 streams. Ingestion still has local fixture tests for repeatable CI.
 
 ### Release blockers and owner decisions
 

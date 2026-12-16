@@ -1,10 +1,13 @@
 package vulnintel
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -107,7 +110,13 @@ func TestFeedIngestionEnrichmentPersistenceAndFreshness(t *testing.T) {
 		_, _ = w.Write([]byte(`{"vulnerabilities":[{"cveID":"CVE-2024-0001","vendorProject":"OpenSSL","product":"OpenSSL","vulnerabilityName":"OpenSSL RCE","dateAdded":"2024-01-10","dueDate":"2024-02-10","requiredAction":"Patch","knownRansomwareCampaignUse":"Known"}]}`))
 	})
 	mux.HandleFunc("/epss", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("cve,epss,percentile\nCVE-2024-0001,0.42000,0.97000\n"))
+		// The real EPSS daily CSV is gzip-compressed and served as a download.
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		_, _ = zw.Write([]byte("#model_version:v1,score_date:2026-12-15T12:00:00Z\ncve,epss,percentile\nCVE-2024-0001,0.42000,0.97000\n"))
+		_ = zw.Close()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(buf.Bytes())
 	})
 	mux.HandleFunc("/vendor", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"vendor":"ubuntu","advisories":[{"id":"USN-1001-1","os":["ubuntu"],"fixed_versions":{"24.04":"3.0.13-1ubuntu1"},"package":"openssl","cves":["CVE-2024-0001"],"severity":"high","published":"2024-01-15T00:00:00Z"}]}`))
@@ -215,6 +224,72 @@ func TestFeedIngestionEnrichmentPersistenceAndFreshness(t *testing.T) {
 	}
 	if !foundReason {
 		t.Errorf("reasons = %v, want the degraded kev feed named", res.Reasons)
+	}
+}
+
+func TestNVDRetriesRateLimitAndPagesWithDelay(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	var calls atomic.Int32
+	var firstStart atomic.Int32
+	feeds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if n == 1 {
+			w.Header().Set("Retry-After", "0")
+			http.Error(w, "limit", http.StatusTooManyRequests)
+			return
+		}
+		first, _ := strconv.Atoi(r.URL.Query().Get("startIndex"))
+		if first == 0 {
+			firstStart.Store(n)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"resultsPerPage":1,"startIndex":0,"totalResults":2,"vulnerabilities":[{"cve":{"id":"CVE-2024-0011"}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"resultsPerPage":1,"startIndex":1,"totalResults":2,"vulnerabilities":[{"cve":{"id":"CVE-2024-0012"}}]}`))
+	}))
+	defer feeds.Close()
+	intel := NewMemory()
+	f := &Fetcher{Store: intel, Now: func() time.Time { return now }, NVDInterval: 5 * time.Millisecond,
+		Configs: []FeedConfig{{Name: "nvd", Kind: KindNVD, URL: feeds.URL}}}
+	report, err := f.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if len(report.Feeds) != 1 || !report.Feeds[0].Success || report.Feeds[0].Changed != 2 {
+		t.Fatalf("report = %+v, want 2 CVEs after retry and page 2", report)
+	}
+	if calls.Load() != 3 || firstStart.Load() != 2 {
+		t.Fatalf("calls = %d, first page call = %d; want a 429 then page 1 then page 2", calls.Load(), firstStart.Load())
+	}
+	if _, ok := intel.Snapshot().CVEs["CVE-2024-0012"]; !ok {
+		t.Error("second NVD page was not stored")
+	}
+}
+
+func TestNVDRetriesTransientReadError(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	var calls atomic.Int32
+	feeds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Content-Length", "1000")
+			_, _ = w.Write([]byte(`{"resultsPerPage":`))
+			panic(http.ErrAbortHandler)
+		}
+		_, _ = w.Write([]byte(`{"resultsPerPage":1,"startIndex":0,"totalResults":1,"vulnerabilities":[{"cve":{"id":"CVE-2024-0021"}}]}`))
+	}))
+	defer feeds.Close()
+	intel := NewMemory()
+	f := &Fetcher{Store: intel, Now: func() time.Time { return now }, NVDInterval: 5 * time.Millisecond,
+		Configs: []FeedConfig{{Name: "nvd", Kind: KindNVD, URL: feeds.URL}}}
+	report, err := f.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if !report.Feeds[0].Success || report.Feeds[0].Changed != 1 || calls.Load() != 2 {
+		t.Fatalf("report = %+v calls = %d, want one retry after a broken body", report, calls.Load())
+	}
+	if _, ok := intel.Snapshot().CVEs["CVE-2024-0021"]; !ok {
+		t.Error("CVE after retry was not stored")
 	}
 }
 

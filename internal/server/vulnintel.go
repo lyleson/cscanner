@@ -110,7 +110,9 @@ func (s *Server) startIntelligenceLoop() {
 		s.intelCancelMu.Unlock()
 		go func() {
 			refresh := func() {
-				rctx, rcancel := context.WithTimeout(ctx, 10*time.Minute)
+				// A first full NVD download is about 224 pages at the NVD rate
+				// limit, so the scheduled refresh must allow a long initial run.
+				rctx, rcancel := context.WithTimeout(ctx, 60*time.Minute)
 				defer rcancel()
 				report, err := s.RefreshIntelligence(rctx)
 				if err != nil {
@@ -191,7 +193,12 @@ func (s *Server) handleVulnIntelRefresh(w http.ResponseWriter, r *http.Request) 
 	}) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	if rc := http.NewResponseController(w); rc != nil {
+		// The initial full NVD sync can take many minutes without an API key;
+		// extend this response's write deadline past the server default.
+		_ = rc.SetWriteDeadline(time.Now().Add(61 * time.Minute))
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Minute)
 	defer cancel()
 	report, err := s.RefreshIntelligence(ctx)
 	if err != nil {
