@@ -261,7 +261,11 @@ func TestKEVAndEPSSConditionalRequestsReturnNotModified(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNotModified)
 	})
+	// The live EPSS URL redirects to the dated daily CSV, so the test does too.
 	mux.HandleFunc("/epss", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/epss-daily.csv.gz", http.StatusFound)
+	})
+	mux.HandleFunc("/epss-daily.csv.gz", func(w http.ResponseWriter, r *http.Request) {
 		if epssCalls.Add(1) == 1 {
 			w.Header().Set("ETag", epssETag)
 			w.Header().Set("Last-Modified", epssModified)
@@ -279,9 +283,13 @@ func TestKEVAndEPSSConditionalRequestsReturnNotModified(t *testing.T) {
 	feeds := httptest.NewServer(mux)
 	defer feeds.Close()
 
-	intel := NewMemory()
+	path := filepath.Join(t.TempDir(), "vuln-intel.json")
+	intel, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
 	f := &Fetcher{
-		Store: intel, Now: func() time.Time { return clock }, NVDInterval: 5 * time.Millisecond,
+		Store: intel, Now: func() time.Time { return clock },
 		Configs: []FeedConfig{
 			{Name: "kev", Kind: KindKEV, URL: feeds.URL + "/kev"},
 			{Name: "epss", Kind: KindEPSS, URL: feeds.URL + "/epss"},
@@ -297,6 +305,12 @@ func TestKEVAndEPSSConditionalRequestsReturnNotModified(t *testing.T) {
 		}
 	}
 
+	// Reopen the store so the conditional request relies on persisted validators.
+	intel, err = Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	f.Store = intel
 	clock = now.Add(time.Hour)
 	second, err := f.Refresh(context.Background())
 	if err != nil {
@@ -389,6 +403,14 @@ func TestNVDRetriesTransientReadError(t *testing.T) {
 	}
 	if _, ok := intel.Snapshot().CVEs["CVE-2024-0021"]; !ok {
 		t.Error("CVE after retry was not stored")
+	}
+}
+
+func TestRetryWaitStopsOnCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if wait, retry := retryWait(ctx, fmt.Errorf("transport stopped"), time.Second, 0); retry || wait != 0 {
+		t.Fatalf("retryWait(canceled context) = (%v, %v), want (0, false)", wait, retry)
 	}
 }
 
