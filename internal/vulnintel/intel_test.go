@@ -228,6 +228,104 @@ func TestFeedIngestionEnrichmentPersistenceAndFreshness(t *testing.T) {
 	}
 }
 
+func TestKEVAndEPSSConditionalRequestsReturnNotModified(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	clock := now
+	const (
+		kevETag      = `"kev-v1"`
+		kevModified  = "Wed, 16 Dec 2026 20:17:57 GMT"
+		epssETag     = `"epss-v1"`
+		epssModified = "Wed, 16 Dec 2026 13:30:36 GMT"
+		kevBody      = `{"vulnerabilities":[{"cveID":"CVE-2024-0001","vendorProject":"OpenSSL","product":"OpenSSL","vulnerabilityName":"OpenSSL issue","dateAdded":"2024-01-10","dueDate":"2024-02-10","requiredAction":"Patch","knownRansomwareCampaignUse":"Known"}]}`
+		epssCSV      = "cve,epss,percentile\nCVE-2024-0001,0.42000,0.97000\n"
+	)
+	var epssGzip bytes.Buffer
+	zw := gzip.NewWriter(&epssGzip)
+	_, _ = zw.Write([]byte(epssCSV))
+	_ = zw.Close()
+
+	var kevCalls, epssCalls atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/kev", func(w http.ResponseWriter, r *http.Request) {
+		if kevCalls.Add(1) == 1 {
+			w.Header().Set("ETag", kevETag)
+			w.Header().Set("Last-Modified", kevModified)
+			_, _ = w.Write([]byte(kevBody))
+			return
+		}
+		if got := r.Header.Get("If-None-Match"); got != kevETag {
+			t.Errorf("KEV If-None-Match = %q, want %q", got, kevETag)
+		}
+		if got := r.Header.Get("If-Modified-Since"); got != kevModified {
+			t.Errorf("KEV If-Modified-Since = %q, want %q", got, kevModified)
+		}
+		w.WriteHeader(http.StatusNotModified)
+	})
+	mux.HandleFunc("/epss", func(w http.ResponseWriter, r *http.Request) {
+		if epssCalls.Add(1) == 1 {
+			w.Header().Set("ETag", epssETag)
+			w.Header().Set("Last-Modified", epssModified)
+			_, _ = w.Write(epssGzip.Bytes())
+			return
+		}
+		if got := r.Header.Get("If-None-Match"); got != epssETag {
+			t.Errorf("EPSS If-None-Match = %q, want %q", got, epssETag)
+		}
+		if got := r.Header.Get("If-Modified-Since"); got != epssModified {
+			t.Errorf("EPSS If-Modified-Since = %q, want %q", got, epssModified)
+		}
+		w.WriteHeader(http.StatusNotModified)
+	})
+	feeds := httptest.NewServer(mux)
+	defer feeds.Close()
+
+	intel := NewMemory()
+	f := &Fetcher{
+		Store: intel, Now: func() time.Time { return clock }, NVDInterval: 5 * time.Millisecond,
+		Configs: []FeedConfig{
+			{Name: "kev", Kind: KindKEV, URL: feeds.URL + "/kev"},
+			{Name: "epss", Kind: KindEPSS, URL: feeds.URL + "/epss"},
+		},
+	}
+	first, err := f.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("first Refresh: %v", err)
+	}
+	for _, feed := range first.Feeds {
+		if !feed.Success || feed.Changed != 1 {
+			t.Fatalf("first refresh feed = %+v, want success with 1 changed item", feed)
+		}
+	}
+
+	clock = now.Add(time.Hour)
+	second, err := f.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("second Refresh: %v", err)
+	}
+	for _, feed := range second.Feeds {
+		if !feed.Success || feed.Changed != 0 {
+			t.Fatalf("second refresh feed = %+v, want success with 0 changes on 304", feed)
+		}
+	}
+	if kevCalls.Load() != 2 || epssCalls.Load() != 2 {
+		t.Fatalf("calls kev=%d epss=%d, want 2 each", kevCalls.Load(), epssCalls.Load())
+	}
+	snap := intel.Snapshot()
+	cve, ok := snap.CVEs["CVE-2024-0001"]
+	if !ok || !cve.KEV || cve.EPSSScore != 0.42 {
+		t.Fatalf("stored CVE = %+v ok=%v, want retained KEV and EPSS enrichment", cve, ok)
+	}
+	if snap.Feeds["kev"].ETag != kevETag || snap.Feeds["kev"].LastModified != kevModified {
+		t.Errorf("KEV validators after 304 = %+v, want retained", snap.Feeds["kev"])
+	}
+	if snap.Feeds["epss"].ETag != epssETag || snap.Feeds["epss"].LastModified != epssModified {
+		t.Errorf("EPSS validators after 304 = %+v, want retained", snap.Feeds["epss"])
+	}
+	if health := intel.Health(clock, 24*time.Hour); !health.Available || health.Status != "available" {
+		t.Errorf("health after 304 = %+v, want available", health)
+	}
+}
+
 func TestNVDRetriesRateLimitAndPagesWithDelay(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	var calls atomic.Int32
