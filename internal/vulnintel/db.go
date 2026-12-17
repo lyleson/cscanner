@@ -161,12 +161,15 @@ func (s *Store) persistLocked() error {
 
 // ApplyFeed merges the result of one feed fetch and records its health.
 // status is stored even when the fetch failed, so LastError is preserved.
+// After a successful merge, Items reflects the records currently loaded from
+// that feed, not just the records changed by this refresh.
 func (s *Store) ApplyFeed(status FeedStatus, apply func(*database)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.db.ensure()
 	if apply != nil {
 		apply(&s.db)
+		status.Items = feedItemCount(&s.db, status.Kind, status.Items)
 	}
 	status.LastAttempt = status.LastAttempt.UTC()
 	if !status.LastSuccess.IsZero() {
@@ -175,6 +178,40 @@ func (s *Store) ApplyFeed(status FeedStatus, apply func(*database)) error {
 	s.db.Feeds[status.Name] = status
 	s.db.UpdatedAt = s.now().UTC()
 	return s.persistLocked()
+}
+
+// feedItemCount counts the stored records a feed contributes. NVD records carry
+// a publication or modification date, KEV records carry the flag and EPSS
+// records carry their update time. Vendor feeds report their own count.
+func feedItemCount(db *database, kind string, fallback int) int {
+	switch kind {
+	case KindNVD:
+		n := 0
+		for _, c := range db.CVEs {
+			if !c.Published.IsZero() || !c.Modified.IsZero() {
+				n++
+			}
+		}
+		return n
+	case KindKEV:
+		n := 0
+		for _, c := range db.CVEs {
+			if c.KEV {
+				n++
+			}
+		}
+		return n
+	case KindEPSS:
+		n := 0
+		for _, c := range db.CVEs {
+			if !c.EPSSUpdatedAt.IsZero() {
+				n++
+			}
+		}
+		return n
+	default:
+		return fallback
+	}
 }
 
 // Configure records configured feeds without changing their health, so a feed

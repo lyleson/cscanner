@@ -47,7 +47,7 @@ type FeedStatus struct {
 	LastError    string    `json:"last_error,omitempty"`
 	ETag         string    `json:"etag,omitempty"`
 	LastModified string    `json:"last_modified,omitempty"`
-	Items        int       `json:"items"`
+	Items        int       `json:"items"` // loaded records from this feed
 	Changed      int       `json:"changed_last_run,omitempty"`
 }
 

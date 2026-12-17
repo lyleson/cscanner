@@ -31,6 +31,8 @@ exists.
 - Feed health API `GET /api/v1/admin/vuln-intel`, audited manual refresh
   `POST /api/v1/admin/vuln-intel/refresh`, and console integration showing feed freshness and
   actual CVE findings with enrichment, matched package/fixed version and lifecycle state.
+  Per-feed item counts show the records loaded from each feed across incremental refreshes
+  and `304 Not Modified` responses.
 - Server state document schema 5 adds persisted vulnerability findings and assessment status;
   schema 1-4 documents migrate on open. No agent protocol change.
 - Detection accuracy and lifecycle tests in `internal/vulnintel`, `internal/store` and

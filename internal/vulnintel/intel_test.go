@@ -201,6 +201,12 @@ func TestFeedIngestionEnrichmentPersistenceAndFreshness(t *testing.T) {
 	if _, ok := reopened.Snapshot().CVEs["CVE-2024-0002"]; !ok {
 		t.Error("incremental refresh did not add the changed CVE")
 	}
+	wantItems := map[string]int{"nvd": 2, "kev": 1, "epss": 1, "ubuntu": 1}
+	for _, feed := range reopened.Health(clock, 24*time.Hour).Feeds {
+		if feed.Items != wantItems[feed.Name] {
+			t.Errorf("feed %s items = %d, want loaded count %d", feed.Name, feed.Items, wantItems[feed.Name])
+		}
+	}
 
 	// A failed feed is persisted as degraded; assessment must not call the
 	// device clean while any configured feed is unhealthy.
@@ -334,6 +340,11 @@ func TestKEVAndEPSSConditionalRequestsReturnNotModified(t *testing.T) {
 	}
 	if snap.Feeds["epss"].ETag != epssETag || snap.Feeds["epss"].LastModified != epssModified {
 		t.Errorf("EPSS validators after 304 = %+v, want retained", snap.Feeds["epss"])
+	}
+	for _, name := range []string{"kev", "epss"} {
+		if snap.Feeds[name].Items != 1 {
+			t.Errorf("%s items after 304 = %d, want retained count 1", name, snap.Feeds[name].Items)
+		}
 	}
 	if health := intel.Health(clock, 24*time.Hour); !health.Available || health.Status != "available" {
 		t.Errorf("health after 304 = %+v, want available", health)

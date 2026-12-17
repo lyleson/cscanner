@@ -188,6 +188,9 @@ func (f *Fetcher) Refresh(ctx context.Context) (RefreshReport, error) {
 			advisories, etag, lastModified, err = f.fetchVendor(ctx, cfg, prev)
 			if err == nil {
 				changed = len(advisories)
+				if changed > status.Items {
+					status.Items = changed
+				}
 				apply = func(db *database) {
 					_, _ = db.MergeAdvisories(advisories)
 				}
@@ -208,11 +211,6 @@ func (f *Fetcher) Refresh(ctx context.Context) (RefreshReport, error) {
 			status.LastModified = lastModified
 			status.Changed = changed
 			res.Changed = changed
-		}
-		if err == nil {
-			status.Items = changed
-		} else {
-			status.Items = prev.Items
 		}
 		res.Success = err == nil
 		if applyErr := f.Store.ApplyFeed(status, apply); applyErr != nil {

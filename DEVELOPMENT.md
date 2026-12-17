@@ -575,7 +575,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 25 | Read-only audit view over the API and the console, with the retention rule stated in the answer and the documents | done |
 | 26 | Operator CLI `audit` command: the API's filters and retention facts in a terminal table | done |
 | 27 | CI hardening: `-race` tests, a `govulncheck` scan and a Windows build-and-test job on the patched toolchain the release build uses, plus a job that builds and tests with `go.mod`'s minimum toolchain | done |
-| 28 | Vulnerability intelligence: NVD, CISA KEV, EPSS and vendor feeds; local store; incremental/scheduled refresh; CVE correlation; CVSS/KEV/EPSS enrichment; finding lifecycle; feed health; console integration | done (tests pass; live public endpoints not fetched from this host, see below) |
+| 28 | Vulnerability intelligence: NVD, CISA KEV, EPSS and vendor feeds; local store; incremental/scheduled refresh; CVE correlation; CVSS/KEV/EPSS enrichment; finding lifecycle; feed health; console integration | done (tests and live public endpoints verified, see below) |
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

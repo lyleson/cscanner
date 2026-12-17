@@ -42,8 +42,9 @@ func TestVulnerabilityIntelligenceEndToEndServerConsoleAndTriage(t *testing.T) {
 
 	intel := vulnintel.NewMemory()
 	fetcher := &vulnintel.Fetcher{
-		Store: intel,
-		Now:   func() time.Time { return clock },
+		Store:       intel,
+		Now:         func() time.Time { return clock },
+		NVDInterval: 5 * time.Millisecond,
 		Configs: []vulnintel.FeedConfig{
 			{Name: "nvd", Kind: vulnintel.KindNVD, URL: feeds.URL + "/nvd"},
 			{Name: "kev", Kind: vulnintel.KindKEV, URL: feeds.URL + "/kev"},
