@@ -5,7 +5,7 @@
 # It never publishes anything.
 set -euo pipefail
 root=${1:?pass the directory containing downloaded workflow artifacts}
-version=${2:-0.1.0-alpha.1}
+version=${2:-0.2.0-alpha.1}
 root=$(cd -- "$root" && pwd)
 cd "$root"
 mkdir -p dist/acceptance

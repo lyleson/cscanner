@@ -10,9 +10,9 @@ any release that alters a version relationship.
 
 | Axis | Where it appears | Current |
 | --- | --- | --- |
-| Management server version | `cscanner-server --version`, release tag `server-vX.Y.Z` | `0.1.0-alpha.1` (laboratory release); `1.0.0` production target |
-| Windows agent version | Agent binary, API payload, tag `win-agent-vX.Y.Z` | `0.1.0-alpha.1` (laboratory release); independent versioning thereafter |
-| Linux agent version | Agent binary, API payload, tag `linux-agent-vX.Y.Z` | `0.1.0-alpha.1` (laboratory release); independent versioning thereafter |
+| Management server version | `cscanner-server --version`, release tag `server-vX.Y.Z` | `0.2.0-alpha.1` (prepared laboratory release); `1.0.0` production target |
+| Windows agent version | Agent binary, API payload, tag `win-agent-vX.Y.Z` | `0.2.0-alpha.1` (prepared laboratory release); independent versioning thereafter |
+| Linux agent version | Agent binary, API payload, tag `linux-agent-vX.Y.Z` | `0.2.0-alpha.1` (prepared laboratory release); independent versioning thereafter |
 | Agent protocol version | URL prefix `/api/vN`, payload field `protocol` | `1` |
 | Policy schema version | Policy document field `schema_version` | `1` |
 | Update metadata version | TUF metadata `spec_version` / metadata versions | TUF 1.0.x |
@@ -24,10 +24,12 @@ any release that alters a version relationship.
 
 Server, Windows agent and Linux agent versions are independent. Protocol, policy schema,
 inventory schema and update metadata versions are the *contract* between them. The laboratory
-release `0.1.0-alpha.1` ships the three products together for controlled testing; it adds no
-protocol or schema change. MSI package version maps to `0.1.0.1` and RPM version maps to
-`0.1.0~alpha.1` for their package managers (DEVELOPMENT.md §4); the product version strings stay
-`0.1.0-alpha.1`.
+release `0.2.0-alpha.1` ships the three products together for controlled testing. It adds
+server-side vulnerability intelligence and server state schema 5, which migrates earlier
+documents on open; the agent protocol remains v1. MSI package version maps to `0.2.0.1` and RPM
+version maps to `0.2.0~alpha.1` for their package managers (DEVELOPMENT.md §4); the product
+version strings stay `0.2.0-alpha.1`. The earlier `0.1.0-alpha.1` tags and artifacts remain
+unchanged.
 
 ## 2. Server ↔ agent support matrix
 

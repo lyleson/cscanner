@@ -1,18 +1,24 @@
 # Changelog
 
-CScanner is preparing its laboratory release `0.1.0-alpha.1` (production target `1.0.0`).
+CScanner is preparing its next laboratory release `0.2.0-alpha.1` (production target `1.0.0`).
 Publisher, manufacturer and public-facing maintainer: **Kline**; the maintainer email is
 pending confirmation. Unsigned laboratory packages are approved for controlled testing and
 trusted signing is deferred to production. `DEVELOPMENT.md` §10 records the owner decisions
 and what remains for a production release. Nothing is published publicly without owner
-approval. The three laboratory tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and
-`linux-agent-v0.1.0-alpha.1` are pushed to `origin` with owner approval; no GitHub release
+approval. The earlier laboratory tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and
+`linux-agent-v0.1.0-alpha.1` are pushed to `origin` and remain unchanged; no GitHub release
 exists.
 
 ## Unreleased
 
-### Vulnerability intelligence (increment 28)
+### Laboratory release 0.2.0-alpha.1 (prepared, not published)
 
+- Includes server-side vulnerability intelligence and server state schema 5; agents keep
+  protocol v1. The earlier `0.1.0-alpha.1` tags and artifacts remain unchanged, and no new
+  tags or GitHub release are created yet.
+- Version compatibility: MSI ProductVersion maps `0.2.0-alpha.1` to `0.2.0.1`; RPM Version maps
+  `0.2.0-alpha.1` to `0.2.0~alpha.1`; Debian keeps `0.2.0-alpha.1`; the server image tag is
+  `cscanner-server:0.2.0-alpha.1`.
 - Automated ingestion of NVD CVE API 2.0, CISA KEV, FIRST EPSS and repeatable vendor advisory
   JSON feeds, with HTTPS-only URLs (loopback exception for tests), response size limits, ETag /
   Last-Modified conditional requests and incremental NVD `lastMod` windows. The EPSS default is

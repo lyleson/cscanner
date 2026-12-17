@@ -106,7 +106,7 @@ These decisions are recorded with the owner's approval. They do not weaken §2.
 - The product name is **CScanner**. The publisher, manufacturer and public-facing maintainer
   is **Kline**. The maintainer email is pending owner confirmation and must not be invented.
   The MIT licence and existing contributor attribution are preserved.
-- The laboratory release is `0.1.0-alpha.1`; the production release target is `1.0.0`.
+- The first laboratory release is `0.1.0-alpha.1`, with its tags and artifacts unchanged. The next laboratory release is `0.2.0-alpha.1` (prepared, not published); the production release target is `1.0.0`.
 - Trusted code signing is deferred until the production release. Unsigned laboratory
   packages are approved for controlled testing; `scripts/sign-windows.ps1` and the signing
   steps stay in place and are not removed.
