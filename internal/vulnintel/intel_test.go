@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -289,6 +290,44 @@ func TestNVDRetriesTransientReadError(t *testing.T) {
 		t.Fatalf("report = %+v calls = %d, want one retry after a broken body", report, calls.Load())
 	}
 	if _, ok := intel.Snapshot().CVEs["CVE-2024-0021"]; !ok {
+		t.Error("CVE after retry was not stored")
+	}
+}
+
+type timeoutOnceTransport struct {
+	calls atomic.Int32
+	base  http.RoundTripper
+}
+
+func (t *timeoutOnceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.calls.Add(1) == 1 {
+		// Match the error shape net/http returns when Client.Timeout expires.
+		return nil, fmt.Errorf("Get %q: %w", req.URL.String(), context.DeadlineExceeded)
+	}
+	return t.base.RoundTrip(req)
+}
+
+func TestNVDRetriesClientTimeout(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	feeds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"resultsPerPage":1,"startIndex":0,"totalResults":1,"vulnerabilities":[{"cve":{"id":"CVE-2024-0031"}}]}`))
+	}))
+	defer feeds.Close()
+	transport := &timeoutOnceTransport{base: http.DefaultTransport}
+	intel := NewMemory()
+	f := &Fetcher{
+		Store: intel, Now: func() time.Time { return now }, NVDInterval: 5 * time.Millisecond,
+		Client:  &http.Client{Transport: transport},
+		Configs: []FeedConfig{{Name: "nvd", Kind: KindNVD, URL: feeds.URL}},
+	}
+	report, err := f.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if !report.Feeds[0].Success || report.Feeds[0].Changed != 1 || transport.calls.Load() != 2 {
+		t.Fatalf("report = %+v calls = %d, want one retry after a client timeout", report, transport.calls.Load())
+	}
+	if _, ok := intel.Snapshot().CVEs["CVE-2024-0031"]; !ok {
 		t.Error("CVE after retry was not stored")
 	}
 }

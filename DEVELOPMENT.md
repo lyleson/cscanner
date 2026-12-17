@@ -625,8 +625,19 @@ EPSS returned 427,306 scores; all three feeds reported `fresh` and health report
 `available`. The first full NVD sync took 29m55s without an API key at the NVD rate limit.
 The live check found two mismatches that are now fixed: the old FIRST EPSS API URL returned
 JSON (100 rows), not bulk CSV, so the default is the official gzip daily CSV with a
-size-limited expander; and NVD needs 6-second page pacing plus retries for HTTP 429 and
-broken HTTP/2 streams. Ingestion still has local fixture tests for repeatable CI.
+size-limited expander; and NVD needs 6-second page pacing plus retries for HTTP 429,
+client timeouts and broken HTTP/2 streams.
+
+A second live verification on 2026-12-17 fetched a fresh baseline into a new store
+(448,786 CVEs, 1,850 KEV entries, 428,382 EPSS scores; 30m55s for the full NVD sync) and
+then refreshed the same stored file. The second refresh took 19.05s: NVD sent
+`lastModStartDate=2026-12-17T01:10:27.753Z` and `lastModEndDate=2026-12-17T01:43:49.809Z`
+and changed 7 CVEs; CISA KEV and EPSS sent both conditional headers and each returned
+`304 Not Modified` with 0 changes (EPSS after its redirect); health stayed `available`
+with 448,786 CVEs. The run also caught and fixed one retry defect: a request-level
+`http.Client` timeout was treated as caller cancellation, so NVD did not retry it;
+`TestNVDRetriesClientTimeout` covers the fix. Ingestion still has local fixture tests for
+repeatable CI.
 
 ### Release blockers and owner decisions
 

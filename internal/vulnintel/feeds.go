@@ -396,10 +396,12 @@ type nvdCPEMatch struct {
 }
 
 // retryWait decides whether a failed NVD page is worth retrying. Rate limits,
-// 5xx responses and transport/read failures are transient; local validation,
-// size-limit, redirect and 4xx errors are not.
-func retryWait(err error, base time.Duration, attempt int) (time.Duration, bool) {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+// 5xx responses, client timeouts and transport/read failures are transient;
+// local validation, size-limit, redirect and 4xx errors are not.
+func retryWait(ctx context.Context, err error, base time.Duration, attempt int) (time.Duration, bool) {
+	// A done caller context stops the refresh. A request-level client timeout
+	// leaves ctx alive, so it is transient and must be retried.
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return 0, false
 	}
 	var statusErr *httpStatusError
@@ -468,7 +470,7 @@ func (f *Fetcher) fetchNVD(ctx context.Context, cfg FeedConfig, prev FeedStatus)
 		}
 		res, err := f.getWithHeaders(ctx, pageURL.String(), etagForPage(page, prev), lastModifiedForPage(page, prev), headers)
 		for attempt := 0; err != nil; attempt++ {
-			wait, retry := retryWait(err, f.nvdInterval(), attempt)
+			wait, retry := retryWait(ctx, err, f.nvdInterval(), attempt)
 			if !retry || attempt >= 5 {
 				break
 			}
