@@ -6,9 +6,24 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp"/{scripts,bin,dist/release/agent-v9}
 cp scripts/package-release.sh "$tmp/scripts/"
 cd "$tmp"
-for tool in bash dirname mkdir rm mktemp sha256sum mv wc; do
-    ln -s "$(command -v "$tool")" "bin/$tool"
-done
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        # Git Bash cannot use symlinks here without extra privileges, and copied
+        # binaries cannot find the MSYS runtime when PATH holds only this folder.
+        # Wrapper scripts keep PATH limited to the listed tools and call the real
+        # executable by absolute path, so they start through /usr/bin/bash.
+        for tool in bash dirname mkdir rm mktemp sha256sum mv wc; do
+            target=$(command -v "$tool")
+            printf '#!/usr/bin/bash\nexec "%s" "$@"\n' "$target" >"bin/$tool"
+            chmod +x "bin/$tool"
+        done
+        ;;
+    *)
+        for tool in bash dirname mkdir rm mktemp sha256sum mv wc; do
+            ln -s "$(command -v "$tool")" "bin/$tool"
+        done
+        ;;
+esac
 cat >scripts/build-release.sh <<'EOF'
 set -eu
 for product in agent cli server; do
