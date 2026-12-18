@@ -218,14 +218,23 @@ jobs:
           rm -rf "$RUNNER_TEMP/rpm-src"
           cp -a . "$RUNNER_TEMP/rpm-src"
           go_root=$(go env GOROOT)
-          docker run --rm -e VERSION -e GO_EXE=/usr/local/go/bin/go -e GOROOT=/usr/local/go \
-            -v "$RUNNER_TEMP/rpm-src:/src" \
+          src="$PWD"
+          docker run --rm \
+            -e VERSION \
+            -e GO_EXE=/usr/local/go/bin/go \
+            -e GOROOT=/usr/local/go \
+            -e SRC="$src" \
+            -v "$RUNNER_TEMP/rpm-src:$src" \
             -v "$go_root:/usr/local/go:ro" \
-            -v "$PWD/dist:/out" -w /src fedora:latest bash -ec '
+            -v "$PWD/dist:/out" \
+            -w "$src" \
+            fedora:latest bash -ec '
             dnf install -y rpm-build systemd-rpm-macros git cpio
             # The checkout is copied from the runner, so root in the container
-            # must trust /src before Go can stamp VCS information.
-            git config --global --add safe.directory /src
+            # must trust the same path before Go can stamp VCS information.
+            git config --global --add safe.directory "$SRC"
+            git -C "$SRC" rev-parse HEAD
+            git -C "$SRC" status --porcelain
             bash packaging/linux/build-rpm.sh
             set -- dist/*.rpm
             test "$#" = 1
@@ -234,6 +243,8 @@ jobs:
             rpm -qp --scripts "$1" > /tmp/scriptlets
             if grep -F "%systemd_" /tmp/scriptlets; then exit 1; fi
             rpm2cpio "$1" | cpio -idmu --quiet ./usr/libexec/cscanner/cscanner-agent
+            "$GO_EXE" version -m usr/libexec/cscanner/cscanner-agent
+            "$GO_EXE" version -m "/out/release/agent-v$VERSION/cscanner-agent-linux-amd64"
             cmp usr/libexec/cscanner/cscanner-agent "/out/release/agent-v$VERSION/cscanner-agent-linux-amd64"
             rm -rf usr
             VERSION=0.1.0-alpha.1 bash packaging/linux/build-rpm.sh
