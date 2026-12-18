@@ -507,7 +507,12 @@ the release with a patched toolchain. The Linux job also scans it with `govulnch
 so a called advisory in the toolchain or a dependency fails the build.
 `packaging/server/Dockerfile` builds the server image on the same release
 (`golang:1.27.5-bookworm`), so the container carries the patched standard library too, and
-`scripts/check-packaging.sh` fails if the base image is not that one. Because that pin leaves
+`scripts/check-packaging.sh` fails if the base image is not that one. The RPM job copies the
+Git checkout into the Fedora container and mounts the same pinned Go toolchain, then checks
+that the agent inside the RPM is identical to the release Linux agent binary. The manifest
+job writes `SHA256SUMS` over the binaries, packages, `RELEASE.txt`, the server image digest
+(`dist/acceptance/server-image-digest.txt`) and every acceptance evidence file; verify from
+the lab-artifacts root with `sha256sum --strict -c SHA256SUMS`. Because that pin leaves
 `go.mod`'s minimum unbuilt, a fourth job reads `go-version-file: go.mod` and builds, vets and
 tests with the 1.22 toolchain, so the pin cannot hide a minimum-toolchain break. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
 and [`UPGRADE.md`](UPGRADE.md) §3.

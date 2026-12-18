@@ -200,13 +200,32 @@ jobs:
       EVIDENCE_DIR: "dist/acceptance"
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      # Build the release Linux agent here so the RPM payload can be compared
+      # with the exact binary the release-build job produces. The RPM runs in
+      # Fedora, but both compile with the same pinned Go toolchain and the same
+      # Git checkout, so the embedded agent is bit-for-bit identical.
+      - name: Build release binaries for payload comparison
+        env:
+          VERSION: "0.2.0-alpha.1"
+        run: bash scripts/build-release.sh
       - name: Build RPM with Fedora systemd macros
         run: |
           mkdir -p "$EVIDENCE_DIR"
-          mkdir "$RUNNER_TEMP/rpm-src"
-          git archive HEAD | tar -x -C "$RUNNER_TEMP/rpm-src"
-          docker run --rm -e VERSION -v "$RUNNER_TEMP/rpm-src:/src" -v "$PWD/dist:/out" -w /src fedora:latest bash -ec '
-            dnf install -y rpm-build systemd-rpm-macros golang
+          rm -rf "$RUNNER_TEMP/rpm-src"
+          cp -a . "$RUNNER_TEMP/rpm-src"
+          go_root=$(go env GOROOT)
+          docker run --rm -e VERSION -e GO_EXE=/usr/local/go/bin/go -e GOROOT=/usr/local/go \
+            -v "$RUNNER_TEMP/rpm-src:/src" \
+            -v "$go_root:/usr/local/go:ro" \
+            -v "$PWD/dist:/out" -w /src fedora:latest bash -ec '
+            dnf install -y rpm-build systemd-rpm-macros git cpio
+            # The checkout is copied from the runner, so root in the container
+            # must trust /src before Go can stamp VCS information.
+            git config --global --add safe.directory /src
             bash packaging/linux/build-rpm.sh
             set -- dist/*.rpm
             test "$#" = 1
@@ -214,6 +233,9 @@ jobs:
             rpm -qlp "$1" | grep -Fx /usr/libexec/cscanner/cscanner-agent
             rpm -qp --scripts "$1" > /tmp/scriptlets
             if grep -F "%systemd_" /tmp/scriptlets; then exit 1; fi
+            rpm2cpio "$1" | cpio -idmu --quiet ./usr/libexec/cscanner/cscanner-agent
+            cmp usr/libexec/cscanner/cscanner-agent "/out/release/agent-v$VERSION/cscanner-agent-linux-amd64"
+            rm -rf usr
             VERSION=0.1.0-alpha.1 bash packaging/linux/build-rpm.sh
             dnf install -y ./dist/cscanner-agent-0.1.0~alpha.1-*.rpm
             test -x /usr/libexec/cscanner/cscanner-agent
@@ -278,6 +300,11 @@ jobs:
         run: |
           mkdir -p dist/acceptance
           digest=$(docker image inspect --format '{{.Id}}' "cscanner-server:$VERSION")
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "unexpected server image ID: $digest" >&2
+            exit 1
+          fi
+          printf '%s\n' "$digest" >dist/acceptance/server-image-digest.txt
           cat >dist/acceptance/server-image.md <<EOF
           # Server container acceptance evidence
 
@@ -293,7 +320,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: cscanner-lab-0.2.0-alpha.1-server-image
-          path: dist/acceptance/server-image.md
+          path: dist/acceptance/
 
   windows-msi:
     name: Unsigned lab MSI
