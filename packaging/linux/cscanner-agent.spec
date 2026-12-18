@@ -9,6 +9,14 @@
 # package enables the unit but does not start it: the endpoint is unconfigured and
 # unenrolled until the operator follows DEPLOYMENT.md section 4.
 
+%global __brp_strip %{nil}
+%global __brp_strip_comment_note %{nil}
+%global __brp_strip_lto %{nil}
+%global __brp_strip_static_archive %{nil}
+# The Go linker already strips the agent, and the release binary is also covered
+# by SHA256SUMS. Fedora's strip BRP scripts rewrite the ELF file, so disable only
+# those scripts to keep the packaged agent byte-for-byte equal to the release one.
+
 Name:           cscanner-agent
 Version:        %{agent_version}
 Release:        1%{?dist}

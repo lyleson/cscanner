@@ -509,7 +509,9 @@ so a called advisory in the toolchain or a dependency fails the build.
 (`golang:1.27.5-bookworm`), so the container carries the patched standard library too, and
 `scripts/check-packaging.sh` fails if the base image is not that one. The RPM job copies the
 Git checkout into the Fedora container and mounts the same pinned Go toolchain, then checks
-that the agent inside the RPM is identical to the release Linux agent binary. The manifest
+that the agent inside the RPM is identical to the release Linux agent binary. The RPM spec
+disables Fedora's strip BRP scripts because the Go linker already strips the agent and those
+scripts would rewrite its ELF bytes. The manifest
 job writes `SHA256SUMS` over the binaries, packages, `RELEASE.txt`, the server image digest
 (`dist/acceptance/server-image-digest.txt`) and every acceptance evidence file; verify from
 the lab-artifacts root with `sha256sum --strict -c SHA256SUMS`. Because that pin leaves
