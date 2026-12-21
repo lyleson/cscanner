@@ -97,6 +97,11 @@ type Config struct {
 	// (AGENT_SPEC.md §9); empty means the agent runs in the foreground, the restart
 	// is left to the supervisor and the install is verified on the next start.
 	Service string
+	// DiagSocket is the local diagnostics IPC endpoint (a unix socket path on
+	// Linux, a named pipe path on Windows). Empty disables the local endpoint.
+	// cmd/cscanner-agent sets the platform default unless the operator gives a
+	// path or "none" (AGENT_SPEC.md §10).
+	DiagSocket string
 	// Logger receives structured logs.
 	Logger *slog.Logger
 }
@@ -328,6 +333,20 @@ func (a *Agent) Run(ctx context.Context) error {
 		"channel", a.cfg.Channel,
 		"interval", a.cfg.Interval.String(),
 	)
+
+	// The local diagnostics endpoint is admin-only and authenticates its caller
+	// (AGENT_SPEC.md §10). A bind failure is reported, not fatal: the agent's
+	// primary sync work must continue even if a development host lacks the
+	// default /run directory.
+	if a.cfg.DiagSocket != "" {
+		ipcSrv, err := startIPCServer(ctx, a.cfg.DiagSocket, a.cfg, a.log)
+		if err != nil {
+			a.log.Error("local diagnostics IPC unavailable", "path", a.cfg.DiagSocket, "error", err)
+		} else {
+			defer ipcSrv.Close()
+			a.log.Info("local diagnostics IPC listening", "path", a.cfg.DiagSocket)
+		}
+	}
 
 	for {
 		next := a.cfg.Interval

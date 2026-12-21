@@ -14,6 +14,20 @@ exists for `0.1.0-alpha.1`.
 
 ## Unreleased
 
+### Agent local diagnostics IPC (increment 33, after 0.2.0-alpha.1)
+
+- The running agent now serves an admin-only local diagnostics endpoint:
+  `/run/cscanner/agent.sock` on Linux (root-only `0600`, peer UID checked) and
+  `\\.\pipe\cscanner-agent` on Windows (LocalSystem/Administrators DACL, client token
+  checked, remote clients rejected). `-diag-socket <path>` changes it; `-diag-socket none`
+  disables it.
+- One newline-delimited JSON request/response per connection. Operations: `ping`,
+  `diagnostics` (optional connectivity test) and `support_bundle` (manifest plus base64
+  redacted ZIP). Request ceiling 1 MiB, response ceiling 32 MiB, deadline 15 seconds.
+- Refused callers are logged and receive `unauthorized` with no data.
+- `-diag-ipc` makes `-diag` and `-support-bundle` query the running agent's endpoint.
+- Added `golang.org/x/sys` v0.29.0 for Linux peer credentials and Windows pipe/token APIs.
+
 ### Agent diagnostics and support bundle (increment 32, after 0.2.0-alpha.1)
 
 - `cscanner-agent -diag -state-dir <dir>` prints a JSON diagnostic snapshot: local health,

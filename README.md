@@ -215,7 +215,10 @@ Implemented today:
   versions as JSON; `-diag-connectivity` adds an operator-requested `/healthz` test.
   `-support-bundle <file>` writes a redacted ZIP whose manifest lists every member and hash;
   no private key, certificate, credential or token is included, and nothing is uploaded
-  automatically.
+  automatically. The running agent also serves an admin-only local IPC endpoint
+  (`/run/cscanner/agent.sock` on Linux, `\\.\pipe\cscanner-agent` on Windows) that
+  authenticates the caller; `-diag -diag-ipc` or `-support-bundle <file> -diag-ipc` queries
+  it. `-diag-socket <path>` changes the endpoint and `-diag-socket none` disables it.
 - Server assessment: an optional patch catalogue (`-catalogue <file>`) resolves
   supersedence, collapses each superseded cluster into the single update that resolves
   it, applies severity with a classification floor, and checks the per-release expected

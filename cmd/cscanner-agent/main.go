@@ -6,13 +6,17 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 
 	"cscanner/internal/agent"
 	"cscanner/internal/buildinfo"
@@ -46,6 +50,8 @@ func run() error {
 		diag          = flag.Bool("diag", false, "print local diagnostics as JSON and exit (requires -state-dir)")
 		supportBundle = flag.String("support-bundle", "", "write a redacted support bundle ZIP to this file and exit (requires -state-dir)")
 		diagConnect   = flag.Bool("diag-connectivity", false, "with -diag or -support-bundle, also test connectivity to -server")
+		diagSocket    = flag.String("diag-socket", "", "local diagnostics IPC endpoint (unix socket or named pipe); empty uses the platform default, 'none' disables it")
+		diagIPC       = flag.Bool("diag-ipc", false, "with -diag or -support-bundle, query the running agent through its local diagnostics IPC endpoint")
 		once          = flag.Bool("once", false, "perform a single sync attempt and exit")
 		insecureTLS   = flag.Bool("insecure-dev-tls", false, "skip server certificate verification (development builds only)")
 		showVersion   = flag.Bool("version", false, "print version and exit")
@@ -66,7 +72,7 @@ func run() error {
 		return agent.SelfTest(*stateDir)
 	}
 	if *diag || *supportBundle != "" {
-		return runDiagnostics(*diag, *supportBundle, *diagConnect, *logLevel, agent.Config{
+		return runDiagnostics(*diag, *supportBundle, *diagConnect, *diagIPC, *diagSocket, *logLevel, agent.Config{
 			ServerURL:       *serverURL,
 			Channel:         *channel,
 			Interval:        *interval,
@@ -127,6 +133,7 @@ func run() error {
 			TUFRootFile:     *tufRoot,
 			UpdateInstall:   *updateKeep,
 			Service:         *service,
+			DiagSocket:      resolveDiagSocket(*diagSocket),
 			Logger:          log,
 		})
 	}
@@ -168,11 +175,28 @@ func run() error {
 // commands over the local state directory; a support bundle is written only to
 // the path the operator names and is never uploaded automatically
 // (AGENT_SPEC.md §10).
-func runDiagnostics(print bool, bundle string, connectivity bool, logLevel string, cfg agent.Config) error {
-	if cfg.StateDir == "" {
+// resolveDiagSocket applies the -diag-socket default and the "none" disable
+// value. An explicit path is used as given.
+func resolveDiagSocket(flagValue string) string {
+	if flagValue == "" {
+		return agent.DefaultDiagSocket
+	}
+	if strings.EqualFold(flagValue, "none") {
+		return ""
+	}
+	return flagValue
+}
+
+// runDiagnostics serves -diag and -support-bundle. Both are operator-invoked
+// commands over the local state directory, or over the running agent's local
+// diagnostics IPC endpoint with -diag-ipc (AGENT_SPEC.md §10). A support bundle
+// is written only to the path the operator names and is never uploaded
+// automatically.
+func runDiagnostics(print bool, bundle string, connectivity, useIPC bool, socket, logLevel string, cfg agent.Config) error {
+	if cfg.StateDir == "" && !useIPC {
 		return fmt.Errorf("-state-dir is required for diagnostics")
 	}
-	if connectivity && cfg.ServerURL == "" {
+	if connectivity && cfg.ServerURL == "" && !useIPC {
 		return fmt.Errorf("-diag-connectivity requires -server")
 	}
 	if cfg.InsecureDevTLS && buildinfo.IsRelease() {
@@ -184,6 +208,49 @@ func runDiagnostics(print bool, bundle string, connectivity bool, logLevel strin
 	}
 	cfg.Logger = log
 	opts := agent.DiagOptions{Connectivity: connectivity}
+	if useIPC {
+		path := resolveDiagSocket(socket)
+		if path == "" {
+			return fmt.Errorf("no local diagnostics IPC endpoint is configured")
+		}
+		op := "diagnostics"
+		if bundle != "" {
+			op = "support_bundle"
+		}
+		resp, err := agent.QueryIPC(context.Background(), path, agent.IPCRequest{
+			Operation: op, Connectivity: connectivity,
+		}, 30*time.Second)
+		if err != nil {
+			return err
+		}
+		if !resp.OK {
+			return fmt.Errorf("local diagnostics IPC refused the request (%s): %s", resp.Code, resp.Error)
+		}
+		if bundle != "" {
+			raw, err := base64.StdEncoding.DecodeString(resp.BundleBase64)
+			if err != nil {
+				return fmt.Errorf("decoding the support bundle from local diagnostics IPC: %w", err)
+			}
+			if err := os.MkdirAll(filepath.Dir(bundle), 0o700); err != nil {
+				return fmt.Errorf("creating the bundle directory: %w", err)
+			}
+			if err := os.WriteFile(bundle, raw, 0o600); err != nil {
+				return fmt.Errorf("writing the support bundle: %w", err)
+			}
+			manifest, err := json.MarshalIndent(resp.BundleManifest, "", "  ")
+			if err != nil {
+				return err
+			}
+			fmt.Println(string(manifest))
+			return nil
+		}
+		raw, err := json.MarshalIndent(resp.Diagnostics, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(raw))
+		return nil
+	}
 	if bundle != "" {
 		manifest, err := agent.WriteSupportBundle(context.Background(), cfg, bundle, opts)
 		if err != nil {

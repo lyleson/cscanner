@@ -706,13 +706,28 @@ secrets, and the update audit log when present. Every string is redacted before 
 diagnostics or a bundle: PEM blocks, bearer tokens and credential fields never appear, and no
 private key, certificate, credential or enrollment token is copied. A bundle is written only to
 the path an operator names; it is never uploaded automatically, and the server's
-`POST /api/v1/diag/bundle` upload endpoint is still not implemented. Local IPC (unix socket or
-named pipe) is also not implemented: the commands rely on the state directory's OS file
-permissions, which are restricted to administrators.
+`POST /api/v1/diag/bundle` upload endpoint is still not implemented.
+
+The local IPC endpoint is admin-only and authenticates its caller. The agent serves it while
+running: `/run/cscanner/agent.sock` on Linux (directory `0700`, socket `0600`, owner root) and
+`\\.\pipe\cscanner-agent` on Windows (DACL grants access only to LocalSystem and the built-in
+Administrators group, and remote pipe clients are rejected). `-diag-socket <path>` changes the
+endpoint and `-diag-socket none` disables it; a failed bind is logged and does not stop the
+agent's sync work. On Linux the server reads the kernel-reported peer UID (`SO_PEERCRED`) and
+accepts only UID 0. On Windows the server reads the client process token and accepts only
+LocalSystem or an Administrator whose Administrators group is enabled (not deny-only). A
+refused caller is logged and receives a structured `unauthorized` answer with no diagnostics.
+One newline-delimited JSON request and response are exchanged per connection, with a 1 MiB
+request ceiling, a 32 MiB response ceiling and a 15-second deadline. Operations are `ping`,
+`diagnostics` (with optional `connectivity: true` for the `/healthz` test) and
+`support_bundle` (returns the manifest and the redacted ZIP as base64). `-diag-ipc` makes
+`-diag` or `-support-bundle` query the running agent's endpoint instead of reading the state
+directory directly; the server still authenticates the caller, so a non-admin user is refused.
 
 ## 11. Audit and logging
 
-Every agent records locally, in a protected append-only log:
+Every agent records locally, in a protected append-only log (the structured log records local
+diagnostics IPC refusals today; the protected append-only agent log is still not implemented):
 
 - start/stop, version changes, health transitions
 - enrollment, re-enrollment, revocation detection

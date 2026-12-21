@@ -613,7 +613,8 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 29 | Shared PostgreSQL store: `store.Postgres` behind the existing `store.Backend`, schema migrations with a version ledger and newer-schema refusal, `-database-url` and `-migrate`; JSON store stays the single-node default | done (PostgreSQL contract tests run in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
 | 30 | Server deployment configuration and commands: flat TOML config file with strict key checking and file → environment → flag precedence, `serve`/`migrate`/`bootstrap-admin` subcommands, first-administrator bootstrap with a one-time password | done |
 | 31 | TUF target constraints: agent enforces `product`, `channel`, `min_protocol`, `max_protocol` and `min_updater_version` from the target `custom` object before any download; `min_server` and `min_os` stay reserved | done |
-| 32 | Agent diagnostics and redacted support bundle: `-diag`, `-diag-connectivity` and `-support-bundle` over local state (health, module status, queue, last sync, TUF state, installed versions); manifest-first ZIP with redaction and no automatic upload | done (local IPC and the server upload endpoint are not implemented yet) |
+| 32 | Agent diagnostics and redacted support bundle: `-diag`, `-diag-connectivity` and `-support-bundle` over local state (health, module status, queue, last sync, TUF state, installed versions); manifest-first ZIP with redaction and no automatic upload | done (server upload endpoint is not implemented yet) |
+| 33 | Agent local diagnostics IPC: root-only unix socket and Administrators-only named pipe, kernel peer UID / Windows client token authentication, newline-delimited JSON `ping`/`diagnostics`/`support_bundle` operations, `-diag-ipc` client mode | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -689,6 +690,26 @@ copied. A bundle is never uploaded automatically; `POST /api/v1/diag/bundle` and
 `TestDiagnoseReportsLocalStateWithoutSecrets`, `TestDiagnoseFlagsUnreadableAndMissingState`,
 `TestDiagnoseConnectivity`, `TestSupportBundleManifestAndRedaction` and
 `TestSyncOnceRecordsLastSyncDetail`.
+
+Increment 33 added the admin-only local IPC endpoint for the diagnostics surface.
+The running agent serves `/run/cscanner/agent.sock` on Linux (`0700` directory, `0600`
+root-owned socket) and `\\.\pipe\cscanner-agent` on Windows (DACL only LocalSystem and
+Built-in Administrators, remote pipe clients rejected). `-diag-socket` changes the path;
+`-diag-socket none` disables it, and a bind failure is logged without stopping sync. Linux
+authenticates every caller from the kernel-reported peer UID (`SO_PEERCRED`) and accepts
+only UID 0. Windows checks the client process token and accepts only LocalSystem or an
+Administrator with the Administrators group enabled (not deny-only). A refused caller is
+logged and answered with `unauthorized` and no diagnostics. Each connection carries one
+newline-delimited JSON request/response with a 1 MiB request ceiling, 32 MiB response
+ceiling and 15-second deadline; operations are `ping`, `diagnostics` (optional connectivity
+test) and `support_bundle` (manifest plus base64 redacted ZIP). `-diag-ipc` makes `-diag` or
+`-support-bundle` query the running endpoint through `QueryIPC`. The only new dependency is
+`golang.org/x/sys` v0.29.0 (already present in the module cache), used for Linux peer
+credentials and the Windows named-pipe and token APIs. Tests: `TestIPCDiagnosticsRoundTrip`,
+`TestIPCSupportBundleIsRedactedAndManifestFirst`, `TestIPCRefusesUnknownOperationAndBadJSON`,
+`TestReadIPCLineEnforcesLimit`, `TestAgentRunServesLocalDiagnosticsIPC`,
+`TestIPCSocketIsRootOnly` and `TestIPCRefusesNonRootCaller` (Linux), plus the Windows pipe
+integration tests. The server upload endpoint remains unimplemented.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 
