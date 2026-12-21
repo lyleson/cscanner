@@ -7,11 +7,12 @@ remediating vulnerabilities and missing patches across Windows and Linux endpoin
 designed to run entirely inside the operator's own infrastructure, with no dependency on a
 hosted service.
 
-> **Status: laboratory release 0.2.0-alpha.1 (pre-alpha, prepared; not published).**
+> **Status: laboratory release 0.2.0-alpha.1 (pre-alpha; published as GitHub prereleases on
+> 2026-12-21 with owner approval).**
 > Publisher, manufacturer and public-facing maintainer: **Kline** (maintainer email pending
 > confirmation). Production release target: `1.0.0`. Unsigned laboratory packages are approved
-> for controlled testing; trusted signing is deferred to production. Nothing is published
-> publicly without the owner's approval. The architectural source of truth and a working Go
+> for controlled testing; trusted signing is deferred to production. Further public
+> publication needs the owner's approval. The architectural source of truth and a working Go
 > server/agent pair are in place: protocol
 > v1 wire types, durable ingestion, Windows and Linux collection, patch assessment, the durable
 > local agent queue, token-based enrollment with a server-issued device identity, and transport

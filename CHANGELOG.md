@@ -1,21 +1,29 @@
 # Changelog
 
-CScanner is preparing its next laboratory release `0.2.0-alpha.1` (production target `1.0.0`).
+CScanner published its laboratory release `0.2.0-alpha.1` (production target `1.0.0`) as
+GitHub prereleases on 2026-12-21, with the owner's explicit approval.
 Publisher, manufacturer and public-facing maintainer: **Kline**; the maintainer email is
 pending confirmation. Unsigned laboratory packages are approved for controlled testing and
 trusted signing is deferred to production. `DEVELOPMENT.md` §10 records the owner decisions
-and what remains for a production release. Nothing is published publicly without owner
-approval. The earlier laboratory tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and
+and what remains for a production release. New public releases still need the owner's
+explicit approval. The earlier laboratory tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and
 `linux-agent-v0.1.0-alpha.1` are pushed to `origin` and remain unchanged; no GitHub release
-exists.
+exists for `0.1.0-alpha.1`.
 
 ## Unreleased
 
-### Laboratory release 0.2.0-alpha.1 (prepared, not published)
+### Laboratory release 0.2.0-alpha.1 (published as GitHub prerelease, 2026-12-21)
 
 - Includes server-side vulnerability intelligence and server state schema 5; agents keep
-  protocol v1. The earlier `0.1.0-alpha.1` tags and artifacts remain unchanged, and no new
-  tags or GitHub release are created yet.
+  protocol v1. The earlier `0.1.0-alpha.1` tags, artifacts and lack of a GitHub release remain
+  unchanged.
+- Published with owner approval as three prereleases on the tags `server-v0.2.0-alpha.1`,
+  `win-agent-v0.2.0-alpha.1` and `linux-agent-v0.2.0-alpha.1`, all at commit `a2d777c`. Assets
+  are the exact unsigned CI bytes from workflow run 50274387577 (run #79) as zip artifacts and
+  extracted files, with `RELEASE.txt`, `SHA256SUMS` (25 entries), and the acceptance evidence.
+  The packages remain unsigned; signing is still deferred to production. GitHub normalizes the
+  `~` in the attached RPM file name to `.`; the RPM artifact zip keeps the original name and
+  the RPM bytes match `SHA256SUMS`.
 - Version compatibility: MSI ProductVersion maps `0.2.0-alpha.1` to `0.2.0.1`; RPM Version maps
   `0.2.0-alpha.1` to `0.2.0~alpha.1`; Debian keeps `0.2.0-alpha.1`; the server image tag is
   `cscanner-server:0.2.0-alpha.1`.
