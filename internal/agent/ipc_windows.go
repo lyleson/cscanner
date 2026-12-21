@@ -96,7 +96,12 @@ func (l *winIPCListener) Accept(ctx context.Context) (ipcConn, error) {
 			if ctx.Err() != nil || l.isClosed() {
 				return nil, context.Canceled
 			}
-			if errors.Is(err, errIPCConnectRetry) {
+			// A client that disconnected before presenting a request can leave
+			// the next connect with a transient pipe error; close that instance
+			// and open a fresh one instead of ending the accept loop.
+			if errors.Is(err, errIPCConnectRetry) || errors.Is(err, windows.ERROR_PIPE_BEING_CLOSED) ||
+				errors.Is(err, windows.ERROR_BROKEN_PIPE) || errors.Is(err, windows.ERROR_NO_DATA) {
+				time.Sleep(10 * time.Millisecond)
 				continue
 			}
 			return nil, err
