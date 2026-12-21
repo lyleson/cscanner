@@ -9,7 +9,7 @@ architectural decisions are fixed and must not be changed incidentally.
 
 | Tool | Version | Used for |
 | --- | --- | --- |
-| Go | 1.22+ | Server, CLI, agents, updater |
+| Go | 1.25+ (raised from 1.22 by the patched PostgreSQL driver; see §8) | Server, CLI, agents, updater |
 | Node.js | 20 LTS+ | Management console build |
 | PostgreSQL | 15+ | Server database (local dev via container) |
 | Git | current | Version control |
@@ -508,7 +508,7 @@ laboratory build does not fail because the certificate is absent.
 and the acceptance evidence jobs on every push and pull request; it uploads laboratory
 packages and evidence as workflow artifacts, and does not tag, publish or create a public
 release. The workflow builds with one pinned patched Go release
-(`GO_VERSION`, 1.27.5 at the time of writing), not with `go.mod`'s 1.22 language minimum: build
+(`GO_VERSION`, 1.27.5 at the time of writing), not with `go.mod`'s 1.25 language minimum: build
 the release with a patched toolchain. The Linux job also scans it with `govulncheck` v1.11.0,
 so a called advisory in the toolchain or a dependency fails the build.
 `packaging/server/Dockerfile` builds the server image on the same release
@@ -522,7 +522,8 @@ job writes `SHA256SUMS` over the binaries, packages, `RELEASE.txt`, the server i
 (`dist/acceptance/server-image-digest.txt`) and every acceptance evidence file; verify from
 the lab-artifacts root with `sha256sum --strict -c SHA256SUMS`. Because that pin leaves
 `go.mod`'s minimum unbuilt, a fourth job reads `go-version-file: go.mod` and builds, vets and
-tests with the 1.22 toolchain, so the pin cannot hide a minimum-toolchain break. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
+tests with the minimum toolchain (1.25 at the time of writing), so the pin cannot hide a
+minimum-toolchain break. See [`ARCHITECTURE.md`](ARCHITECTURE.md) §8.3
 and [`UPGRADE.md`](UPGRADE.md) §3.
 
 ### Laboratory release 0.1.0-alpha.1 (owner decision, 2026-12-15)
@@ -633,6 +634,11 @@ instead of calling it in-memory. The CI `PostgreSQL store` job runs the contract
 against a `postgres:16-alpine` service container; they skip when
 `CSCANNER_TEST_DATABASE_URL` is unset. `go build ./...`, `go vet ./...` and
 `go test ./...` pass on the development host with those PostgreSQL tests skipped.
+The module now requires `go 1.25.0` (raised from `go 1.22`): the first run of the security
+scan reported GO-2026-5004 in pgx v5.7.4 and GO-2026-6629 and GO-2026-5970 in
+`golang.org/x/text` v0.21.0, and the fixed releases (pgx v5.9.2+ and x/text v0.39+) require
+Go 1.25. The store uses pgx v5.13.0 and x/text v0.41.0; the minimum-toolchain job reads
+`go.mod` and tests with 1.25.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

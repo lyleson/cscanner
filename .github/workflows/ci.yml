@@ -16,12 +16,12 @@ permissions:
   contents: read
 
 env:
-  # Deliberately not go-version-file: go.mod. The module keeps go 1.22 as its language
-  # minimum, but the 1.22 standard library carries 54 advisories govulncheck reports
-  # against this code, so every job here uses one pinned, patched toolchain: the tests,
-  # the scan and the release build then describe the same binaries. Raise this pin and
-  # re-run the scan rather than letting it float. With go 1.22 in go.mod the compiler
-  # still enforces the 1.22 language version.
+  # Deliberately not go-version-file: go.mod. The module requires Go 1.25 (raised from 1.22
+  # by the patched PostgreSQL driver), but the 1.25 standard library still carries
+  # advisories govulncheck reports against this code, so every job here uses one pinned,
+  # patched toolchain: the tests, the scan and the release build then describe the same
+  # binaries. Raise this pin and re-run the scan rather than letting it float. With go 1.25
+  # in go.mod the compiler still enforces the 1.25 language version.
   GO_VERSION: "1.27.5"
 
 jobs:
@@ -78,8 +78,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Deliberately go-version-file, not the GO_VERSION above: this job holds the
-      # workflow to the language minimum in go.mod, so raising the pin used by the
-      # other jobs cannot quietly drop support for the minimum toolchain.
+      # workflow to the language minimum in go.mod (1.25 at the time of writing), so
+      # raising the pin used by the other jobs cannot quietly drop support for the
+      # minimum toolchain.
       - name: Install Go
         uses: actions/setup-go@v5
         with:

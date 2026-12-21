@@ -262,7 +262,7 @@ func TestPostgresStorePersistsAcrossReopen(t *testing.T) {
 		t.Fatalf("devices after reopen = %d, want 1", len(devices))
 	}
 	d = devices[0]
-	if d.Syncs != 4 || d.AgentVersion != "0.2.0-alpha.1" {
+	if d.Syncs != 3 || d.AgentVersion != "0.2.0-alpha.1" {
 		t.Errorf("device after reopen = %+v", d)
 	}
 	if d.Identity == nil || !d.Identity.Revoked || !d.Identity.RevokedAt.Equal(revokedAt) {

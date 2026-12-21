@@ -31,8 +31,10 @@ exists for `0.1.0-alpha.1`.
 - `/readyz` probes the database and names the store. Both backends share the sync-merge,
   device-summary, totals, vulnerability lifecycle and rollout-gating helpers. The CI
   workflow runs the PostgreSQL contract tests in a `postgres:16-alpine` service container.
-- Added `github.com/jackc/pgx/v5` v5.7.4 (the newest release that keeps `go 1.22` as the
-  module minimum).
+- Added `github.com/jackc/pgx/v5` v5.13.0 with `golang.org/x/text` v0.41.0. The module now
+  requires `go 1.25.0` (raised from `go 1.22`): govulncheck reported advisories in pgx
+  v5.7.4 (GO-2026-5004) and in `x/text` v0.21.0, and the fixed releases require Go 1.25.
+  The minimum-toolchain CI job reads `go.mod` and now tests with 1.25.
 
 ### Laboratory release 0.2.0-alpha.1 (published as GitHub prerelease, 2026-12-21)
 
