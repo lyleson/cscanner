@@ -167,11 +167,15 @@ func TestPostgresStorePersistsAcrossReopen(t *testing.T) {
 	if due := s.DueJobs(uuid, now); len(due) != 1 || due[0].ID != "job-1" {
 		t.Fatalf("DueJobs = %+v, want job-1", due)
 	}
-	resultReq := testRequest()
-	resultReq.Agent.UUID = uuid
-	resultReq.JobResults = []v1.JobResult{{
-		ItemID: "jr-1", JobID: "job-1", State: v1.JobSucceeded, StartedAt: now, FinishedAt: now.Add(time.Second),
-	}}
+	resultReq := &v1.SyncRequest{
+		Protocol: v1.Version,
+		Agent:    req.Agent,
+		SentAt:   now,
+		Queue:    v1.QueueState{Pressure: v1.PressureNormal},
+		JobResults: []v1.JobResult{{
+			ItemID: "jr-1", JobID: "job-1", State: v1.JobSucceeded, StartedAt: now, FinishedAt: now.Add(time.Second),
+		}},
+	}
 	if accepted, rejected, err := s.Apply(resultReq, now.Add(3*time.Minute), nil); err != nil || len(accepted) != 1 || len(rejected) != 0 {
 		t.Fatalf("Apply job result accepted=%v rejected=%v err=%v", accepted, rejected, err)
 	}

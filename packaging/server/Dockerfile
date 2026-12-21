@@ -24,7 +24,7 @@
 # build a shipped image with — 1.22.12's standard library carries 54 advisories against this code.
 FROM golang:1.27.5-bookworm AS build
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 ARG VERSION=0.0.0
