@@ -463,9 +463,8 @@ informational logs and an unchanged repeated inventory snapshot, and logs the tr
 error level. When only protected items remain the agent is `degraded`: nothing is dropped,
 the condition is logged, and `queue.depth`/`queue.pressure` carry it to the server on every
 sync, where the last reported state is stored with the device and exposed by the devices
-API. The agent has no separate health endpoint yet, so pressure is visible through those
-fields and the agent log; an evicted count and a dedicated health surface arrive with the
-diagnostics module (§10).
+API. Pressure is also shown by the local diagnostics command (`-diag`, §10); an evicted
+count is not kept yet, and the agent has no health endpoint.
 
 ### 7.3 Clock handling
 
@@ -692,6 +691,24 @@ key needs the new root provisioned out of band or the intermediate roots served 
   manifest before upload.
 - Local IPC (named pipe / unix socket) is restricted to administrators and MUST authenticate
   the caller.
+
+**As implemented in this build:** the `diag` surface is an operator-invoked command over the
+local state directory, not a network or IPC endpoint. `cscanner-agent -diag -state-dir <dir>`
+prints `Diagnostics` JSON with local health, module status for `core`, `inventory`, `patch`,
+`policy`, `update` and `diag`, queue depth/bytes/pressure/oldest age (read without mutating the
+queue), the last sync attempt (success or failure, recorded in `<state-dir>/last-sync.json`),
+identity enrollment state and certificate expiry, TUF metadata versions and staged/installed
+records, and installed versions. `-diag-connectivity` adds an operator-requested test of the
+server's `/healthz` endpoint over the agent's TLS trust and client certificate;
+`-support-bundle <file>` writes a ZIP whose first member is `manifest.json`, listing every
+member with its size and SHA-256. The bundle holds `diagnostics.json`, a config summary without
+secrets, and the update audit log when present. Every string is redacted before it enters
+diagnostics or a bundle: PEM blocks, bearer tokens and credential fields never appear, and no
+private key, certificate, credential or enrollment token is copied. A bundle is written only to
+the path an operator names; it is never uploaded automatically, and the server's
+`POST /api/v1/diag/bundle` upload endpoint is still not implemented. Local IPC (unix socket or
+named pipe) is also not implemented: the commands rely on the state directory's OS file
+permissions, which are restricted to administrators.
 
 ## 11. Audit and logging
 

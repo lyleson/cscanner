@@ -404,8 +404,24 @@ func (a *Agent) Run(ctx context.Context) error {
 }
 
 // SyncOnce performs one sync exchange, enrolling first when the agent has no
-// identity yet. The caller decides whether to retry.
-func (a *Agent) SyncOnce(ctx context.Context) (*v1.SyncResponse, error) {
+// identity yet. The caller decides whether to retry. Every attempt, success or
+// failure, is recorded in last-sync.json for the diagnostics module (§10).
+func (a *Agent) SyncOnce(ctx context.Context) (resp *v1.SyncResponse, err error) {
+	defer func() {
+		rec := LastSyncDiag{
+			At:         time.Now().UTC(),
+			OK:         err == nil,
+			QueueDepth: a.queue.depth(),
+		}
+		if err != nil {
+			rec.Error = err.Error()
+			rec.Code = syncErrorCode(err)
+		} else if resp != nil {
+			rec.Accepted = len(resp.Accepted)
+			rec.Rejected = len(resp.Rejected)
+		}
+		recordLastSync(a.cfg.StateDir, rec)
+	}()
 	a.recoverUpdate(ctx)
 	a.resumeRestart(ctx)
 	if err := a.ensureEnrolled(ctx); err != nil {
@@ -439,13 +455,13 @@ func (a *Agent) SyncOnce(ctx context.Context) (*v1.SyncResponse, error) {
 		}
 	}
 
-	resp, err := a.client.Do(httpReq)
+	httpResp, err := a.client.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", protocol.CodeServerUnreachable, err)
 	}
-	defer resp.Body.Close()
+	defer httpResp.Body.Close()
 
-	payload, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	payload, err := io.ReadAll(io.LimitReader(httpResp.Body, 1<<20))
 	if err != nil {
 		return nil, fmt.Errorf("reading sync response: %w", err)
 	}
@@ -453,7 +469,7 @@ func (a *Agent) SyncOnce(ctx context.Context) (*v1.SyncResponse, error) {
 	// Transport and identity refusals are operator problems: retrying fast cannot
 	// create a certificate, repair a key mismatch or undo a revocation, so they
 	// take the max-backoff path instead of burning the retry budget.
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+	if httpResp.StatusCode == http.StatusUnauthorized || httpResp.StatusCode == http.StatusForbidden {
 		var e v1.ErrorResponse
 		if jsonErr := json.Unmarshal(payload, &e); jsonErr == nil {
 			if e.Error == protocol.CodeDeviceRevoked {
@@ -468,19 +484,19 @@ func (a *Agent) SyncOnce(ctx context.Context) (*v1.SyncResponse, error) {
 		}
 	}
 
-	if resp.StatusCode == http.StatusConflict {
+	if httpResp.StatusCode == http.StatusConflict {
 		var inc v1.IncompatibleAgentError
 		if jsonErr := json.Unmarshal(payload, &inc); jsonErr == nil && inc.Error == protocol.CodeIncompatibleAgent {
 			return nil, &IncompatibleError{Body: inc}
 		}
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+	if httpResp.StatusCode < 200 || httpResp.StatusCode > 299 {
 		var e v1.ErrorResponse
 		if jsonErr := json.Unmarshal(payload, &e); jsonErr == nil && e.Error != "" {
-			return nil, fmt.Errorf("server returned %d %s: %s", resp.StatusCode, e.Error, e.Message)
+			return nil, fmt.Errorf("server returned %d %s: %s", httpResp.StatusCode, e.Error, e.Message)
 		}
-		return nil, fmt.Errorf("server returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("server returned %d", httpResp.StatusCode)
 	}
 
 	var out v1.SyncResponse

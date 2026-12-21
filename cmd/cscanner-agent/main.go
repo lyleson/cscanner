@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -27,25 +28,28 @@ func main() {
 
 func run() error {
 	var (
-		serverURL   = flag.String("server", "", "management server base URL (https://host[:port])")
-		channel     = flag.String("channel", "stable", "release channel: stable, beta or lts")
-		interval    = flag.Duration("interval", agent.DefaultInterval, "normal sync interval")
-		stateDir    = flag.String("state-dir", "", "directory for the persisted agent identity and local state (empty means an ephemeral identity)")
-		enrollToken = flag.String("enroll-token", "", "single-use enrollment token; used once, then replaced by the server-issued identity (requires -state-dir)")
-		serverCA    = flag.String("server-ca", "", "optional PEM bundle used to verify the management server's TLS certificate, in addition to the system trust store")
-		collect     = flag.Bool("collect", true, "collect inventory and patch state from this endpoint")
-		patchScope  = flag.String("patch-scope", string(agent.PatchScopeSecurity), "Linux upgrade scope reported by the patch collector: security or all")
-		retention   = flag.Duration("retention", 0, "age-based retention for queued non-finding data (default 90 days, negative disables it)")
-		updateURL   = flag.String("update-url", "", "TUF update repository base URL; enables self-update checks (requires -state-dir)")
-		tufRoot     = flag.String("tuf-root", "", "initial trusted TUF root metadata file, used until a verified rotation replaces it")
-		updateKeep  = flag.Bool("update-install", false, "install a verified update instead of only staging it; the post-install health check still decides")
-		service     = flag.String("service", "", "service that runs this agent (a systemd unit on Linux, an SCM service name on Windows); a successful update install restarts it so the new build takes over")
-		restart     = flag.String("restart-service", "", "internal: stop and start the Windows service named here; it is the detached half of a -service restart")
-		selftest    = flag.Bool("selftest", false, "check the local state and exit; this is the post-install health check")
-		once        = flag.Bool("once", false, "perform a single sync attempt and exit")
-		insecureTLS = flag.Bool("insecure-dev-tls", false, "skip server certificate verification (development builds only)")
-		showVersion = flag.Bool("version", false, "print version and exit")
-		logLevel    = flag.String("log-level", "info", "log level: debug, info, warn, error")
+		serverURL     = flag.String("server", "", "management server base URL (https://host[:port])")
+		channel       = flag.String("channel", "stable", "release channel: stable, beta or lts")
+		interval      = flag.Duration("interval", agent.DefaultInterval, "normal sync interval")
+		stateDir      = flag.String("state-dir", "", "directory for the persisted agent identity and local state (empty means an ephemeral identity)")
+		enrollToken   = flag.String("enroll-token", "", "single-use enrollment token; used once, then replaced by the server-issued identity (requires -state-dir)")
+		serverCA      = flag.String("server-ca", "", "optional PEM bundle used to verify the management server's TLS certificate, in addition to the system trust store")
+		collect       = flag.Bool("collect", true, "collect inventory and patch state from this endpoint")
+		patchScope    = flag.String("patch-scope", string(agent.PatchScopeSecurity), "Linux upgrade scope reported by the patch collector: security or all")
+		retention     = flag.Duration("retention", 0, "age-based retention for queued non-finding data (default 90 days, negative disables it)")
+		updateURL     = flag.String("update-url", "", "TUF update repository base URL; enables self-update checks (requires -state-dir)")
+		tufRoot       = flag.String("tuf-root", "", "initial trusted TUF root metadata file, used until a verified rotation replaces it")
+		updateKeep    = flag.Bool("update-install", false, "install a verified update instead of only staging it; the post-install health check still decides")
+		service       = flag.String("service", "", "service that runs this agent (a systemd unit on Linux, an SCM service name on Windows); a successful update install restarts it so the new build takes over")
+		restart       = flag.String("restart-service", "", "internal: stop and start the Windows service named here; it is the detached half of a -service restart")
+		selftest      = flag.Bool("selftest", false, "check the local state and exit; this is the post-install health check")
+		diag          = flag.Bool("diag", false, "print local diagnostics as JSON and exit (requires -state-dir)")
+		supportBundle = flag.String("support-bundle", "", "write a redacted support bundle ZIP to this file and exit (requires -state-dir)")
+		diagConnect   = flag.Bool("diag-connectivity", false, "with -diag or -support-bundle, also test connectivity to -server")
+		once          = flag.Bool("once", false, "perform a single sync attempt and exit")
+		insecureTLS   = flag.Bool("insecure-dev-tls", false, "skip server certificate verification (development builds only)")
+		showVersion   = flag.Bool("version", false, "print version and exit")
+		logLevel      = flag.String("log-level", "info", "log level: debug, info, warn, error")
 	)
 	flag.Parse()
 
@@ -60,6 +64,23 @@ func run() error {
 	}
 	if *selftest {
 		return agent.SelfTest(*stateDir)
+	}
+	if *diag || *supportBundle != "" {
+		return runDiagnostics(*diag, *supportBundle, *diagConnect, *logLevel, agent.Config{
+			ServerURL:       *serverURL,
+			Channel:         *channel,
+			Interval:        *interval,
+			InsecureDevTLS:  *insecureTLS,
+			StateDir:        *stateDir,
+			RootCAFile:      *serverCA,
+			EnrollmentToken: "",
+			Collect:         *collect,
+			PatchScope:      agent.PatchScope(*patchScope),
+			QueuePolicy:     agent.QueuePolicy{Retention: *retention},
+			UpdateURL:       *updateURL,
+			UpdateInstall:   *updateKeep,
+			Service:         *service,
+		})
 	}
 	if *serverURL == "" {
 		return fmt.Errorf("--server is required")
@@ -141,6 +162,53 @@ func run() error {
 		return err
 	}
 	return serve(ctx)
+}
+
+// runDiagnostics serves -diag and -support-bundle. Both are operator-invoked
+// commands over the local state directory; a support bundle is written only to
+// the path the operator names and is never uploaded automatically
+// (AGENT_SPEC.md §10).
+func runDiagnostics(print bool, bundle string, connectivity bool, logLevel string, cfg agent.Config) error {
+	if cfg.StateDir == "" {
+		return fmt.Errorf("-state-dir is required for diagnostics")
+	}
+	if connectivity && cfg.ServerURL == "" {
+		return fmt.Errorf("-diag-connectivity requires -server")
+	}
+	if cfg.InsecureDevTLS && buildinfo.IsRelease() {
+		return fmt.Errorf("--insecure-dev-tls is not permitted in release build %s", buildinfo.Version)
+	}
+	log, err := newLogger(logLevel)
+	if err != nil {
+		return err
+	}
+	cfg.Logger = log
+	opts := agent.DiagOptions{Connectivity: connectivity}
+	if bundle != "" {
+		manifest, err := agent.WriteSupportBundle(context.Background(), cfg, bundle, opts)
+		if err != nil {
+			return err
+		}
+		raw, err := json.MarshalIndent(manifest, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(raw))
+		return nil
+	}
+	if !print {
+		return fmt.Errorf("no diagnostic action selected")
+	}
+	d, err := agent.Diagnose(context.Background(), cfg, opts)
+	if err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(d, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(raw))
+	return nil
 }
 
 func newLogger(level string) (*slog.Logger, error) {

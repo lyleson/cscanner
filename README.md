@@ -210,6 +210,12 @@ Implemented today:
   version and hash that failed is refused from then on (an unreachable server does not trigger a
   rollback). The server is not in the update
   trust path: it neither signs nor approves what the repository publishes yet.
+- Agent diagnostics: `cscanner-agent -diag -state-dir <dir>` prints local health, module
+  status, queue depth and oldest age, last sync detail, TUF metadata state and installed
+  versions as JSON; `-diag-connectivity` adds an operator-requested `/healthz` test.
+  `-support-bundle <file>` writes a redacted ZIP whose manifest lists every member and hash;
+  no private key, certificate, credential or token is included, and nothing is uploaded
+  automatically.
 - Server assessment: an optional patch catalogue (`-catalogue <file>`) resolves
   supersedence, collapses each superseded cluster into the single update that resolves
   it, applies severity with a classification floor, and checks the per-release expected

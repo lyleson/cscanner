@@ -14,6 +14,22 @@ exists for `0.1.0-alpha.1`.
 
 ## Unreleased
 
+### Agent diagnostics and support bundle (increment 32, after 0.2.0-alpha.1)
+
+- `cscanner-agent -diag -state-dir <dir>` prints a JSON diagnostic snapshot: local health,
+  module status, queue depth/pressure/oldest age, last sync detail, enrollment state, TUF
+  metadata state and installed versions. `-diag-connectivity` adds an operator-requested
+  `/healthz` connectivity test over the agent's TLS trust and client certificate.
+- Every sync attempt now records `<state-dir>/last-sync.json` (0600) with result, error,
+  error code and accepted/rejected counts.
+- `cscanner-agent -support-bundle <file>` writes a ZIP whose first member is `manifest.json`
+  listing every member with size and SHA-256. It contains `diagnostics.json`, a redacted
+  config summary and the update audit log when present; private keys, certificates,
+  credentials and tokens are redacted or never copied. Bundles are written only to the path
+  the operator names and are never uploaded automatically.
+- Not implemented yet: local IPC (unix socket or named pipe) and the server's
+  `POST /api/v1/diag/bundle` upload endpoint.
+
 ### TUF target constraints (increment 31, after 0.2.0-alpha.1)
 
 - The agent now reads and enforces optional target `custom` fields: `product` (only

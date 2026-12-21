@@ -613,6 +613,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 29 | Shared PostgreSQL store: `store.Postgres` behind the existing `store.Backend`, schema migrations with a version ledger and newer-schema refusal, `-database-url` and `-migrate`; JSON store stays the single-node default | done (PostgreSQL contract tests run in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
 | 30 | Server deployment configuration and commands: flat TOML config file with strict key checking and file → environment → flag precedence, `serve`/`migrate`/`bootstrap-admin` subcommands, first-administrator bootstrap with a one-time password | done |
 | 31 | TUF target constraints: agent enforces `product`, `channel`, `min_protocol`, `max_protocol` and `min_updater_version` from the target `custom` object before any download; `min_server` and `min_os` stay reserved | done |
+| 32 | Agent diagnostics and redacted support bundle: `-diag`, `-diag-connectivity` and `-support-bundle` over local state (health, module status, queue, last sync, TUF state, installed versions); manifest-first ZIP with redaction and no automatic upload | done (local IPC and the server upload endpoint are not implemented yet) |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -670,6 +671,24 @@ downloaded. Empty fields keep the old behaviour, so existing repositories still 
 `min_server` and `min_os` remain reserved: the agent's update check has no server version
 or OS version input, and `COMPATIBILITY.md` §3 says so. `TestTargetConstraintsRefuseIneligibleTargets`
 and `TestTargetProtocolCeilingIsEnforced` cover the refusals and an eligible target.
+
+Increment 32 added the agent diagnostics and support-bundle surface of `AGENT_SPEC.md` §10.
+`cscanner-agent -diag -state-dir <dir>` prints the local diagnostic snapshot: health with
+issues, module status for the six built-in modules, queue depth/bytes/pressure/oldest age
+(read without changing the queue), the last sync attempt, enrollment state and certificate
+expiry, TUF metadata versions and staged/installed records, and installed versions. Every
+sync attempt now writes `<state-dir>/last-sync.json` (0600) with its result, error, code and
+accepted/rejected counts. `-diag-connectivity` adds an operator-requested `/healthz` test over
+the agent's TLS trust and client certificate. `-support-bundle <file>` writes a ZIP with
+`manifest.json` first, listing every member and its SHA-256; the members are
+`diagnostics.json`, a config summary without tokens or keys, and the update audit log when
+present. PEM blocks, bearer tokens and credential fields are redacted before anything enters
+diagnostics or a bundle, and no private key, certificate, credential or enrollment token is
+copied. A bundle is never uploaded automatically; `POST /api/v1/diag/bundle` and local IPC
+(unix socket or named pipe) are still not implemented, which the documents state. Covered by
+`TestDiagnoseReportsLocalStateWithoutSecrets`, `TestDiagnoseFlagsUnreadableAndMissingState`,
+`TestDiagnoseConnectivity`, `TestSupportBundleManifestAndRedaction` and
+`TestSyncOnceRecordsLastSyncDetail`.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

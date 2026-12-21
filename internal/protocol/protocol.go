@@ -40,6 +40,7 @@ func Supports(version int) bool {
 // lands, and an existing code must never be renamed or repurposed.
 const (
 	CodeServerUnreachable = "server_unreachable"
+	CodeTLSFailure        = "tls_failure"
 	CodeIncompatibleAgent = "incompatible_agent"
 	CodeSchemaInvalid     = "schema_invalid"
 	CodeNotImplemented    = "not_implemented"
