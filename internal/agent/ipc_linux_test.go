@@ -49,7 +49,12 @@ func TestIPCRefusesNonRootCaller(t *testing.T) {
 	t.Cleanup(func() { ipcTestPeerAuthorize = old })
 
 	dir := diagFixtureState(t)
-	path := startTestIPC(t, Config{StateDir: dir, Channel: "stable", Collect: true})
+	path := testIPCPath(t)
+	srv, err := startIPCServer(context.Background(), path, Config{StateDir: dir, Channel: "stable", Collect: true}, nil)
+	if err != nil {
+		t.Fatalf("startIPCServer: %v", err)
+	}
+	t.Cleanup(srv.Close)
 	resp, err := QueryIPC(context.Background(), path, IPCRequest{Operation: "diagnostics"}, 5*time.Second)
 	if err != nil {
 		t.Fatalf("QueryIPC: %v", err)
