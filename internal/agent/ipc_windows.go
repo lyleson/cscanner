@@ -21,6 +21,10 @@ const DefaultDiagSocket = `\\.\pipe\cscanner-agent`
 
 // Access is granted only to LocalSystem (SY) and the built-in Administrators
 // group (BA). Remote pipe clients are rejected in addition to the DACL.
+// errorPipeBeingClosed is ERROR_PIPE_BEING_CLOSED (230), not defined as a
+// named constant by the pinned x/sys/windows version.
+const errorPipeBeingClosed = windows.Errno(230)
+
 const ipcPipeSDDL = "D:P(A;;GA;;;SY)(A;;GA;;;BA)"
 
 func normalizePipePath(path string) string {
@@ -99,7 +103,7 @@ func (l *winIPCListener) Accept(ctx context.Context) (ipcConn, error) {
 			// A client that disconnected before presenting a request can leave
 			// the next connect with a transient pipe error; close that instance
 			// and open a fresh one instead of ending the accept loop.
-			if errors.Is(err, errIPCConnectRetry) || errors.Is(err, windows.ERROR_PIPE_BEING_CLOSED) ||
+			if errors.Is(err, errIPCConnectRetry) || errors.Is(err, errorPipeBeingClosed) ||
 				errors.Is(err, windows.ERROR_BROKEN_PIPE) || errors.Is(err, windows.ERROR_NO_DATA) {
 				time.Sleep(10 * time.Millisecond)
 				continue
