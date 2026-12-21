@@ -328,6 +328,7 @@ func run() error {
 		IntelInterval:     *vulnEvery,
 		IntelMaxAge:       *vulnMaxAge,
 		IntelSyncOnStart:  !*vulnNoStart,
+		DiagBundleDir:     filepath.Join(dir, "diag-bundles"),
 	}
 	if *enrollFile != "" {
 		enrollment, err := newEnrollment(dir, *enrollFile)

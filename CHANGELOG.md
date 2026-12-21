@@ -14,6 +14,20 @@ exists for `0.1.0-alpha.1`.
 
 ## Unreleased
 
+### Support bundle upload (increment 34, after 0.2.0-alpha.1)
+
+- Added `POST /api/v1/diag/bundle` for optional, operator-requested support bundle uploads.
+  With enrollment enabled it uses the same mutual TLS and signed envelope as sync. The server
+  validates the archive and manifest (manifest first, safe names, sizes, SHA-256, redacted
+  flags) without extracting it, stores it at 0600 in `<data-dir>/diag-bundles/`, and returns
+  the bundle id, hash, size and entry count.
+- Added the local IPC operation `upload_bundle` and the `-support-bundle-upload` command. It
+  is available only through the admin-only local IPC endpoint and is never called by sync.
+- Updated `AGENT_SPEC.md`, `COMPATIBILITY.md`, `THREAT_MODEL.md`, `DEPLOYMENT.md`,
+  `DEVELOPMENT.md` and `README.md`.
+- Verified the real Windows admin-only pipe DACL and client token check on an elevated
+  Administrator account with `TestWindowsIPCProductionPipeRequiresElevatedCaller`.
+
 ### Agent local diagnostics IPC (increment 33, after 0.2.0-alpha.1)
 
 - The running agent now serves an admin-only local diagnostics endpoint:
@@ -41,8 +55,6 @@ exists for `0.1.0-alpha.1`.
   config summary and the update audit log when present; private keys, certificates,
   credentials and tokens are redacted or never copied. Bundles are written only to the path
   the operator names and are never uploaded automatically.
-- Not implemented yet: local IPC (unix socket or named pipe) and the server's
-  `POST /api/v1/diag/bundle` upload endpoint.
 
 ### TUF target constraints (increment 31, after 0.2.0-alpha.1)
 

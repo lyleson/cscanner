@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -18,7 +19,17 @@ import (
 // enrolled key (AGENT_SPEC.md §5). A fresh nonce and timestamp make the
 // signature single-use: the server refuses a captured request.
 func (a *Agent) signRequest(req *http.Request, body []byte) error {
-	key, err := a.credential.privateKey()
+	return signRequestWith(a.credential, req, body)
+}
+
+// signRequestWith adds the signed envelope of AGENT_SPEC.md §5 using the given
+// enrolled credential. It is shared by sync and the operator-requested support
+// bundle upload.
+func signRequestWith(cred *credential, req *http.Request, body []byte) error {
+	if cred == nil {
+		return errors.New("no enrolled credential to sign with")
+	}
+	key, err := cred.privateKey()
 	if err != nil {
 		return err
 	}
@@ -29,7 +40,7 @@ func (a *Agent) signRequest(req *http.Request, body []byte) error {
 	nonce := hex.EncodeToString(raw[:])
 	stamp := time.Now().UTC().Format(time.RFC3339Nano)
 
-	req.Header.Set(v1.HeaderDevice, a.credential.DeviceID)
+	req.Header.Set(v1.HeaderDevice, cred.DeviceID)
 	req.Header.Set(v1.HeaderTimestamp, stamp)
 	req.Header.Set(v1.HeaderNonce, nonce)
 	req.Header.Set(v1.HeaderSignature, base64.StdEncoding.EncodeToString(

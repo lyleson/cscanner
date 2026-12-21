@@ -12,6 +12,8 @@ package v1
 
 import (
 	"encoding/json"
+	"errors"
+	"strings"
 	"time"
 
 	"cscanner/internal/audit"
@@ -35,6 +37,10 @@ const PathPolicyPrefix = "/api/v1/policy/"
 
 // PathJobs is the operator endpoint that assigns work to a device.
 const PathJobs = "/api/v1/admin/jobs"
+
+// PathDiagBundle is the optional, operator-requested support bundle upload
+// endpoint (AGENT_SPEC.md §6, §10).
+const PathDiagBundle = "/api/v1/diag/bundle"
 
 // MaxItemsPerSync is the default number of item-bearing records an agent may
 // submit in one sync batch (AGENT_SPEC.md §5, response limits §6.2).
@@ -602,6 +608,40 @@ type SyncResponse struct {
 	Update     *UpdateDirective `json:"update,omitempty"`
 	Sync       SyncLimits       `json:"sync"`
 	Notices    []Notice         `json:"notices,omitempty"`
+}
+
+// DiagBundleRequest is the body of POST /api/v1/diag/bundle. It is an agent
+// request: with enrollment enabled it arrives over mutual TLS with the issued
+// certificate and a signed envelope, exactly like a sync. BundleBase64 is the
+// redacted support bundle ZIP whose first member is manifest.json. The server
+// never receives private keys, credentials or tokens because the agent redacts
+// the bundle before it is sent.
+type DiagBundleRequest struct {
+	Protocol     int       `json:"protocol"`
+	Agent        AgentInfo `json:"agent"`
+	BundleBase64 string    `json:"bundle_base64"`
+}
+
+// Validate checks the structural fields the server needs before decoding.
+func (r DiagBundleRequest) Validate() error {
+	if strings.TrimSpace(r.Agent.UUID) == "" {
+		return errors.New("agent.uuid is required")
+	}
+	if r.BundleBase64 == "" {
+		return errors.New("bundle_base64 is required")
+	}
+	return nil
+}
+
+// DiagBundleResponse confirms a stored support bundle. ID is the server-side
+// name; the file lives in the server's diag-bundles directory.
+type DiagBundleResponse struct {
+	Protocol int    `json:"protocol"`
+	Stored   bool   `json:"stored"`
+	ID       string `json:"id"`
+	SHA256   string `json:"sha256"`
+	Bytes    int64  `json:"bytes"`
+	Entries  int    `json:"entries"`
 }
 
 // ErrorResponse is the generic error body for protocol v1.

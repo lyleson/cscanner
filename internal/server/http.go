@@ -26,7 +26,13 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 // decodeJSONBody is decodeJSON for endpoints that must also see the exact bytes
 // that were signed, such as the sync envelope (AGENT_SPEC.md §5).
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) ([]byte, error) {
-	r.Body = http.MaxBytesReader(w, r.Body, v1.MaxBatchBytes)
+	return decodeJSONBodyLimit(w, r, dst, v1.MaxBatchBytes)
+}
+
+// decodeJSONBodyLimit is decodeJSONBody with an explicit body ceiling, for
+// larger-but-bounded agent uploads such as a redacted support bundle.
+func decodeJSONBodyLimit(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) ([]byte, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return nil, err

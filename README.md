@@ -219,6 +219,9 @@ Implemented today:
   (`/run/cscanner/agent.sock` on Linux, `\\.\pipe\cscanner-agent` on Windows) that
   authenticates the caller; `-diag -diag-ipc` or `-support-bundle <file> -diag-ipc` queries
   it. `-diag-socket <path>` changes the endpoint and `-diag-socket none` disables it.
+  `-support-bundle-upload` explicitly uploads a redacted bundle through the local IPC
+  endpoint to `POST /api/v1/diag/bundle`; the server stores it at 0600 under
+  `<data-dir>/diag-bundles/`. Bundles are never uploaded automatically.
 - Server assessment: an optional patch catalogue (`-catalogue <file>`) resolves
   supersedence, collapses each superseded cluster into the single update that resolves
   it, applies severity with a classification floor, and checks the per-release expected

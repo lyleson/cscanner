@@ -3,8 +3,10 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,6 +45,56 @@ func allowTestIPCForTests(t *testing.T) {
 		ipcTestPipeSDDL = oldSDDL
 		ipcTestPeerAuthorize = oldAuth
 	})
+}
+
+// TestWindowsIPCProductionPipeRequiresElevatedCaller runs only on an elevated
+// Administrator or LocalSystem account. It uses no test seam: the production
+// admin-only pipe DACL and the client token check decide the answer, and the
+// pipe security descriptor is read back to confirm only SYSTEM and
+// Administrators are allowed. CI's Windows runner is elevated; a normal
+// developer shell skips this test.
+func TestWindowsIPCProductionPipeRequiresElevatedCaller(t *testing.T) {
+	if !processIsAdmin() {
+		t.Skip("requires an elevated Administrator or LocalSystem account")
+	}
+	if ipcTestPipeSDDL != "" || ipcTestPeerAuthorize != nil {
+		t.Fatal("a test-only IPC seam is active; this test must exercise production defaults")
+	}
+	dir := diagFixtureState(t)
+	path := testIPCPath(t)
+	srv, err := startIPCServer(context.Background(), path, Config{StateDir: dir, Channel: "stable", Collect: true}, nil)
+	if err != nil {
+		t.Fatalf("startIPCServer: %v", err)
+	}
+	t.Cleanup(srv.Close)
+
+	// Open the pipe once and read its DACL back from Windows.
+	namePtr, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(namePtr, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatalf("an elevated administrator could not open the diagnostics pipe: %v", err)
+	}
+	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		windows.CloseHandle(h)
+		t.Fatalf("reading the pipe DACL: %v", err)
+	}
+	sddl := sd.String()
+	windows.CloseHandle(h)
+	if !strings.Contains(sddl, ";;;SY)") || !strings.Contains(sddl, ";;;BA)") || strings.Count(sddl, "(A;") != 2 {
+		t.Fatalf("pipe DACL = %q, want only LocalSystem and Administrators allow ACEs", sddl)
+	}
+
+	resp, err := QueryIPC(context.Background(), path, IPCRequest{Operation: "diagnostics"}, 5*time.Second)
+	if err != nil {
+		t.Fatalf("elevated QueryIPC: %v", err)
+	}
+	if !resp.OK || resp.Diagnostics == nil {
+		t.Fatalf("elevated diagnostics response = %+v, want diagnostics", resp)
+	}
 }
 
 func processIsAdmin() bool {

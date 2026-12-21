@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -86,6 +87,10 @@ type Config struct {
 	// IntelSyncOnStart refreshes feeds when ListenAndServe starts. Production
 	// wires this on unless the operator disables startup refresh.
 	IntelSyncOnStart bool
+	// DiagBundleDir is where operator-requested support bundles are stored.
+	// Empty uses <data-dir>/diag-bundles when the store has a directory; with an
+	// in-memory store the bundles stay in memory.
+	DiagBundleDir string
 }
 
 // Enrollment is the enrollment authority: the single-use tokens that may enroll
@@ -127,6 +132,12 @@ type Server struct {
 	intelCancelMu  sync.Mutex
 	intelCancel    context.CancelFunc
 	intelRefreshMu sync.Mutex
+
+	// diagDir stores uploaded support bundles. diagMem is used only when the
+	// store has no directory (in-memory tests); diagMu guards it.
+	diagDir   string
+	diagMemMu sync.Mutex
+	diagMem   map[string][]byte
 }
 
 // New builds a server. It does not start listening. A nil data store means
@@ -213,6 +224,10 @@ func New(cfg Config) (*Server, error) {
 		intelInterval:  intelInterval,
 		intelMaxAge:    intelMaxAge,
 		intelSyncStart: cfg.IntelSyncOnStart,
+		diagDir:        cfg.DiagBundleDir,
+	}
+	if s.diagDir == "" && data.Dir() != "" {
+		s.diagDir = filepath.Join(data.Dir(), "diag-bundles")
 	}
 	if notifier != nil {
 		s.notifyDone = make(chan struct{})
@@ -259,6 +274,8 @@ func New(cfg Config) (*Server, error) {
 	mux.Handle("GET "+v1.PathVulnIntel, s.operatorRoute(s.handleVulnIntel))
 	mux.Handle("POST "+v1.PathVulnIntelRefresh, s.operatorRoute(s.handleVulnIntelRefresh))
 	mux.Handle("POST "+v1.PathFindings, s.operatorRoute(s.handleTriageFinding))
+	// Optional, operator-requested support bundle upload from an enrolled agent.
+	mux.HandleFunc("POST "+v1.PathDiagBundle, s.handleDiagBundle)
 
 	s.http = &http.Server{
 		Addr:              cfg.Addr,

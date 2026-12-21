@@ -72,6 +72,7 @@ referenced from [`ARCHITECTURE.md`](ARCHITECTURE.md), [`AGENT_SPEC.md`](AGENT_SP
 | Unprivileged local user reads identity keys | Info disclosure | OS keystore / `0600` root-only state dir |
 | Local user tampers with queued findings | Tampering | Protected directories, no ACL inheritance, integrity checks |
 | Local IPC abused to reconfigure agent | Elevation | Admin-only IPC, caller authentication |
+| Support bundle leaks secrets or uploads without an operator | Info disclosure | Bundles are redacted before they enter diagnostics or the archive (no private keys, certificates, credentials or tokens); upload is a separate explicit `upload_bundle` IPC operation behind the admin caller check, never part of sync; the server validates the manifest, member names, sizes and hashes, never extracts the archive, and stores it at 0600 under `<data-dir>/diag-bundles/` |
 | Symlink/path traversal during install | Elevation | Fixed install paths, no client-supplied paths, atomic rename in same directory |
 | Non-atomic replacement leaves broken agent | DoS | Stage + verify + atomic rename + health check + rollback |
 | Detached restart helper restarts a service it should not | Elevation | The helper acts only on the `-service` name it was given, which must match the service-name pattern; it holds no privileges of its own and the SCM applies the agent's, so a caller without service rights is refused |

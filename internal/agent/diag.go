@@ -626,6 +626,34 @@ type configSummary struct {
 	InsecureDevTLS bool   `json:"insecure_dev_tls"`
 }
 
+// BuildSupportBundle returns a redacted support bundle ZIP and its manifest
+// without leaving a file behind. It uses the same manifest-first archive and
+// redaction path as WriteSupportBundle.
+func BuildSupportBundle(ctx context.Context, cfg Config, opts DiagOptions) (*BundleManifest, []byte, error) {
+	if cfg.StateDir == "" {
+		return nil, nil, errors.New("-state-dir is required for a support bundle")
+	}
+	tmp, err := os.CreateTemp(cfg.StateDir, ".bundle-build-*.zip")
+	if err != nil {
+		return nil, nil, fmt.Errorf("creating a temporary support bundle: %w", err)
+	}
+	path := tmp.Name()
+	if cerr := tmp.Close(); cerr != nil {
+		_ = os.Remove(path)
+		return nil, nil, fmt.Errorf("creating a temporary support bundle: %w", cerr)
+	}
+	defer os.Remove(path)
+	manifest, err := WriteSupportBundle(ctx, cfg, path, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading the support bundle: %w", err)
+	}
+	return manifest, raw, nil
+}
+
 // WriteSupportBundle writes a redacted support bundle ZIP to dest. The first
 // member is manifest.json, which lists every other member with its size and
 // SHA-256 before any upload. The bundle is never uploaded by this function;

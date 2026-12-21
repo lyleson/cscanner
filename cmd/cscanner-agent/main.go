@@ -20,6 +20,7 @@ import (
 
 	"cscanner/internal/agent"
 	"cscanner/internal/buildinfo"
+	"cscanner/internal/protocol/v1"
 	"cscanner/internal/update"
 )
 
@@ -49,6 +50,7 @@ func run() error {
 		selftest      = flag.Bool("selftest", false, "check the local state and exit; this is the post-install health check")
 		diag          = flag.Bool("diag", false, "print local diagnostics as JSON and exit (requires -state-dir)")
 		supportBundle = flag.String("support-bundle", "", "write a redacted support bundle ZIP to this file and exit (requires -state-dir)")
+		supportUpload = flag.Bool("support-bundle-upload", false, "explicitly upload a redacted support bundle to the management server through the running agent's local diagnostics IPC endpoint and exit")
 		diagConnect   = flag.Bool("diag-connectivity", false, "with -diag or -support-bundle, also test connectivity to -server")
 		diagSocket    = flag.String("diag-socket", "", "local diagnostics IPC endpoint (unix socket or named pipe); empty uses the platform default, 'none' disables it")
 		diagIPC       = flag.Bool("diag-ipc", false, "with -diag or -support-bundle, query the running agent through its local diagnostics IPC endpoint")
@@ -71,8 +73,8 @@ func run() error {
 	if *selftest {
 		return agent.SelfTest(*stateDir)
 	}
-	if *diag || *supportBundle != "" {
-		return runDiagnostics(*diag, *supportBundle, *diagConnect, *diagIPC, *diagSocket, *logLevel, agent.Config{
+	if *diag || *supportBundle != "" || *supportUpload {
+		return runDiagnostics(*diag, *supportBundle, *supportUpload, *diagConnect, *diagIPC, *diagSocket, *logLevel, agent.Config{
 			ServerURL:       *serverURL,
 			Channel:         *channel,
 			Interval:        *interval,
@@ -192,7 +194,13 @@ func resolveDiagSocket(flagValue string) string {
 // diagnostics IPC endpoint with -diag-ipc (AGENT_SPEC.md §10). A support bundle
 // is written only to the path the operator names and is never uploaded
 // automatically.
-func runDiagnostics(print bool, bundle string, connectivity, useIPC bool, socket, logLevel string, cfg agent.Config) error {
+func runDiagnostics(print bool, bundle string, upload, connectivity, useIPC bool, socket, logLevel string, cfg agent.Config) error {
+	if upload {
+		if bundle != "" {
+			return fmt.Errorf("-support-bundle-upload and -support-bundle cannot be combined")
+		}
+		useIPC = true
+	}
 	if cfg.StateDir == "" && !useIPC {
 		return fmt.Errorf("-state-dir is required for diagnostics")
 	}
@@ -217,14 +225,29 @@ func runDiagnostics(print bool, bundle string, connectivity, useIPC bool, socket
 		if bundle != "" {
 			op = "support_bundle"
 		}
+		if upload {
+			op = "upload_bundle"
+		}
 		resp, err := agent.QueryIPC(context.Background(), path, agent.IPCRequest{
 			Operation: op, Connectivity: connectivity,
-		}, 30*time.Second)
+		}, 2*time.Minute)
 		if err != nil {
 			return err
 		}
 		if !resp.OK {
 			return fmt.Errorf("local diagnostics IPC refused the request (%s): %s", resp.Code, resp.Error)
+		}
+		if upload {
+			out := struct {
+				Manifest *agent.BundleManifest  `json:"manifest"`
+				Upload   *v1.DiagBundleResponse `json:"upload"`
+			}{Manifest: resp.BundleManifest, Upload: resp.Upload}
+			raw, err := json.MarshalIndent(out, "", "  ")
+			if err != nil {
+				return err
+			}
+			fmt.Println(string(raw))
+			return nil
 		}
 		if bundle != "" {
 			raw, err := base64.StdEncoding.DecodeString(resp.BundleBase64)

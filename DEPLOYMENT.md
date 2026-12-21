@@ -365,6 +365,11 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
       server, move `audit/audit.jsonl` aside, copy it to the log store and start the server
       again; it appends to a new file. Do not edit the file in place, and do not delete it
       while it is the only copy.
+- [ ] Uploaded support bundles in `<data-dir>/diag-bundles/` are `0600` files containing
+      redacted diagnostics, config summary and update audit log; treat them as sensitive
+      fleet data, include them in access review and retention, and delete them when no longer
+      needed. They are only uploaded when an administrator runs
+      `cscanner-agent -support-bundle-upload`.
 - [ ] Data-directory backups encrypted and tested with `-restore` (§6).
 - [ ] Time synchronisation (NTP/chrony) on server and endpoints; skew is reported by agents.
 - [ ] Administrators use individual accounts with MFA at the proxy or identity layer if available.

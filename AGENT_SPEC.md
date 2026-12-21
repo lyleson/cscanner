@@ -182,6 +182,20 @@ All paths are versioned. Breaking changes require `/api/v2`.
 | `GET` | `/api/v1/update/channel` | Approved release pointer for the agent's channel. Not implemented: the pointer is delivered in the sync response (§6.2, §9) |
 | `POST` | `/api/v1/diag/bundle` | Optional upload of a support bundle (operator-initiated) |
 
+**As implemented in this build:** `POST /api/v1/diag/bundle` accepts a JSON body
+`{"protocol":1,"agent":{...},"bundle_base64":"..."}` where `agent.uuid` is the enrolled
+device id and `bundle_base64` is a redacted support bundle ZIP whose first member is
+`manifest.json`. With enrollment enabled it uses the same mutual TLS and signed envelope as
+sync, with the envelope covering the exact request body. The server validates the archive
+without extracting it: the manifest is first, lists exactly the other members with matching
+sizes and SHA-256 hashes, every entry is marked redacted, and member names are single safe
+path components. Limits: 24 MiB JSON body, 16 MiB decoded ZIP, 32 MiB total uncompressed.
+A valid bundle is stored at 0600 as `<data-dir>/diag-bundles/<device>-<UTC time>-<hash12>.zip`
+(or in memory when the server has no data directory) and answered `201` with
+`{"protocol":1,"stored":true,"id":"...","sha256":"...","bytes":N,"entries":N}`.
+An older server without this endpoint answers 404; the upload is outside sync, so an agent
+that never requests it is unaffected.
+
 ### 6.1 Sync request
 
 Every sync is sent with the envelope headers of §5, which sign the body shown here.
@@ -693,7 +707,8 @@ key needs the new root provisioned out of band or the intermediate roots served 
   the caller.
 
 **As implemented in this build:** the `diag` surface is an operator-invoked command over the
-local state directory, not a network or IPC endpoint. `cscanner-agent -diag -state-dir <dir>`
+local state directory or the running agent's admin-only local IPC endpoint.
+`cscanner-agent -diag -state-dir <dir>`
 prints `Diagnostics` JSON with local health, module status for `core`, `inventory`, `patch`,
 `policy`, `update` and `diag`, queue depth/bytes/pressure/oldest age (read without mutating the
 queue), the last sync attempt (success or failure, recorded in `<state-dir>/last-sync.json`),
@@ -705,8 +720,14 @@ member with its size and SHA-256. The bundle holds `diagnostics.json`, a config 
 secrets, and the update audit log when present. Every string is redacted before it enters
 diagnostics or a bundle: PEM blocks, bearer tokens and credential fields never appear, and no
 private key, certificate, credential or enrollment token is copied. A bundle is written only to
-the path an operator names; it is never uploaded automatically, and the server's
-`POST /api/v1/diag/bundle` upload endpoint is still not implemented.
+the path an operator names and is never uploaded automatically. An explicit upload is the
+local IPC operation `upload_bundle`, requested by an authenticated administrator with
+`cscanner-agent -support-bundle-upload` (or an IPC client). The running agent sends the
+redacted bundle to `POST /api/v1/diag/bundle` with its enrolled identity and signed envelope
+(as described in §6); the server validates the archive and manifest, stores it under
+`<data-dir>/diag-bundles/` at 0600, and answers `201` with the bundle id, SHA-256, size and
+entry count. The sync loop never calls the upload path. An upload request from a refused
+local caller is rejected with `unauthorized` before any bundle is built or sent.
 
 The local IPC endpoint is admin-only and authenticates its caller. The agent serves it while
 running: `/run/cscanner/agent.sock` on Linux (directory `0700`, socket `0600`, owner root) and
@@ -719,10 +740,12 @@ LocalSystem or an Administrator whose Administrators group is enabled (not deny-
 refused caller is logged and receives a structured `unauthorized` answer with no diagnostics.
 One newline-delimited JSON request and response are exchanged per connection, with a 1 MiB
 request ceiling, a 32 MiB response ceiling and a 15-second deadline. Operations are `ping`,
-`diagnostics` (with optional `connectivity: true` for the `/healthz` test) and
-`support_bundle` (returns the manifest and the redacted ZIP as base64). `-diag-ipc` makes
-`-diag` or `-support-bundle` query the running agent's endpoint instead of reading the state
-directory directly; the server still authenticates the caller, so a non-admin user is refused.
+`diagnostics` (with optional `connectivity: true` for the `/healthz` test),
+`support_bundle` (returns the manifest and the redacted ZIP as base64) and `upload_bundle`
+(explicitly sends the redacted bundle to the management server and returns the manifest and
+upload receipt). `-diag-ipc` makes `-diag` or `-support-bundle` query the running agent's
+endpoint instead of reading the state directory directly; the server still authenticates the
+caller, so a non-admin user is refused.
 
 ## 11. Audit and logging
 

@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"time"
 
 	"cscanner/internal/buildinfo"
 	"cscanner/internal/protocol"
+	"cscanner/internal/protocol/v1"
 )
 
 // The local diagnostics IPC endpoint (AGENT_SPEC.md §10) is admin-only and
@@ -38,7 +38,9 @@ var (
 
 // IPCRequest is one operator request over the local diagnostics endpoint.
 type IPCRequest struct {
-	// Operation is "diagnostics", "support_bundle" or "ping".
+	// Operation is "diagnostics", "support_bundle", "upload_bundle" or "ping".
+	// "upload_bundle" explicitly sends a redacted support bundle to the
+	// management server; no other operation uploads anything.
 	Operation string `json:"operation"`
 	// Connectivity asks the diagnostics operation to test the management
 	// server's /healthz endpoint. It is never automatic.
@@ -48,13 +50,14 @@ type IPCRequest struct {
 // IPCResponse is the answer to an IPCRequest. Errors are structured and never
 // include private keys, credentials or tokens.
 type IPCResponse struct {
-	OK             bool            `json:"ok"`
-	Error          string          `json:"error,omitempty"`
-	Code           string          `json:"code,omitempty"`
-	Diagnostics    *Diagnostics    `json:"diagnostics,omitempty"`
-	BundleManifest *BundleManifest `json:"bundle_manifest,omitempty"`
-	BundleBase64   string          `json:"bundle_base64,omitempty"`
-	Version        string          `json:"version,omitempty"`
+	OK             bool                   `json:"ok"`
+	Error          string                 `json:"error,omitempty"`
+	Code           string                 `json:"code,omitempty"`
+	Diagnostics    *Diagnostics           `json:"diagnostics,omitempty"`
+	BundleManifest *BundleManifest        `json:"bundle_manifest,omitempty"`
+	BundleBase64   string                 `json:"bundle_base64,omitempty"`
+	Upload         *v1.DiagBundleResponse `json:"upload,omitempty"`
+	Version        string                 `json:"version,omitempty"`
 }
 
 // ipcConn is one accepted connection. Authorized checks the OS-authenticated
@@ -180,32 +183,21 @@ func handleIPCRequest(ctx context.Context, cfg Config, req IPCRequest) IPCRespon
 		}
 		return IPCResponse{OK: true, Diagnostics: d}
 	case "support_bundle":
-		if cfg.StateDir == "" {
-			return cleanup(IPCResponse{OK: false, Code: protocol.CodeInternalError, Error: "-state-dir is required for a support bundle"})
-		}
-		tmp, err := os.CreateTemp(cfg.StateDir, ".ipc-bundle-*.zip")
-		if err != nil {
-			return cleanup(IPCResponse{OK: false, Code: protocol.CodeInternalError, Error: "creating the support bundle: " + err.Error()})
-		}
-		path := tmp.Name()
-		if cerr := tmp.Close(); cerr != nil {
-			_ = os.Remove(path)
-			return cleanup(IPCResponse{OK: false, Code: protocol.CodeInternalError, Error: "creating the support bundle: " + cerr.Error()})
-		}
-		defer os.Remove(path)
-		manifest, err := WriteSupportBundle(ctx, cfg, path, DiagOptions{Connectivity: req.Connectivity})
+		manifest, bundle, err := BuildSupportBundle(ctx, cfg, DiagOptions{Connectivity: req.Connectivity})
 		if err != nil {
 			return cleanup(IPCResponse{OK: false, Code: protocol.CodeInternalError, Error: err.Error()})
-		}
-		bundle, err := os.ReadFile(path)
-		if err != nil {
-			return cleanup(IPCResponse{OK: false, Code: protocol.CodeInternalError, Error: "reading the support bundle: " + err.Error()})
 		}
 		encoded := base64.StdEncoding.EncodeToString(bundle)
 		if len(encoded) > ipcMaxResponseBytes {
 			return cleanup(IPCResponse{OK: false, Code: protocol.CodeInternalError, Error: "the support bundle is too large for the local diagnostics endpoint; write it directly with -support-bundle"})
 		}
 		return IPCResponse{OK: true, BundleManifest: manifest, BundleBase64: encoded}
+	case "upload_bundle":
+		manifest, uploaded, err := UploadSupportBundle(ctx, cfg, DiagOptions{Connectivity: req.Connectivity})
+		if err != nil {
+			return cleanup(IPCResponse{OK: false, Code: protocol.CodeInternalError, Error: err.Error()})
+		}
+		return cleanup(IPCResponse{OK: true, BundleManifest: manifest, Upload: uploaded})
 	default:
 		return cleanup(IPCResponse{OK: false, Code: protocol.CodeNotImplemented, Error: "unknown local diagnostics operation"})
 	}
