@@ -56,7 +56,7 @@ echo "deb and rpm: unit and configuration installed, service not started before 
 has "$root/packaging/linux/build-deb.sh" "/lib/systemd/system/cscanner-agent.service" "deb installs the unit"
 has "$root/packaging/linux/build-deb.sh" "/etc/cscanner/agent.conf" "deb installs the configuration"
 has "$root/packaging/linux/deb/control" "Depends: systemd" "deb depends on systemd"
-has "$root/packaging/linux/deb/control" "Maintainer: Kline" "deb maintainer is Kline"
+has "$root/packaging/linux/deb/control" "Maintainer: Kline <pinlocknet@gmail.com>" "deb maintainer is Kline with the confirmed email"
 has "$root/packaging/linux/deb/postinst" "deb-systemd-helper enable" "deb enables but does not start the unit"
 has "$root/packaging/linux/cscanner-agent.spec" "%systemd_post cscanner-agent.service" "rpm enables the unit"
 has "$root/packaging/linux/cscanner-agent.spec" "%systemd_preun cscanner-agent.service" "rpm stops the unit on removal"

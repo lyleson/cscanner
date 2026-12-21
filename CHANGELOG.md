@@ -3,7 +3,9 @@
 CScanner published its laboratory release `0.2.0-alpha.1` (production target `1.0.0`) as
 GitHub prereleases on 2026-12-21, with the owner's explicit approval.
 Publisher, manufacturer and public-facing maintainer: **Kline**; the maintainer email is
-pending confirmation. Unsigned laboratory packages are approved for controlled testing and
+pinlocknet@gmail.com (owner-confirmed 2026-12-21 for builds after the `0.2.0-alpha.1`
+release; those published packages keep `Maintainer: Kline` without the email). Unsigned
+laboratory packages are approved for controlled testing and
 trusted signing is deferred to production. `DEVELOPMENT.md` §10 records the owner decisions
 and what remains for a production release. New public releases still need the owner's
 explicit approval. The earlier laboratory tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and

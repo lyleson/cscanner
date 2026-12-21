@@ -1,7 +1,7 @@
 Package: cscanner-agent
 Version: @VERSION@
 Architecture: @ARCH@
-Maintainer: Kline
+Maintainer: Kline <pinlocknet@gmail.com>
 Section: admin
 Priority: optional
 Depends: systemd

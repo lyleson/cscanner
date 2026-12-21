@@ -9,8 +9,8 @@ hosted service.
 
 > **Status: laboratory release 0.2.0-alpha.1 (pre-alpha; published as GitHub prereleases on
 > 2026-12-21 with owner approval).**
-> Publisher, manufacturer and public-facing maintainer: **Kline** (maintainer email pending
-> confirmation). Production release target: `1.0.0`. Unsigned laboratory packages are approved
+> Publisher, manufacturer and public-facing maintainer: **Kline** (maintainer email
+> pinlocknet@gmail.com). Production release target: `1.0.0`. Unsigned laboratory packages are approved
 > for controlled testing; trusted signing is deferred to production. Further public
 > publication needs the owner's approval. The architectural source of truth and a working Go
 > server/agent pair are in place: protocol
@@ -334,5 +334,5 @@ the `.deb` copyright file). Existing contributor attribution is preserved.
 The name **CScanner** and the vector mark in `assets/logo.svg` are the project's identity
 and must be used consistently in documentation, configuration, package metadata and
 release artifacts. The publisher, manufacturer and public-facing maintainer is **Kline**:
-the MSI `Manufacturer` and the `.deb` `Maintainer` name Kline. The public maintainer email
-is pending owner confirmation and is not invented in package metadata.
+the MSI `Manufacturer` names Kline and the `.deb` `Maintainer` is
+Kline <pinlocknet@gmail.com> (owner-confirmed 2026-12-21).

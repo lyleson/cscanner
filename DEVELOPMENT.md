@@ -396,8 +396,10 @@ by owner decision of 2026-12-15 there is no MSIX for the laboratory release eith
 blocker is closed (§10 item 5).
 
 Product identity and version compatibility: the product name is **CScanner**; the MSI
-`Manufacturer` and the `.deb` `Maintainer` are **Kline**. The public maintainer email is
-pending owner confirmation, so the `.deb` carries `Maintainer: Kline` with no invented email.
+`Manufacturer` and the `.deb` `Maintainer` are **Kline**. The owner confirmed the public
+maintainer email as pinlocknet@gmail.com on 2026-12-21, so the `.deb` carries
+`Maintainer: Kline <pinlocknet@gmail.com>`. The already-published `0.2.0-alpha.1` packages
+were built before the email was confirmed and keep `Maintainer: Kline` without it.
 The MIT licence and existing contributor attribution are unchanged.
 
 The packages carry the MIT licence chosen by the owner, including the notice itself, which
@@ -526,7 +528,7 @@ and [`UPGRADE.md`](UPGRADE.md) §3.
 ### Laboratory release 0.1.0-alpha.1 (owner decision, 2026-12-15)
 
 - Product: CScanner. Publisher, manufacturer and public-facing maintainer: **Kline**.
-  Maintainer email: pending owner confirmation; do not invent one. The MIT licence and
+  Maintainer email: pinlocknet@gmail.com (owner-confirmed 2026-12-21). The MIT licence and
   existing contributor attribution are preserved.
 - Laboratory release version: `0.1.0-alpha.1`. Production release target: `1.0.0`.
 - Tags, subject to the version mappings above: `server-v0.1.0-alpha.1`,
