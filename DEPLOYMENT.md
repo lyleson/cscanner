@@ -3,17 +3,18 @@
 Deployment guide for a self-hosted CScanner installation. Commands are normative once the
 corresponding binaries exist; the requirements here are permanent.
 
-> **Status of this guide.** It describes the target deployment. The current build takes
-> flags only. It keeps its fleet state either in `-data-dir` (`state.json`, single node) or
-> in PostgreSQL when `-database-url` (or `CSCANNER_DATABASE_URL`) is set; PostgreSQL is the
-> shared store and the default target. Schema migrations apply automatically on open and
-> `cscanner-server -database-url … -migrate` applies them and exits. The patch catalogue is
-> a JSON file passed with `-catalogue` (entities in [`ARCHITECTURE.md`](ARCHITECTURE.md)
-> §6.1); without one, devices report `catalogue_gap`. The `bootstrap-admin` command and the
-> TOML configuration file described below are **not implemented yet**, so §1–§2 cannot be
-> followed literally and the process is configured with flags; the Agent CA, policy signing
-> key, audit trail, TLS material and vulnerability intelligence file still live in
-> `-data-dir`. TLS, agent authentication and operator authentication **are**
+> **Status of this guide.** It describes the target deployment. The current build reads the
+> flat `server.toml` subset shown in §2 with `-config` (flat `key = value`, no sections),
+> and `cscanner-server serve|migrate|bootstrap-admin --config …` are implemented. It keeps
+> its fleet state either in `-data-dir` (`state.json`, single node) or in PostgreSQL when
+> `-database-url` (or `CSCANNER_DATABASE_URL`) is set; PostgreSQL is the shared store and
+> the default target. Schema migrations apply automatically on open and
+> `-migrate` applies them and exits. The patch catalogue is a JSON file passed with
+> `-catalogue` (entities in [`ARCHITECTURE.md`](ARCHITECTURE.md) §6.1); without one,
+> devices report `catalogue_gap`. The Agent CA, policy signing key, audit trail, TLS
+> material and vulnerability intelligence file still live in `-data-dir`; `external_url`,
+> `ca_cert`, `agent_ca_key`, `policy_signing_key` and `update_origin` remain target-only
+> keys and are refused by the configuration parser. TLS, agent authentication and operator authentication **are**
 > implemented: with `-enroll-token-file` and `-users-file` the server serves TLS,
 > requires the issued client certificate on every sync, verifies a signed request envelope and
 > closes the console behind per-user operator accounts. Pass `-tls-cert` and `-tls-key`; otherwise a
@@ -56,20 +57,22 @@ database growth and retention accordingly.
 
    ```toml
    listen = "127.0.0.1:8443"
-   external_url = "https://cscanner.example.internal"
    database_url = "postgres://cscanner@localhost:5432/cscanner?sslmode=require"
+   data_dir = "/var/lib/cscanner"
    tls_cert = "/etc/cscanner/tls/server.crt"
    tls_key  = "/etc/cscanner/tls/server.key"
-   ca_cert  = "/etc/cscanner/tls/agent-ca.crt"
-   agent_ca_key = "/etc/cscanner/tls/agent-ca.key"   # protect as a secret
-   policy_signing_key = "/etc/cscanner/keys/policy-signing.key"
-   update_origin = "https://updates.example.internal/cscanner/"
-   data_dir = "/var/lib/cscanner"
+   users_file = "/etc/cscanner/users.json"
+   enroll_token_file = "/etc/cscanner/enroll-tokens.json"
    log_level = "info"
    ```
 
-   Configuration precedence: file → environment (`CSCANNER_*`) → flags. Secrets may be
-   supplied through environment variables or a secret store instead of the file.
+   Supported keys: `listen`, `data_dir`, `database_url`, `catalogue`, `policy`,
+   `enroll_token_file`, `users_file`, `tls_cert`, `tls_key`, `log_level`, `notify_url`,
+   `notify_silent_after`, `vuln_feeds`, `vuln_sync_interval`, `vuln_max_age`,
+   `vuln_no_startup_refresh`, `ready_min_free` and `allow_unauthenticated_nonloopback`.
+   Unknown keys and sections are refused, not ignored. Configuration precedence: file →
+   environment (`CSCANNER_DATABASE_URL`, `CSCANNER_NVD_API_KEY`) → explicit flags. Secrets
+   may be supplied through environment variables or a secret store instead of the file.
 
 4. **Initialise** (creates schema, CA, and the first administrator):
 
@@ -78,7 +81,11 @@ database growth and retention accordingly.
    cscanner-server bootstrap-admin --config /etc/cscanner/server.toml --email admin@example.internal
    ```
 
-   The bootstrap command prints a one-time password or enrollment link; it is not stored.
+   `migrate` applies pending PostgreSQL schema migrations and exits. `bootstrap-admin`
+   writes the first administrator to `users_file` and prints a one-time password; the
+   password is not stored and the command refuses a file that already holds accounts.
+   Without `-database-url` the JSON document store migrates itself on open and `migrate`
+   is refused.
 
 5. **Service unit** (systemd):
 

@@ -42,8 +42,22 @@ func main() {
 }
 
 func run() error {
+	// The maintenance commands in DEPLOYMENT.md §2 are written as
+	// `cscanner-server migrate --config …`, so a known subcommand name is
+	// removed before the flags are parsed. No subcommand means serve.
+	mode := "serve"
+	args := os.Args[1:]
+	if len(args) > 0 {
+		switch args[0] {
+		case "serve", "migrate", "bootstrap-admin":
+			mode = args[0]
+			args = args[1:]
+		}
+	}
 	var (
 		addr        = flag.String("addr", "127.0.0.1:8443", "listen address")
+		configPath  = flag.String("config", "", "path to the server TOML configuration file; explicit flags override it and CSCANNER_* environment variables sit between file and flags")
+		email       = flag.String("email", "", "account name for bootstrap-admin")
 		dataDir     = flag.String("data-dir", "cscanner-data", "directory holding the persistent state document and the server's local files (CA, policy key, audit, TLS)")
 		databaseURL = flag.String("database-url", os.Getenv("CSCANNER_DATABASE_URL"), "PostgreSQL connection string; empty keeps the single-node JSON document in -data-dir")
 		migrateOnly = flag.Bool("migrate", false, "apply pending PostgreSQL schema migrations, print the schema version and exit (requires -database-url)")
@@ -74,7 +88,9 @@ func run() error {
 	)
 	var vendorFeeds stringList
 	flag.Var(&vendorFeeds, "vuln-vendor-feed", "repeatable name=url vendor advisory feed (JSON advisories with fixed versions)")
-	flag.Parse()
+	if err := flag.CommandLine.Parse(args); err != nil {
+		return err
+	}
 
 	if *showVersion {
 		fmt.Printf("cscanner-server %s\n", buildinfo.String())
@@ -84,6 +100,24 @@ func run() error {
 	log, err := newLogger(*logLevel)
 	if err != nil {
 		return err
+	}
+
+	if *configPath != "" {
+		values, err := parseServerConfig(*configPath)
+		if err != nil {
+			return err
+		}
+		visited := map[string]bool{}
+		flag.CommandLine.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+		if err := applyServerConfig(flag.CommandLine.Set, func(name string) bool { return visited[name] }, values); err != nil {
+			return err
+		}
+	}
+	if mode == "migrate" {
+		*migrateOnly = true
+	}
+	if mode == "bootstrap-admin" {
+		return bootstrapAdminAccount(*usersFile, *email)
 	}
 
 	dir, err := filepath.Abs(*dataDir)

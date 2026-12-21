@@ -14,6 +14,20 @@ exists for `0.1.0-alpha.1`.
 
 ## Unreleased
 
+### Server deployment configuration and commands (increment 30, after 0.2.0-alpha.1)
+
+- `cscanner-server -config <server.toml>` reads the flat TOML configuration from
+  `DEPLOYMENT.md` §2 (single-line `key = value`, comments, quoted strings, numbers, booleans,
+  duration strings). Unknown keys, duplicate keys, sections and values that do not parse are
+  refused. Precedence is file → `CSCANNER_*` environment → explicit flags. The target-only
+  keys `external_url`, `ca_cert`, `agent_ca_key`, `policy_signing_key` and `update_origin`
+  are still refused until the parts they describe exist.
+- Added the documented subcommands `serve` (the default), `migrate` (apply PostgreSQL
+  migrations and exit; refused without a database) and `bootstrap-admin` (write the first
+  administrator to `users_file`, print a one-time password once, refuse a file that already
+  holds accounts).
+- Updated `DEPLOYMENT.md` §2 and `DEVELOPMENT.md` §10 increment 30.
+
 ### Shared PostgreSQL store (after 0.2.0-alpha.1)
 
 - Added `store.Postgres`, a shared PostgreSQL implementation of the existing `store.Backend`

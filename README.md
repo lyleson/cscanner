@@ -238,6 +238,11 @@ Implemented today:
   packages install and enable the service without starting it, because an endpoint is
   unconfigured and unenrolled until the operator says otherwise.
 
+- Deployment configuration and commands: `cscanner-server -config <server.toml>` reads the
+  flat TOML settings documented in `DEPLOYMENT.md` §2, with file → environment → flag
+  precedence and strict refusal of unknown keys. `serve` (default), `migrate` and
+  `bootstrap-admin` subcommands are available; `bootstrap-admin` writes the first
+  administrator and prints a one-time password once.
 - Shared store: with `-database-url` (or `CSCANNER_DATABASE_URL`) the server keeps devices,
   enrollment tokens, policy, jobs, releases and rollouts in PostgreSQL through the same
   `store.Backend` contract the JSON document uses. Schema migrations apply automatically on

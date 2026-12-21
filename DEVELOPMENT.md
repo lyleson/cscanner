@@ -611,6 +611,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 27 | CI hardening: `-race` tests, a `govulncheck` scan and a Windows build-and-test job on the patched toolchain the release build uses, plus a job that builds and tests with `go.mod`'s minimum toolchain | done |
 | 28 | Vulnerability intelligence: NVD, CISA KEV, EPSS and vendor feeds; local store; incremental/scheduled refresh; CVE correlation; CVSS/KEV/EPSS enrichment; finding lifecycle; feed health; console integration | done (tests and live public endpoints verified, see below) |
 | 29 | Shared PostgreSQL store: `store.Postgres` behind the existing `store.Backend`, schema migrations with a version ledger and newer-schema refusal, `-database-url` and `-migrate`; JSON store stays the single-node default | done (PostgreSQL contract tests run in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
+| 30 | Server deployment configuration and commands: flat TOML config file with strict key checking and file → environment → flag precedence, `serve`/`migrate`/`bootstrap-admin` subcommands, first-administrator bootstrap with a one-time password | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -639,6 +640,23 @@ scan reported GO-2026-5004 in pgx v5.7.4 and GO-2026-6629 and GO-2026-5970 in
 `golang.org/x/text` v0.21.0, and the fixed releases (pgx v5.9.2+ and x/text v0.39+) require
 Go 1.25. The store uses pgx v5.13.0 and x/text v0.41.0; the minimum-toolchain job reads
 `go.mod` and tests with 1.25.
+
+Increment 30 made the server deployable as `DEPLOYMENT.md` §2 describes. `-config
+<server.toml>` reads the flat TOML subset of the guide: one `key = value` per line,
+comments, double- or single-quoted strings, integers, booleans and duration strings.
+Every key must be a supported setting, every value must parse, and a duplicate key or a
+section header is an error, because a setting that is silently ignored is how a server
+ends up on the wrong address or database. Precedence is file, then `CSCANNER_*`
+environment, then explicit flags; `CSCANNER_DATABASE_URL` wins over the file. The keys
+`external_url`, `ca_cert`, `agent_ca_key`, `policy_signing_key` and `update_origin`
+remain target-only and are refused. The documented subcommands exist: `serve` (the
+default), `migrate` (apply PostgreSQL migrations and exit, refused without a database)
+and `bootstrap-admin` (write the first administrator to `users_file`, print a one-time
+password once and refuse a file that already holds accounts). `-add-operator` still adds
+accounts to an existing file. Covered by `TestParseServerConfigReadsEverySupportedShape`,
+`TestParseServerConfigRefusesBadInput`,
+`TestApplyServerConfigKeepsExplicitFlagsAndEnvironment` and
+`TestBootstrapAdminCreatesFirstAdministratorOnce`.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 
