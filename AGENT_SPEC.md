@@ -562,10 +562,12 @@ rotations, enforces metadata expiry and persists every verified version, so a re
 metadata set is refused after a restart as well as within one process. Metadata is signed in
 canonical JSON form with Ed25519, and a signature is checked before any field of the metadata
 is used. The target is this platform's `agent/<os>-<arch>` entry; its `custom` object declares
-`version`, `protocol`, `os`, `arch` and an optional `recovery` flag. A target whose hash or
-length does not match, that speaks another protocol or platform, or that is not newer than the
-installed version (unless it is an authorised recovery target) is refused with the code from
-§12. A verified target is streamed into `<state-dir>/update/staged` while being hashed.
+`version`, `protocol`, `os`, `arch`, optional `product`, `channel`, `min_protocol`,
+`max_protocol` and `min_updater_version`, and an optional `recovery` flag. A target whose hash
+or length does not match, that names another product or channel, that speaks another protocol
+or platform or falls outside the declared protocol range, that needs a newer running updater
+than this build, or that is not newer than the installed version (unless it is an authorised
+recovery target) is refused with the code from §12. A verified target is streamed into `<state-dir>/update/staged` while being hashed.
 
 When the management server reports an approved release for the agent's channel, that approval
 is the install pointer: a verified target that is not exactly that release at that SHA-256 is

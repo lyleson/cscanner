@@ -262,6 +262,7 @@ func New(cfg Config) (*Agent, error) {
 			RootFile:       cfg.TUFRootFile,
 			LivePath:       exe,
 			Protocol:       v1.Version,
+			Channel:        cfg.Channel,
 			CurrentVersion: buildinfo.Version,
 			Logger:         cfg.Logger,
 		})

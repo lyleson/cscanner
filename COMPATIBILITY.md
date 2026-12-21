@@ -60,12 +60,18 @@ entry, and the agent refuses a package that does not satisfy them:
 | `os` | `windows` \| `linux` |
 | `arch` | `amd64` \| `arm64` |
 | `recovery` | Optional: an operator-authorised downgrade for endpoint recovery |
+| `product` | Optional: must be `CScanner` (case-insensitive); another product is refused |
+| `channel` | Optional: only an agent on this channel installs the target; empty applies to every channel |
+| `min_protocol`, `max_protocol` | Optional bounds on the agent protocol, checked in addition to `protocol` |
+| `min_updater_version` | Optional: the oldest running agent version allowed to apply the target |
 
 The target path names the platform (`agent/<os>-<arch>`), so an agent never considers another
 platform's package, and a repository with no entry for this platform stages nothing rather
-than failing repeatedly. Not yet read by the agent: `product`, `channel`, protocol ranges,
-`min_server`, `min_os` and `min_updater_version` are reserved for the release-approval work.
-Publishing one today would not restrict eligibility, so release tooling must not rely on them
+than failing repeatedly. The agent enforces `product`, `channel`, `min_protocol`,
+`max_protocol` and `min_updater_version` when present, refusing a mismatch with
+`CodeVerify` before any download; the fields are optional, so targets published without them
+behave as before. Still not read by the agent: `min_server` and `min_os`, because the agent's
+update check has no server version or OS version input; release tooling must not rely on them
 until this table says the agent reads them.
 
 ## 4. Policy and schema versions

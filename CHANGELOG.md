@@ -14,6 +14,17 @@ exists for `0.1.0-alpha.1`.
 
 ## Unreleased
 
+### TUF target constraints (increment 31, after 0.2.0-alpha.1)
+
+- The agent now reads and enforces optional target `custom` fields: `product` (only
+  `CScanner`, case-insensitive), `channel` (must match the agent's channel; empty applies to
+  all), `min_protocol` and `max_protocol` (bounds in addition to the exact `protocol`), and
+  `min_updater_version` (oldest running agent version allowed to apply the target). A
+  mismatch is refused with `CodeVerify` before any download. Empty fields keep the previous
+  behaviour.
+- `min_server` and `min_os` stay reserved because the update check has no server version or
+  OS version input; `COMPATIBILITY.md` §3 and `AGENT_SPEC.md` record that.
+
 ### Server deployment configuration and commands (increment 30, after 0.2.0-alpha.1)
 
 - `cscanner-server -config <server.toml>` reads the flat TOML configuration from

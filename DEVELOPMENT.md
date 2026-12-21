@@ -612,6 +612,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 28 | Vulnerability intelligence: NVD, CISA KEV, EPSS and vendor feeds; local store; incremental/scheduled refresh; CVE correlation; CVSS/KEV/EPSS enrichment; finding lifecycle; feed health; console integration | done (tests and live public endpoints verified, see below) |
 | 29 | Shared PostgreSQL store: `store.Postgres` behind the existing `store.Backend`, schema migrations with a version ledger and newer-schema refusal, `-database-url` and `-migrate`; JSON store stays the single-node default | done (PostgreSQL contract tests run in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
 | 30 | Server deployment configuration and commands: flat TOML config file with strict key checking and file → environment → flag precedence, `serve`/`migrate`/`bootstrap-admin` subcommands, first-administrator bootstrap with a one-time password | done |
+| 31 | TUF target constraints: agent enforces `product`, `channel`, `min_protocol`, `max_protocol` and `min_updater_version` from the target `custom` object before any download; `min_server` and `min_os` stay reserved | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -657,6 +658,18 @@ accounts to an existing file. Covered by `TestParseServerConfigReadsEverySupport
 `TestParseServerConfigRefusesBadInput`,
 `TestApplyServerConfigKeepsExplicitFlagsAndEnvironment` and
 `TestBootstrapAdminCreatesFirstAdministratorOnce`.
+
+Increment 31 made the reserved TUF target constraints real. The target `custom` object now
+accepts optional `product`, `channel`, `min_protocol`, `max_protocol` and
+`min_updater_version`. `product` must be `CScanner` (case-insensitive); `channel` must match
+the agent's channel (the updater now receives the agent's channel, defaulting to `stable`);
+the protocol must sit inside any declared range in addition to the existing exact `protocol`
+match; and `min_updater_version` refuses a target that needs a newer running updater than
+the installed build. Every refusal is `CodeVerify` and happens before the target is
+downloaded. Empty fields keep the old behaviour, so existing repositories still work.
+`min_server` and `min_os` remain reserved: the agent's update check has no server version
+or OS version input, and `COMPATIBILITY.md` §3 says so. `TestTargetConstraintsRefuseIneligibleTargets`
+and `TestTargetProtocolCeilingIsEnforced` cover the refusals and an eligible target.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

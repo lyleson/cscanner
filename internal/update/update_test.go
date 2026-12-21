@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -44,6 +45,11 @@ type repo struct {
 	targetArch     string
 	targetProtocol int
 	recovery       bool
+	targetProduct  string
+	targetChannel  string
+	minProtocol    int
+	maxProtocol    int
+	minUpdater     string
 
 	rootRaw    []byte
 	tsRaw      []byte
@@ -105,6 +111,9 @@ func (r *repo) publish() {
 	custom, err := json.Marshal(targetCustom{
 		Version: r.targetVersion, Protocol: r.targetProtocol,
 		OS: r.targetOS, Arch: r.targetArch, Recovery: r.recovery,
+		Product: r.targetProduct, Channel: r.targetChannel,
+		MinProtocol: r.minProtocol, MaxProtocol: r.maxProtocol,
+		MinUpdaterVersion: r.minUpdater,
 	})
 	if err != nil {
 		r.t.Fatal(err)
@@ -213,6 +222,72 @@ func codeIs(t *testing.T, err error, want string) {
 	}
 	if got := CodeOf(err); got != want {
 		t.Fatalf("error = %v (code %s), want %s", err, got, want)
+	}
+}
+
+// The reserved target custom fields now restrict eligibility: a target for
+// another product or channel, outside the agent's protocol range, or requiring a
+// newer updater than the running build, is refused before any download.
+func TestTargetConstraintsRefuseIneligibleTargets(t *testing.T) {
+	cases := []struct {
+		name    string
+		setup   func(r *repo)
+		current string
+		wantErr string
+	}{
+		{"another product", func(r *repo) { r.targetProduct = "OtherProduct" }, "0.1.0", "product"},
+		{"another channel", func(r *repo) { r.targetChannel = "beta" }, "0.1.0", "channel"},
+		{"protocol below the minimum", func(r *repo) { r.minProtocol = 2 }, "0.1.0", "protocol 2 or newer"},
+		{"updater too old", func(r *repo) { r.minUpdater = "0.2.0" }, "0.1.0", "updater version 0.2.0 or newer"},
+		{"matching product and channel", func(r *repo) {
+			r.targetProduct = "CScanner"
+			r.targetChannel = "stable"
+			r.minProtocol = 1
+			r.maxProtocol = 1
+			r.minUpdater = "0.1.0"
+		}, "0.1.0", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRepo(t)
+			tc.setup(r)
+			r.publish()
+			c := clientFor(t, r, tc.current)
+			staged, err := c.Check(context.Background())
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Check refused an eligible target: %v", err)
+				}
+				if staged == nil {
+					t.Fatal("Check staged nothing for an eligible newer target")
+				}
+				return
+			}
+			codeIs(t, err, CodeVerify)
+			if staged != nil {
+				t.Errorf("staged = %+v, want nothing staged", staged)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error = %v, want it to name %q", err, tc.wantErr)
+			}
+			if got := r.downloads.Load(); got != 0 {
+				t.Errorf("target was downloaded %d times, want 0 for an ineligible target", got)
+			}
+		})
+	}
+}
+
+func TestTargetProtocolCeilingIsEnforced(t *testing.T) {
+	r := newRepo(t)
+	c := clientFor(t, r, "0.1.0")
+	c.cfg.Protocol = 2
+	err := c.compatible(targetCustom{Version: "0.2.0", Protocol: 2, MaxProtocol: 1})
+	codeIs(t, err, CodeVerify)
+	if !strings.Contains(err.Error(), "protocol 1 at most") {
+		t.Errorf("error = %v, want the protocol ceiling named", err)
+	}
+	if err := c.compatible(targetCustom{Version: "0.2.0", Protocol: 2, MinProtocol: 2, MaxProtocol: 2}); err != nil {
+		t.Errorf("compatible refused a protocol inside its range: %v", err)
 	}
 }
 

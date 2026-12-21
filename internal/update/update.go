@@ -163,6 +163,20 @@ type targetCustom struct {
 	Protocol int    `json:"protocol"`
 	OS       string `json:"os"`
 	Arch     string `json:"arch"`
+	// Product, when set, names the product this target is built for. The agent
+	// refuses any value other than CScanner (COMPATIBILITY.md §3).
+	Product string `json:"product,omitempty"`
+	// Channel, when set, is the release channel this target belongs to. An
+	// agent on another channel refuses it; empty applies to every channel.
+	Channel string `json:"channel,omitempty"`
+	// MinProtocol and MaxProtocol bound the agent protocol a target speaks,
+	// in addition to the exact protocol field.
+	MinProtocol int `json:"min_protocol,omitempty"`
+	MaxProtocol int `json:"max_protocol,omitempty"`
+	// MinUpdaterVersion is the oldest running agent version allowed to apply
+	// this target, so a self-update format change cannot be installed by an
+	// updater that cannot handle it.
+	MinUpdaterVersion string `json:"min_updater_version,omitempty"`
 	// Recovery marks a target an operator explicitly authorised for downgrade,
 	// for example to recover an endpoint broken by a bad release.
 	Recovery bool `json:"recovery,omitempty"`
@@ -230,6 +244,9 @@ type Config struct {
 	GOARCH string
 	// Protocol is the agent protocol version the target must speak.
 	Protocol int
+	// Channel is the release channel this agent belongs to; a target that
+	// names another channel is refused. Empty means "stable".
+	Channel string
 	// CurrentVersion is the installed agent version; a target that is not newer
 	// is not installed unless it declares itself a recovery target.
 	CurrentVersion string
@@ -273,6 +290,9 @@ func New(cfg Config) (*Client, error) {
 	}
 	if cfg.GOARCH == "" {
 		cfg.GOARCH = runtime.GOARCH
+	}
+	if cfg.Channel == "" {
+		cfg.Channel = "stable"
 	}
 	if cfg.MaxTargetBytes <= 0 {
 		cfg.MaxTargetBytes = MaxTargetBytes
@@ -596,6 +616,12 @@ func (c *Client) compatible(custom targetCustom) error {
 	switch {
 	case custom.Version == "":
 		return &Error{Code: CodeVerify, Detail: "target declares no version"}
+	case custom.Product != "" && !strings.EqualFold(custom.Product, "cscanner"):
+		return &Error{Code: CodeVerify, Detail: fmt.Sprintf(
+			"target is for product %q, this agent is CScanner", custom.Product)}
+	case custom.Channel != "" && !strings.EqualFold(custom.Channel, c.cfg.Channel):
+		return &Error{Code: CodeVerify, Detail: fmt.Sprintf(
+			"target is for channel %q, this agent reports %q", custom.Channel, c.cfg.Channel)}
 	case custom.OS != "" && custom.OS != c.cfg.GOOS:
 		return &Error{Code: CodeVerify, Detail: fmt.Sprintf("target is for %s, this agent runs on %s", custom.OS, c.cfg.GOOS)}
 	case custom.Arch != "" && custom.Arch != c.cfg.GOARCH:
@@ -603,6 +629,16 @@ func (c *Client) compatible(custom targetCustom) error {
 	case custom.Protocol != c.cfg.Protocol:
 		return &Error{Code: CodeVerify, Detail: fmt.Sprintf(
 			"target speaks protocol %d, this agent speaks %d", custom.Protocol, c.cfg.Protocol)}
+	case custom.MinProtocol > 0 && c.cfg.Protocol < custom.MinProtocol:
+		return &Error{Code: CodeVerify, Detail: fmt.Sprintf(
+			"target needs protocol %d or newer, this agent speaks %d", custom.MinProtocol, c.cfg.Protocol)}
+	case custom.MaxProtocol > 0 && c.cfg.Protocol > custom.MaxProtocol:
+		return &Error{Code: CodeVerify, Detail: fmt.Sprintf(
+			"target supports protocol %d at most, this agent speaks %d", custom.MaxProtocol, c.cfg.Protocol)}
+	case custom.MinUpdaterVersion != "" && c.cfg.CurrentVersion != "" &&
+		compareVersions(c.cfg.CurrentVersion, custom.MinUpdaterVersion) < 0:
+		return &Error{Code: CodeVerify, Detail: fmt.Sprintf(
+			"target needs updater version %s or newer, this agent is %s", custom.MinUpdaterVersion, c.cfg.CurrentVersion)}
 	}
 	return nil
 }
