@@ -76,13 +76,31 @@ func (s *Server) readyView() readyView {
 	return out
 }
 
-// checkStore proves the next write can reach the disk, rather than assuming it.
-func (s *Server) checkStore() readyCheck {
-	if s.data.Dir() == "" {
-		return readyCheck{OK: true, Reason: "in-memory store"}
+// storeKind names the store in the readiness answer. A store without a local
+// data directory reports its own name through StoreKind; the JSON and
+// in-memory stores use the default.
+func (s *Server) storeKind() string {
+	if k, ok := s.data.(interface{ StoreKind() string }); ok {
+		return k.StoreKind()
 	}
+	if s.data.Dir() == "" {
+		return "in-memory store"
+	}
+	return "store"
+}
+
+// checkStore proves the next write can reach the backing store, rather than
+// assuming it. A PostgreSQL store is probed through its connection; a local
+// store through a real temporary file in the data directory.
+func (s *Server) checkStore() readyCheck {
 	if err := s.data.Writable(); err != nil {
+		if s.data.Dir() == "" {
+			return readyCheck{OK: false, Reason: s.storeKind() + " refused a write: " + err.Error()}
+		}
 		return readyCheck{OK: false, Reason: "the data directory refused a write: " + err.Error()}
+	}
+	if s.data.Dir() == "" {
+		return readyCheck{OK: true, Reason: s.storeKind()}
 	}
 	return readyCheck{OK: true}
 }
@@ -91,7 +109,11 @@ func (s *Server) checkSpace() readySpace {
 	out := readySpace{MinFreeBytes: s.minFree}
 	if s.data.Dir() == "" {
 		out.OK = true
-		out.Reason = "in-memory store"
+		if kind := s.storeKind(); kind == "in-memory store" {
+			out.Reason = kind
+		} else {
+			out.Reason = kind + " does not use a local data directory"
+		}
 		return out
 	}
 	free, err := freeSpace(s.data.Dir())

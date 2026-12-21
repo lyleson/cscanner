@@ -266,16 +266,27 @@ the other.
   Non-finding data ages out after 90 days by default. The reported queue state is stored
   with the device and exposed in `GET /api/v1/devices`, so pressure is visible to an
   operator rather than only in the agent's own log.
-- Server handlers use `store.Backend`. The current `store.Store` implementation uses one
-  atomically replaced JSON document per server with a `schema_version` guard. A missing
-  document initializes a new store. An existing zero-byte document stops startup to
-  protect enrollment and revocation history. Restore a verified backup before restarting.
-  Single process, single node. It holds devices, their issued identities, the spent-token
-  ledger, reported items and derived findings. Every other package depends on
-  `internal/store`'s interface, not on its format, so a shared-database implementation can
-  replace it.
+- Server handlers use `store.Backend`. Two implementations exist. `store.Store` is the
+  single-node JSON document: one atomically replaced document per server with a
+  `schema_version` guard (currently 5). A missing document initializes a new store. An
+  existing zero-byte document stops startup to protect enrollment and revocation history.
+  Restore a verified backup before restarting. `store.Postgres` is the shared database:
+  devices, enrollment tokens, policy, jobs, releases and rollouts are rows in their own
+  tables, and each decision commits in one transaction with row locks (and advisory locks
+  where a channel or token must serialize). Agent-reported payloads (inventory, patch state,
+  findings, logs, seen-item ledger) stay JSONB inside the device row, where they are always
+  written and read as a unit; indexed columns (channel, group, agent version, last seen)
+  are copied out on each write for fleet and rollout queries. The database has its own
+  `schema_migrations` ledger: opening the store applies pending migrations under an
+  advisory lock, each migration commits with its ledger row, and a database newer than
+  the build is refused. Both implementations call the same rules for sync merging, device
+  summaries, vulnerability lifecycle and rollout gating, so they cannot disagree. With
+  `-database-url` (or `CSCANNER_DATABASE_URL`) the fleet state lives in PostgreSQL while
+  the data directory still holds the CA, policy signing key, audit trail, TLS material and
+  vulnerability intelligence file.
 - Not implemented: per-object authorization beyond the `admin`/`viewer` roles, job
-  expiry/cancellation,
+  expiry/cancellation, PostgreSQL storage for the vulnerability intelligence file or the
+  audit trail,
   catalogue import tooling (§6.1.1 leaves import to the operator for now), and the agent's
   diagnostics/health surface. A non-loopback bind requires both enrollment and operator
   accounts, because otherwise either the agent API or the fleet view would be open;

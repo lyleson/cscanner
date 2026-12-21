@@ -25,6 +25,7 @@ type Backend interface {
 	ApplyVulnAssessment(deviceID string, in VulnAssessmentInput, at time.Time) error
 	TriageVulnFinding(deviceID, identifier, action, actor, note string, at time.Time) (Finding, error)
 	Policy() (PolicyDoc, bool)
+	PublishPolicy(p PolicyDoc, at time.Time) error
 	CreateJob(j Job) (Job, error)
 	DueJobs(deviceID string, now time.Time) []v1.Job
 	DecideRelease(r Release, at time.Time) (Release, error)

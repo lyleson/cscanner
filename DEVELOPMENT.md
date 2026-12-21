@@ -609,6 +609,30 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 26 | Operator CLI `audit` command: the API's filters and retention facts in a terminal table | done |
 | 27 | CI hardening: `-race` tests, a `govulncheck` scan and a Windows build-and-test job on the patched toolchain the release build uses, plus a job that builds and tests with `go.mod`'s minimum toolchain | done |
 | 28 | Vulnerability intelligence: NVD, CISA KEV, EPSS and vendor feeds; local store; incremental/scheduled refresh; CVE correlation; CVSS/KEV/EPSS enrichment; finding lifecycle; feed health; console integration | done (tests and live public endpoints verified, see below) |
+| 29 | Shared PostgreSQL store: `store.Postgres` behind the existing `store.Backend`, schema migrations with a version ledger and newer-schema refusal, `-database-url` and `-migrate`; JSON store stays the single-node default | done (PostgreSQL contract tests run in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
+
+Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
+contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
+rollouts in separate tables; agent-reported payloads stay JSONB in the device row and the
+indexed columns (channel, group, agent version, last seen) are copied out on each write.
+Each decision commits in one transaction with row locks, and enrollment tokens, policy
+publication and per-channel rollout creation use advisory locks so concurrent servers
+cannot double-spend or double-plan. The database carries a `schema_migrations` ledger:
+`OpenPostgres` applies pending migrations under an advisory lock, commits each migration
+with its ledger row, and refuses a database newer than the build, the same rule the JSON
+document's `schema_version` follows. `cscanner-server -database-url` (or
+`CSCANNER_DATABASE_URL`) selects PostgreSQL and `-migrate` applies migrations and exits;
+`-backup` and `-restore` are refused with a database because the fleet state is then in
+PostgreSQL and is backed up with `pg_dump`. The Agent CA, policy signing key, audit trail,
+TLS material and vulnerability intelligence file still live in `-data-dir`. Both backends
+call shared helpers for sync merging (`applyBatch`), device summaries
+(`summarizeDevice`), totals (`computeTotals`), vulnerability lifecycle and rollout gating
+(`computeProgress`, `validateTargetsAgainst`, `allowsInstallWithProgress`), so their rules
+cannot drift apart. `/readyz` probes the database through `Writable` and names the store
+instead of calling it in-memory. The CI `PostgreSQL store` job runs the contract tests
+against a `postgres:16-alpine` service container; they skip when
+`CSCANNER_TEST_DATABASE_URL` is unset. `go build ./...`, `go vet ./...` and
+`go test ./...` pass on the development host with those PostgreSQL tests skipped.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

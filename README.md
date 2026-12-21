@@ -238,6 +238,14 @@ Implemented today:
   packages install and enable the service without starting it, because an endpoint is
   unconfigured and unenrolled until the operator says otherwise.
 
+- Shared store: with `-database-url` (or `CSCANNER_DATABASE_URL`) the server keeps devices,
+  enrollment tokens, policy, jobs, releases and rollouts in PostgreSQL through the same
+  `store.Backend` contract the JSON document uses. Schema migrations apply automatically on
+  open (or with `-migrate`), each decision commits in one transaction, and a database newer
+  than the build is refused. Without `-database-url` the single-node JSON document in
+  `-data-dir` remains the default, so existing installations upgrade without a database.
+  The Agent CA, policy signing key, audit trail, TLS material and vulnerability
+  intelligence file still live in `-data-dir`.
 - Backup and restore: `cscanner-server -backup <archive>` archives the whole data directory —
   the state document, the agent CA, the policy signing key and the TLS material — and
   `-restore` puts it back into an absent or empty directory, refusing links, entries that

@@ -44,7 +44,9 @@ func main() {
 func run() error {
 	var (
 		addr        = flag.String("addr", "127.0.0.1:8443", "listen address")
-		dataDir     = flag.String("data-dir", "cscanner-data", "directory holding the persistent state document")
+		dataDir     = flag.String("data-dir", "cscanner-data", "directory holding the persistent state document and the server's local files (CA, policy key, audit, TLS)")
+		databaseURL = flag.String("database-url", os.Getenv("CSCANNER_DATABASE_URL"), "PostgreSQL connection string; empty keeps the single-node JSON document in -data-dir")
+		migrateOnly = flag.Bool("migrate", false, "apply pending PostgreSQL schema migrations, print the schema version and exit (requires -database-url)")
 		catPath     = flag.String("catalogue", "", "path to the patch catalogue JSON (ARCHITECTURE.md §6.1); examples/catalogue.json shows the format and empty means devices report a catalogue_gap")
 		policyPath  = flag.String("policy", "", "path to a policy document JSON (AGENT_SPEC.md §8); it is signed and served, and its revision must increase on every change")
 		enrollFile  = flag.String("enroll-token-file", "", "path to a JSON file of single-use enrollment tokens; enables enrollment, mutual TLS and signed requests, and requires -users-file")
@@ -96,6 +98,23 @@ func run() error {
 		return addOperatorAccount(*usersFile, *addOperator, accounts.Role(*role))
 	}
 
+	if *migrateOnly {
+		if *databaseURL == "" {
+			return errors.New("-migrate needs -database-url (or CSCANNER_DATABASE_URL): the JSON document store migrates itself on open")
+		}
+		pg, err := store.OpenPostgres(*databaseURL)
+		if err != nil {
+			return fmt.Errorf("migrating the PostgreSQL store: %w", err)
+		}
+		defer pg.Close()
+		applied, err := pg.SchemaVersionIn()
+		if err != nil {
+			return fmt.Errorf("reading the database schema version: %w", err)
+		}
+		log.Info("database schema up to date", "schema_version", applied, "build_supports", pg.SchemaVersion())
+		return nil
+	}
+
 	// Backup and restore are maintenance commands: they act on the data
 	// directory and exit. Restore refuses a populated directory rather than
 	// writing underneath a running server, so an operator stops the service and
@@ -103,6 +122,8 @@ func run() error {
 	switch {
 	case *backupPath != "" && *restorePath != "":
 		return errors.New("-backup and -restore cannot be combined")
+	case *databaseURL != "" && (*backupPath != "" || *restorePath != ""):
+		return errors.New("-backup and -restore act on the local data directory only; with -database-url the fleet state is in PostgreSQL, so back it up with pg_dump and restore it with pg_restore or psql")
 	case *backupPath != "":
 		if _, err := os.Stat(dir); err != nil {
 			return fmt.Errorf("backing up %s: %w", dir, err)
@@ -157,9 +178,23 @@ func run() error {
 		}
 	}
 
-	data, err := store.Open(dir)
-	if err != nil {
-		return fmt.Errorf("opening store: %w", err)
+	var data store.Backend
+	storeKind := "json document"
+	if *databaseURL != "" {
+		pg, err := store.OpenPostgres(*databaseURL)
+		if err != nil {
+			return fmt.Errorf("opening PostgreSQL store: %w", err)
+		}
+		defer pg.Close()
+		data = pg
+		storeKind = "postgresql"
+		log.Info("using the PostgreSQL store", "schema_version", pg.SchemaVersion())
+	} else {
+		st, err := store.Open(dir)
+		if err != nil {
+			return fmt.Errorf("opening store: %w", err)
+		}
+		data = st
 	}
 
 	// The audit trail lives in the data directory, so -backup archives it with
@@ -307,6 +342,7 @@ func run() error {
 	log.Info("cscanner-server starting",
 		"addr", *addr,
 		"data_dir", dir,
+		"store", storeKind,
 		"version", buildinfo.Version,
 		"protocols", protocol.Supported(),
 		"catalogue_version", catalogue.Version,

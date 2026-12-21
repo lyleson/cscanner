@@ -451,9 +451,20 @@ func (s *Store) Progress(r Rollout, now time.Time) RolloutStatus {
 // showing an operator the same wave cannot disagree. Waves are counted in order
 // because a wave that promotes on health is decided by the wave before it.
 func (s *Store) progressLocked(r Rollout, now time.Time) RolloutStatus {
-	out := RolloutStatus{Waves: make([]WaveProgress, len(r.Waves))}
 	pointer, ok := s.state.Releases[r.Channel]
-	out.Superseded = !ok || pointer.State != ReleaseApproved ||
+	devices := make([]*Device, 0, len(s.state.Devices))
+	for _, d := range s.state.Devices {
+		devices = append(devices, d)
+	}
+	return computeProgress(r, devices, pointer, ok, now)
+}
+
+// computeProgress counts a rollout's waves against the given devices and the
+// channel's release pointer. Both store implementations use it, so the JSON
+// document and PostgreSQL cannot disagree about a wave's state.
+func computeProgress(r Rollout, devices []*Device, pointer Release, hasPointer bool, now time.Time) RolloutStatus {
+	out := RolloutStatus{Waves: make([]WaveProgress, len(r.Waves))}
+	out.Superseded = !hasPointer || pointer.State != ReleaseApproved ||
 		pointer.Version != r.Version || !strings.EqualFold(pointer.SHA256, r.SHA256)
 	for i, w := range r.Waves {
 		closes := w.closes(r.StartsAt)
@@ -471,7 +482,7 @@ func (s *Store) progressLocked(r Rollout, now time.Time) RolloutStatus {
 	}
 
 	buckets := make([][]*Device, len(r.Waves))
-	for _, d := range s.state.Devices {
+	for _, d := range devices {
 		if deviceChannel(d) != r.Channel {
 			continue
 		}
@@ -523,9 +534,27 @@ func (s *Store) progressLocked(r Rollout, now time.Time) RolloutStatus {
 // not have. A plan is made against a fleet an operator can see, so a name that
 // matches nothing there is a mistake the store answers with an error.
 func (s *Store) validateTargets(r Rollout) error {
+	devices := make([]*Device, 0, len(s.state.Devices))
+	for _, d := range s.state.Devices {
+		devices = append(devices, d)
+	}
+	return validateTargetsAgainst(r, devices)
+}
+
+// validateTargetsAgainst is validateTargets over a fleet the caller loaded.
+func validateTargetsAgainst(r Rollout, devices []*Device) error {
+	byID := make(map[string]*Device, len(devices))
+	groupOnChannel := map[string]bool{}
+	for _, d := range devices {
+		byID[d.UUID] = d
+		if d.Group != "" {
+			key := d.Group + "\x00" + deviceChannel(d)
+			groupOnChannel[key] = true
+		}
+	}
 	for i, w := range r.Waves {
 		for _, id := range w.Devices {
-			d, ok := s.state.Devices[id]
+			d, ok := byID[id]
 			if !ok {
 				return fmt.Errorf("%w: %s", ErrUnknownDevice, id)
 			}
@@ -534,7 +563,7 @@ func (s *Store) validateTargets(r Rollout) error {
 			}
 		}
 		for _, g := range w.Groups {
-			if !s.groupOnChannel(g, r.Channel) {
+			if !groupOnChannel[g+"\x00"+r.Channel] {
 				return fmt.Errorf("%w: wave %d names group %s, which no device on %s is in",
 					ErrRolloutTarget, i+1, g, r.Channel)
 			}
@@ -543,21 +572,16 @@ func (s *Store) validateTargets(r Rollout) error {
 	return nil
 }
 
-// groupOnChannel reports whether any device on the channel is in the group.
-func (s *Store) groupOnChannel(group, channel string) bool {
-	for _, d := range s.state.Devices {
-		if d.Group == group && deviceChannel(d) == channel {
-			return true
-		}
-	}
-	return false
-}
-
 // allowsInstall reports whether a live rollout lets one device install now. It
 // reads the same progress the API shows, so a wave held back by the one before
 // it withholds the release here as well. A device outside every wave is
 // untouched, so the pointer applies to it as it would without the plan.
 func (s *Store) allowsInstall(r Rollout, deviceID, group string, now time.Time) bool {
+	return allowsInstallWithProgress(r, s.progressLocked(r, now), deviceID, group)
+}
+
+// allowsInstallWithProgress is allowsInstall over progress the caller computed.
+func allowsInstallWithProgress(r Rollout, progress RolloutStatus, deviceID, group string) bool {
 	switch r.State {
 	case RolloutCancelled:
 		return true
@@ -568,7 +592,6 @@ func (s *Store) allowsInstall(r Rollout, deviceID, group string, now time.Time) 
 	if i < 0 {
 		return true
 	}
-	progress := s.progressLocked(r, now)
 	return i < len(progress.Waves) && progress.Waves[i].Started
 }
 

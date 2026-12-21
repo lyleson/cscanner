@@ -14,6 +14,26 @@ exists for `0.1.0-alpha.1`.
 
 ## Unreleased
 
+### Shared PostgreSQL store (after 0.2.0-alpha.1)
+
+- Added `store.Postgres`, a shared PostgreSQL implementation of the existing `store.Backend`
+  contract. Devices, enrollment tokens, policy, jobs, releases and rollouts are rows in
+  their own tables; agent-reported payloads stay JSONB in the device row. Each decision
+  commits in one transaction with row locks and advisory locks where a channel, policy or
+  token must serialize. Schema migrations apply automatically on open under an advisory
+  lock, each migration records itself in `schema_migrations`, and a newer database schema
+  is refused rather than half-understood.
+- `cscanner-server -database-url` (or `CSCANNER_DATABASE_URL`) selects PostgreSQL; the
+  single-node JSON document in `-data-dir` remains the default. `-migrate` applies pending
+  migrations and exits. `-backup` and `-restore` are refused with a database; back up the
+  database with `pg_dump`. The Agent CA, policy signing key, audit trail, TLS material and
+  vulnerability intelligence file still live in `-data-dir`.
+- `/readyz` probes the database and names the store. Both backends share the sync-merge,
+  device-summary, totals, vulnerability lifecycle and rollout-gating helpers. The CI
+  workflow runs the PostgreSQL contract tests in a `postgres:16-alpine` service container.
+- Added `github.com/jackc/pgx/v5` v5.7.4 (the newest release that keeps `go 1.22` as the
+  module minimum).
+
 ### Laboratory release 0.2.0-alpha.1 (published as GitHub prerelease, 2026-12-21)
 
 - Includes server-side vulnerability intelligence and server state schema 5; agents keep

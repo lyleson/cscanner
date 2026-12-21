@@ -95,6 +95,42 @@ jobs:
       # that builds the release, and the minimum toolchain's own standard library
       # has advisories this code cannot fix without leaving the minimum.
 
+  postgres:
+    name: PostgreSQL store
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: cscanner
+          POSTGRES_PASSWORD: cscanner
+          POSTGRES_DB: cscanner
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cscanner -d cscanner"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      # Runs the shared store contract tests against a real PostgreSQL service.
+      # Without CSCANNER_TEST_DATABASE_URL those tests skip, so this job is the
+      # check that the SQL, locks and migrations actually run.
+      - name: Test the PostgreSQL store
+        env:
+          CSCANNER_TEST_DATABASE_URL: postgres://cscanner:cscanner@localhost:5432/cscanner?sslmode=disable
+        run: go test -v ./internal/store/ -run 'TestPostgres|TestDatabaseMigrations'
+      - name: Test the server and CLI against the module
+        env:
+          CSCANNER_TEST_DATABASE_URL: postgres://cscanner:cscanner@localhost:5432/cscanner?sslmode=disable
+        run: go test ./...
+
   release-build:
     name: Release build (not published)
     runs-on: ubuntu-latest

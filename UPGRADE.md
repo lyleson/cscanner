@@ -34,7 +34,11 @@ Compatibility rules referenced here are defined in [`COMPATIBILITY.md`](COMPATIB
    that reads only an older schema is not supported.
 4. **Stop** the service, replace the binary and start it again against the same `-data-dir`.
    There is no separate migrate step: opening the data directory accepts the supported schema
-   version and refuses a newer one.
+   version and refuses a newer one. With PostgreSQL (`-database-url`), back up the database
+   with `pg_dump` in step 2; opening the store applies pending schema migrations under an
+   advisory lock, `cscanner-server -database-url … -migrate` applies them and exits, and a
+   database newer than the build is refused. Database migrations are forward-only: roll
+   back by restoring the `pg_dump` archive.
 5. **Verify**: `/healthz`, console login, audit log, one agent sync per platform, and that
    no device shows `incompatible_agent`.
 6. **Monitor** ingestion errors and queue depth for the first hour.

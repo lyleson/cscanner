@@ -4,12 +4,16 @@ Deployment guide for a self-hosted CScanner installation. Commands are normative
 corresponding binaries exist; the requirements here are permanent.
 
 > **Status of this guide.** It describes the target deployment. The current build takes
-> flags only and keeps its state in `--data-dir` (`state.json`, single node). The patch
-> catalogue is a JSON file passed with `--catalogue` (entities in
-> [`ARCHITECTURE.md`](ARCHITECTURE.md) §6.1); without one, devices report `catalogue_gap`.
-> PostgreSQL, `migrate`, `bootstrap-admin` and the TOML configuration file described below are
-> **not implemented yet**, so §1–§2 cannot be followed literally and the process is
-> configured with flags. TLS, agent authentication and operator authentication **are**
+> flags only. It keeps its fleet state either in `-data-dir` (`state.json`, single node) or
+> in PostgreSQL when `-database-url` (or `CSCANNER_DATABASE_URL`) is set; PostgreSQL is the
+> shared store and the default target. Schema migrations apply automatically on open and
+> `cscanner-server -database-url … -migrate` applies them and exits. The patch catalogue is
+> a JSON file passed with `-catalogue` (entities in [`ARCHITECTURE.md`](ARCHITECTURE.md)
+> §6.1); without one, devices report `catalogue_gap`. The `bootstrap-admin` command and the
+> TOML configuration file described below are **not implemented yet**, so §1–§2 cannot be
+> followed literally and the process is configured with flags; the Agent CA, policy signing
+> key, audit trail, TLS material and vulnerability intelligence file still live in
+> `-data-dir`. TLS, agent authentication and operator authentication **are**
 > implemented: with `-enroll-token-file` and `-users-file` the server serves TLS,
 > requires the issued client certificate on every sync, verifies a signed request envelope and
 > closes the console behind per-user operator accounts. Pass `-tls-cert` and `-tls-key`; otherwise a
@@ -25,7 +29,7 @@ corresponding binaries exist; the requirements here are permanent.
 | Component | Requirement |
 | --- | --- |
 | Server host | Linux x64/arm64 (container supported), 2 vCPU, 4 GiB RAM, 20 GiB disk minimum |
-| Database | None today: `-data-dir` holds one atomically replaced JSON document (PostgreSQL is the design target for scale, not implemented; see the status note above) |
+| Database | PostgreSQL 15+ with `-database-url` (shared store, schema migrations applied on open) or, for a single-node development install, no database: `-data-dir` holds one atomically replaced JSON document |
 | Network | Agents reach the server on one HTTPS port only; agents never accept inbound |
 | TLS | X.509 server certificate from an operator CA or a public CA; private key never in git |
 | Reverse proxy | Optional but recommended (TLS termination, rate limiting, request size limits) |
@@ -361,7 +365,14 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
 
 ## 6. Backup and restore
 
-Back up the **whole data directory** as one unit: `state.json`, the agent CA, the policy
+When the server uses PostgreSQL (`-database-url`), the fleet state is in the database:
+back it up with `pg_dump` and restore it with `pg_restore` or `psql`. `-backup` and
+`-restore` act on the local data directory only and are refused while `-database-url` is
+set, because an archive of the CA and keys without the database would be a backup that
+loses the fleet. Also copy the data directory (Agent CA, policy signing key, TLS material,
+audit trail, vulnerability intelligence file) as its own backup.
+
+For the JSON document store, back up the **whole data directory** as one unit: `state.json`, the agent CA, the policy
 signing key, the TLS material and `audit/audit.jsonl`. The CA is what enrolled agents authenticate against and the
 policy key is what they verify documents with, so a backup of the document alone is not a
 restore path: agents would have to enroll again and policy signatures would change

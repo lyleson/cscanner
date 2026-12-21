@@ -80,6 +80,24 @@ func (s *Store) ApplyVulnAssessment(deviceID string, in VulnAssessmentInput, at 
 			return err
 		}
 	}
+	applyVulnAssessmentToDevice(dev, in, at)
+
+	if s.dir == "" {
+		return nil
+	}
+	if err := s.persist(); err != nil {
+		if previous != nil {
+			s.state.Devices[deviceID] = previous
+		}
+		return err
+	}
+	return nil
+}
+
+// applyVulnAssessmentToDevice records an assessment on one device record. Both
+// store implementations use it, so the JSON document and PostgreSQL keep the
+// same lifecycle rules.
+func applyVulnAssessmentToDevice(dev *Device, in VulnAssessmentInput, at time.Time) {
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
@@ -115,17 +133,6 @@ func (s *Store) ApplyVulnAssessment(deviceID string, in VulnAssessmentInput, at 
 		}
 	}
 	dev.Vuln = &meta
-
-	if s.dir == "" {
-		return nil
-	}
-	if err := s.persist(); err != nil {
-		if previous != nil {
-			s.state.Devices[deviceID] = previous
-		}
-		return err
-	}
-	return nil
 }
 
 func reconcileVulnFindings(existing []Finding, detected []VulnFindingInput, at time.Time) []Finding {
@@ -218,6 +225,24 @@ func (s *Store) TriageVulnFinding(deviceID, identifier, action, actor, note stri
 	if !ok {
 		return Finding{}, fmt.Errorf("%w: %s", ErrUnknownDevice, deviceID)
 	}
+	f, previous, idx, err := triageOnDevice(dev, identifier, action, actor, note, at)
+	if err != nil {
+		return Finding{}, err
+	}
+	if s.dir == "" {
+		return f, nil
+	}
+	if err := s.persist(); err != nil {
+		dev.VulnFindings[idx] = previous
+		return Finding{}, err
+	}
+	return f, nil
+}
+
+// triageOnDevice applies one operator triage action to a device record and
+// returns the updated finding, its previous value and its index in
+// dev.VulnFindings, so a failed write can put the previous value back.
+func triageOnDevice(dev *Device, identifier, action, actor, note string, at time.Time) (Finding, Finding, int, error) {
 	id := strings.ToUpper(strings.TrimSpace(identifier))
 	idx := -1
 	for i := range dev.VulnFindings {
@@ -227,7 +252,7 @@ func (s *Store) TriageVulnFinding(deviceID, identifier, action, actor, note stri
 		}
 	}
 	if idx < 0 {
-		return Finding{}, fmt.Errorf("%w: %s on %s", ErrUnknownFinding, id, deviceID)
+		return Finding{}, Finding{}, -1, fmt.Errorf("%w: %s on %s", ErrUnknownFinding, id, dev.UUID)
 	}
 	if at.IsZero() {
 		at = time.Now().UTC()
@@ -242,7 +267,7 @@ func (s *Store) TriageVulnFinding(deviceID, identifier, action, actor, note stri
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "acknowledge":
 		if f.State == v1.FindingResolved {
-			return Finding{}, fmt.Errorf("%w: a resolved finding is reopened, not acknowledged", ErrInvalidTriage)
+			return Finding{}, Finding{}, -1, fmt.Errorf("%w: a resolved finding is reopened, not acknowledged", ErrInvalidTriage)
 		}
 		f.State = v1.FindingOpen
 		f.Acknowledged = true
@@ -274,15 +299,8 @@ func (s *Store) TriageVulnFinding(deviceID, identifier, action, actor, note stri
 			f.Note = note
 		}
 	default:
-		return Finding{}, fmt.Errorf("%w: action %q (want acknowledge, exception or reopen)", ErrInvalidTriage, action)
+		return Finding{}, Finding{}, -1, fmt.Errorf("%w: action %q (want acknowledge, exception or reopen)", ErrInvalidTriage, action)
 	}
 	dev.VulnFindings[idx] = f
-	if s.dir == "" {
-		return f, nil
-	}
-	if err := s.persist(); err != nil {
-		dev.VulnFindings[idx] = previous
-		return Finding{}, err
-	}
-	return f, nil
+	return f, previous, idx, nil
 }

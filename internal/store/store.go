@@ -446,7 +446,17 @@ func (s *Store) ApprovedRelease(channel, deviceID string, now time.Time) (Releas
 // channel currently offers. A halted plan is still live: a halt is how an
 // operator withholds the release from the whole channel.
 func (s *Store) liveRollout(channel string, rel Release) (Rollout, bool) {
+	rollouts := make([]Rollout, 0, len(s.state.Rollouts))
 	for _, roll := range s.state.Rollouts {
+		rollouts = append(rollouts, roll)
+	}
+	return liveRolloutIn(rollouts, channel, rel)
+}
+
+// liveRolloutIn is liveRollout over rollouts the caller loaded, shared by both
+// store implementations.
+func liveRolloutIn(rollouts []Rollout, channel string, rel Release) (Rollout, bool) {
+	for _, roll := range rollouts {
 		if roll.Channel != channel || roll.State == RolloutCancelled {
 			continue
 		}
@@ -642,8 +652,63 @@ func (s *Store) Apply(req *v1.SyncRequest, received time.Time, assess Assessor) 
 			}
 		}
 	}
+	previousJobs := map[string]*Job{}
 
 	dev := s.device(uuid)
+	accepted, rejected, err := applyBatch(dev, req, received, assess,
+		func(id string) (*Job, error) {
+			job, ok := s.state.Jobs[id]
+			if !ok {
+				return nil, nil
+			}
+			copied := *job
+			return &copied, nil
+		},
+		func(job *Job) {
+			if _, saved := previousJobs[job.ID]; !saved {
+				previousJobs[job.ID] = s.state.Jobs[job.ID]
+			}
+			stored := *job
+			s.state.Jobs[job.ID] = &stored
+		},
+	)
+	if err != nil {
+		if s.dir != "" {
+			if previous != nil {
+				s.state.Devices[uuid] = previous
+			} else {
+				delete(s.state.Devices, uuid)
+			}
+		}
+		return nil, nil, err
+	}
+
+	if s.dir == "" {
+		return accepted, rejected, nil
+	}
+	if err := s.persist(); err != nil {
+		if previous != nil {
+			s.state.Devices[uuid] = previous
+		} else {
+			delete(s.state.Devices, uuid)
+		}
+		for id, old := range previousJobs {
+			if old == nil {
+				delete(s.state.Jobs, id)
+			} else {
+				s.state.Jobs[id] = old
+			}
+		}
+		return nil, nil, err
+	}
+	return accepted, rejected, nil
+}
+
+// applyBatch merges one validated sync batch into dev. getJob reads the job a
+// result names and putJob records a completed job; both store implementations
+// use this function so their rules cannot drift apart.
+func applyBatch(dev *Device, req *v1.SyncRequest, received time.Time, assess Assessor, getJob func(id string) (*Job, error), putJob func(*Job)) ([]string, []v1.RejectedItem, error) {
+	uuid := req.Agent.UUID
 	dev.Platform = req.Agent.Platform
 	dev.Arch = req.Agent.Arch
 	dev.AgentVersion = req.Agent.Version
@@ -714,7 +779,10 @@ func (s *Store) Apply(req *v1.SyncRequest, received time.Time, assess Assessor) 
 			accepted = append(accepted, res.ItemID)
 			continue
 		}
-		job := s.state.Jobs[res.JobID]
+		job, err := getJob(res.JobID)
+		if err != nil {
+			return nil, nil, err
+		}
 		switch {
 		case job == nil || job.DeviceID != uuid:
 			rejected = append(rejected, v1.RejectedItem{
@@ -740,6 +808,7 @@ func (s *Store) Apply(req *v1.SyncRequest, received time.Time, assess Assessor) 
 		}
 		dev.Seen[res.ItemID] = received
 		accepted = append(accepted, res.ItemID)
+		putJob(job)
 	}
 
 	for i := range req.Logs {
@@ -758,18 +827,6 @@ func (s *Store) Apply(req *v1.SyncRequest, received time.Time, assess Assessor) 
 		if findings, ok := assess(dev.Patch); ok {
 			dev.replaceAssessment(findings)
 		}
-	}
-
-	if s.dir == "" {
-		return accepted, rejected, nil
-	}
-	if err := s.persist(); err != nil {
-		if previous != nil {
-			s.state.Devices[uuid] = previous
-		} else {
-			delete(s.state.Devices, uuid)
-		}
-		return nil, nil, err
 	}
 	return accepted, rejected, nil
 }
@@ -1144,93 +1201,13 @@ func (s *Store) Devices() []DeviceSummary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	jobs := make(map[string][]*Job, len(s.state.Devices))
+	for _, job := range s.state.Jobs {
+		jobs[job.DeviceID] = append(jobs[job.DeviceID], job)
+	}
 	out := make([]DeviceSummary, 0, len(s.state.Devices))
 	for _, d := range s.state.Devices {
-		findings := make([]Finding, 0, len(d.Findings)+len(d.Assessment)+len(d.VulnFindings))
-		findings = append(findings, d.Findings...)
-		findings = append(findings, d.Assessment...)
-		findings = append(findings, d.VulnFindings...)
-		sum := DeviceSummary{
-			UUID:            d.UUID,
-			Platform:        d.Platform,
-			Arch:            d.Arch,
-			AgentVersion:    d.AgentVersion,
-			Channel:         d.Channel,
-			ProtocolVersion: d.ProtocolVersion,
-			PolicyRevision:  d.PolicyRevision,
-			FirstSeen:       d.FirstSeen,
-			LastSeen:        d.LastSeen,
-			Syncs:           d.Syncs,
-			Findings:        findings,
-			OpenFindings:    d.openFindings(),
-		}
-		if inv := d.Inventory; inv != nil {
-			sum.OS = inv.OS
-			sum.SoftwareCount = len(inv.Software)
-			at := inv.CollectedAt
-			sum.InventoryAt = &at
-			copyInv := *inv
-			copyInv.Software = append([]v1.SoftwareItem(nil), inv.Software...)
-			sum.Inventory = &copyInv
-		}
-		if d.Vuln != nil {
-			v := *d.Vuln
-			v.Reasons = append([]string(nil), d.Vuln.Reasons...)
-			sum.Vuln = &v
-		}
-		if d.Queue != nil {
-			queue := *d.Queue
-			sum.Queue = &queue
-		}
-		for _, job := range s.state.Jobs {
-			if job.DeviceID != d.UUID {
-				continue
-			}
-			view := JobView{
-				ID: job.ID, Kind: job.Kind, Profile: job.Profile, State: job.State,
-				NotBefore: job.NotBefore, NotAfter: job.NotAfter, Deadline: job.Deadline,
-				CreatedAt: job.CreatedAt, CompletedAt: job.CompletedAt,
-			}
-			if job.Result != nil {
-				view.ResultState = job.Result.State
-				view.ResultCode = job.Result.Code
-				view.ResultText = job.Result.Message
-			}
-			sum.Jobs = append(sum.Jobs, view)
-		}
-		sort.Slice(sum.Jobs, func(i, j int) bool {
-			if sum.Jobs[i].CreatedAt.Equal(sum.Jobs[j].CreatedAt) {
-				return sum.Jobs[i].ID < sum.Jobs[j].ID
-			}
-			return sum.Jobs[i].CreatedAt.Before(sum.Jobs[j].CreatedAt)
-		})
-		if ident := d.Identity; ident != nil {
-			view := &IdentityView{
-				Serial:        ident.Serial,
-				IssuedAt:      ident.IssuedAt,
-				ExpiresAt:     ident.ExpiresAt,
-				Epoch:         ident.Epoch,
-				Revoked:       ident.Revoked(),
-				RevokedReason: ident.RevokedReason,
-			}
-			view.RevokedAt = ident.RevokedAt
-			sum.Identity = view
-		}
-		if p := d.Patch; p != nil {
-			reported := *p
-			sum.Reported = &reported
-			sum.Patch = &PatchSummary{
-				Kind:               p.Kind,
-				CollectedAt:        p.CollectedAt,
-				Installed:          len(p.Installed),
-				InstalledTruncated: p.InstalledTruncated,
-				Missing:            len(p.Missing),
-				PendingReboot:      p.PendingReboot,
-				Complete:           p.Complete,
-				IncompleteReasons:  p.IncompleteReasons,
-			}
-		}
-		out = append(out, sum)
+		out = append(out, summarizeDevice(d, jobs[d.UUID]))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].LastSeen.Equal(out[j].LastSeen) {
@@ -1239,6 +1216,96 @@ func (s *Store) Devices() []DeviceSummary {
 		return out[i].LastSeen.After(out[j].LastSeen)
 	})
 	return out
+}
+
+// summarizeDevice builds the read model for one device from its record and its
+// jobs. Both store implementations use it, so their API answers are the same.
+func summarizeDevice(d *Device, jobs []*Job) DeviceSummary {
+	findings := make([]Finding, 0, len(d.Findings)+len(d.Assessment)+len(d.VulnFindings))
+	findings = append(findings, d.Findings...)
+	findings = append(findings, d.Assessment...)
+	findings = append(findings, d.VulnFindings...)
+	sum := DeviceSummary{
+		UUID:            d.UUID,
+		Platform:        d.Platform,
+		Arch:            d.Arch,
+		AgentVersion:    d.AgentVersion,
+		Channel:         d.Channel,
+		ProtocolVersion: d.ProtocolVersion,
+		PolicyRevision:  d.PolicyRevision,
+		FirstSeen:       d.FirstSeen,
+		LastSeen:        d.LastSeen,
+		Syncs:           d.Syncs,
+		Findings:        findings,
+		OpenFindings:    d.openFindings(),
+	}
+	if inv := d.Inventory; inv != nil {
+		sum.OS = inv.OS
+		sum.SoftwareCount = len(inv.Software)
+		at := inv.CollectedAt
+		sum.InventoryAt = &at
+		copyInv := *inv
+		copyInv.Software = append([]v1.SoftwareItem(nil), inv.Software...)
+		sum.Inventory = &copyInv
+	}
+	if d.Vuln != nil {
+		v := *d.Vuln
+		v.Reasons = append([]string(nil), d.Vuln.Reasons...)
+		sum.Vuln = &v
+	}
+	if d.Queue != nil {
+		queue := *d.Queue
+		sum.Queue = &queue
+	}
+	for _, job := range jobs {
+		if job.DeviceID != d.UUID {
+			continue
+		}
+		view := JobView{
+			ID: job.ID, Kind: job.Kind, Profile: job.Profile, State: job.State,
+			NotBefore: job.NotBefore, NotAfter: job.NotAfter, Deadline: job.Deadline,
+			CreatedAt: job.CreatedAt, CompletedAt: job.CompletedAt,
+		}
+		if job.Result != nil {
+			view.ResultState = job.Result.State
+			view.ResultCode = job.Result.Code
+			view.ResultText = job.Result.Message
+		}
+		sum.Jobs = append(sum.Jobs, view)
+	}
+	sort.Slice(sum.Jobs, func(i, j int) bool {
+		if sum.Jobs[i].CreatedAt.Equal(sum.Jobs[j].CreatedAt) {
+			return sum.Jobs[i].ID < sum.Jobs[j].ID
+		}
+		return sum.Jobs[i].CreatedAt.Before(sum.Jobs[j].CreatedAt)
+	})
+	if ident := d.Identity; ident != nil {
+		view := &IdentityView{
+			Serial:        ident.Serial,
+			IssuedAt:      ident.IssuedAt,
+			ExpiresAt:     ident.ExpiresAt,
+			Epoch:         ident.Epoch,
+			Revoked:       ident.Revoked(),
+			RevokedReason: ident.RevokedReason,
+		}
+		view.RevokedAt = ident.RevokedAt
+		sum.Identity = view
+	}
+	if p := d.Patch; p != nil {
+		reported := *p
+		sum.Reported = &reported
+		sum.Patch = &PatchSummary{
+			Kind:               p.Kind,
+			CollectedAt:        p.CollectedAt,
+			Installed:          len(p.Installed),
+			InstalledTruncated: p.InstalledTruncated,
+			Missing:            len(p.Missing),
+			PendingReboot:      p.PendingReboot,
+			Complete:           p.Complete,
+			IncompleteReasons:  p.IncompleteReasons,
+		}
+	}
+	return sum
 }
 
 // Totals is the fleet-wide summary shown in the console header.
@@ -1256,8 +1323,17 @@ func (s *Store) Totals() Totals {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	var out Totals
+	devices := make([]*Device, 0, len(s.state.Devices))
 	for _, d := range s.state.Devices {
+		devices = append(devices, d)
+	}
+	return computeTotals(devices)
+}
+
+// computeTotals counts fleet-wide totals over the given device records.
+func computeTotals(devices []*Device) Totals {
+	var out Totals
+	for _, d := range devices {
 		out.Devices++
 		out.OpenFindings += d.openFindings()
 		if p := d.Patch; p != nil {
