@@ -136,6 +136,11 @@ func (s *ipcServer) handleConn(ctx context.Context, conn ipcConn) {
 	if err := conn.Authorized(); err != nil {
 		s.log.Warn("local diagnostics IPC caller refused",
 			"peer", conn.Peer(), "code", protocol.CodeUnauthorized, "error", err)
+		// Drain the request briefly before answering. Closing a socket with
+		// unread bytes can reset the connection before the client reads the
+		// structured refusal.
+		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+		_, _ = readIPCLine(conn, ipcMaxRequestBytes)
 		_ = writeIPCMessage(conn, IPCResponse{OK: false, Code: protocol.CodeUnauthorized, Error: "caller is not an authorized administrator"})
 		return
 	}

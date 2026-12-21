@@ -166,6 +166,27 @@ func TestIPCRefusesUnknownOperationAndBadJSON(t *testing.T) {
 	}
 }
 
+func TestIPCRefusesUnauthorizedCaller(t *testing.T) {
+	dir := diagFixtureState(t)
+	allowTestIPCForTests(t)
+	oldAuth := ipcTestPeerAuthorize
+	ipcTestPeerAuthorize = func() error { return errors.New("test refusal") }
+	t.Cleanup(func() { ipcTestPeerAuthorize = oldAuth })
+	path := testIPCPath(t)
+	srv, err := startIPCServer(context.Background(), path, Config{StateDir: dir, Channel: "stable", Collect: true}, nil)
+	if err != nil {
+		t.Fatalf("startIPCServer: %v", err)
+	}
+	t.Cleanup(srv.Close)
+	resp, err := QueryIPC(context.Background(), path, IPCRequest{Operation: "diagnostics"}, 5*time.Second)
+	if err != nil {
+		t.Fatalf("QueryIPC: %v", err)
+	}
+	if resp.OK || resp.Diagnostics != nil || resp.Code != "unauthorized" {
+		t.Fatalf("refused response = %+v, want unauthorized without diagnostics", resp)
+	}
+}
+
 func TestAgentRunServesLocalDiagnosticsIPC(t *testing.T) {
 	dir := diagFixtureState(t)
 	allowTestIPCForTests(t)
