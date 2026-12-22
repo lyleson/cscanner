@@ -187,9 +187,11 @@ the new key so the previous key can no longer sign requests, and refuses a revok
 The agent persists a `revoked` marker when the server reports `device_revoked` and stops
 contacting the server across restarts. An enrollment token may name a group, and the device
 it enrolls starts in that group, which a rollout wave can target by name; the group is the
-server's record and the agent cannot choose it. Not implemented from this table: the
-approval/review queue, and CRL/OCSP distribution of revoked certificates (revocation is
-enforced by the server from the stored identity on every request).
+server's record and the agent cannot choose it. The Agent CA publishes a signed X.509 CRL at `GET /api/v1/pki/crl` with the serials and
+times of revoked device certificates (valid seven days, no device ids or tokens, public by
+design); server-side revocation from the stored identity on every request remains the
+primary enforcement. Not implemented from this table: the approval/review queue, and OCSP
+(the CRL is the distribution mechanism).
 
 ## 4. Supply chain (A7)
 

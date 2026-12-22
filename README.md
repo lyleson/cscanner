@@ -133,7 +133,9 @@ Implemented today:
   any item is applied. An enrolled agent renews its certificate over that identity before it
   expires (`POST /api/v1/identity/renew`, within 30 days of expiry), keeping the device id and
   enrollment epoch; the renewed key replaces the old one, and a revoked identity is never
-  renewed. The agent remembers a `device_revoked` answer in `<state-dir>/revoked` across
+  renewed. The Agent CA also publishes a signed X.509 CRL at `GET /api/v1/pki/crl` with the
+  serials and times of revoked device certificates (DER, valid seven days, no credential and
+  no device ids); the server's per-request refusal remains the enforcement. The agent remembers a `device_revoked` answer in `<state-dir>/revoked` across
   restarts and reports it in diagnostics.
 - `GET /healthz`, `GET /api/v1/devices` (JSON) and `GET /` (read-only HTML console).
   Filter the device table by platform, incomplete assessment, open findings, missing

@@ -98,7 +98,7 @@ are all fully attacker-controlled.
 | --- | --- |
 | `api` | Versioned HTTP surface, request validation, pagination, rate limits |
 | `authn` / `authz` | Session and token authentication, RBAC, per-object authorization, audit hooks |
-| `enrollment` | Enrollment tokens, agent identity issuance, revocation |
+| `enrollment` | Enrollment tokens, agent identity issuance, revocation, signed CRL publishing |
 | `inventory` | Host/software/service/asset records, change history |
 | `findings` | Vulnerability findings, deduplication, triage state, exception records |
 | `patch` | Patch catalogue, supersedence resolution, expected-build baselines, missing-patch state and remediation status |

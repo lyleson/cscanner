@@ -647,6 +647,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 40 | Reverse-proxy-aware operator lockout: `-trusted-proxies` / `trusted_proxies` lists proxy IPs or CIDRs; only for a listed peer is `X-Forwarded-For` walked from the right to the first untrusted hop for the per-source lockout bucket and the audit remote address, with malformed chains falling back to the peer | done |
 | 41 | PostgreSQL audit trail: with `-database-url` the trail is the `audit_records` table (store migration 2, append-only trigger refusing `UPDATE`/`DELETE`), read with the same filters/limits and backed up by `pg_dump`; the JSON store keeps `<data-dir>/audit/audit.jsonl` | done (PostgreSQL contract test runs in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
 | 42 | PostgreSQL vulnerability intelligence: with `-database-url` the document is the `vuln_intel` singleton row (store migration 3); reads reload the committed row and feed/config mutations reload, merge and write back under an advisory lock; the JSON store keeps `<data-dir>/vuln-intel.json` | done (PostgreSQL contract test runs in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
+| 43 | Certificate revocation list: `GET /api/v1/pki/crl` serves a DER X.509 CRL signed by the Agent CA with revoked certificate serials and times (valid seven days, public, no device ids); `enroll.Authority.CRL` refuses an invalid serial; `501 not_implemented` without enrollment; OCSP remains unimplemented | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -779,8 +780,9 @@ credential, saves the new `<state-dir>/credential.json` atomically at `0600` (ke
 device id and pinned policy key) and drops idle connections. When the server reports
 `device_revoked`, the agent writes `<state-dir>/revoked` at `0600`, stays revoked across
 restarts, makes no further requests, and reports `identity.revoked` with an issue in `-diag`.
-Revocation is enforced by the server from the stored identity on every request; there is no
-CRL or OCSP distribution. Tests: `TestIdentityRenewIssuesNewCertificateForSameDevice`,
+Revocation is enforced by the server from the stored identity on every request. The Agent CA
+also publishes a signed X.509 CRL at `GET /api/v1/pki/crl` (increment 43); OCSP is not
+provided. Tests: `TestIdentityRenewIssuesNewCertificateForSameDevice`,
 `TestIdentityRenewRequiresClientCertificate`, `TestIdentityRenewRefusedForRevokedDevice`,
 `TestIdentityRenewRejectsStaleCertificateAfterRenewal`,
 `TestIdentityRenewRejectsMismatchedDeviceAndBadCSR`,
@@ -883,6 +885,18 @@ intelligence. Without `-database-url` the store keeps `<data-dir>/vuln-intel.jso
 unchanged. Covered by `TestPostgresVulnIntelPersistsFeedsAndAdvisories` (PostgreSQL
 contract test; skipped when `CSCANNER_TEST_DATABASE_URL` is unset) and the existing file and
 in-memory intelligence tests.
+
+Increment 43 added a certificate revocation list. `enroll.Authority.CRL` signs a DER X.509
+CRL with the CA key: entries carry the revoked certificate serials and revocation times,
+the list is valid for seven days, and an invalid serial is an error rather than silently
+omitted. `GET /api/v1/pki/crl` serves it from the revoked identities in the store with
+`Content-Type: application/pkix-crl`, sorted by serial, with no credential because a CRL is
+public by design and holds no device ids, tokens or certificates; without enrollment the
+endpoint answers `501 not_implemented`. Server-side refusal of revoked identities on every
+request stays the primary enforcement, and OCSP is not provided. Covered by
+`TestAuthoritySignsCertificateRevocationList`, `TestCRLListsOnlyRevokedCertificates` (signed
+by the CA, lists the revoked serial and time, leaves an active certificate out, needs no
+account) and `TestCRLRequiresEnrollment`.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

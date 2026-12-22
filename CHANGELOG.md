@@ -88,6 +88,16 @@ exists for `0.1.0-alpha.1`.
   `<data-dir>/vuln-intel.json`.
 - Updated `ARCHITECTURE.md`, `DEPLOYMENT.md`, `DEVELOPMENT.md` and `README.md`.
 
+### Certificate revocation list (increment 43, after 0.3.0-alpha.1)
+
+- Added `GET /api/v1/pki/crl`, returning a DER X.509 CRL signed by the Agent CA with the
+  serials and revocation times of revoked device certificates (valid seven days, sorted by
+  serial, no device ids or tokens, public by design). Without enrollment the endpoint answers
+  `501 not_implemented`. Server-side refusal of a revoked identity on every request remains
+  the primary enforcement; OCSP is not provided.
+- Updated `AGENT_SPEC.md` (§4.3), `THREAT_MODEL.md` (TB6), `COMPATIBILITY.md` (§4.2),
+  `ARCHITECTURE.md`, `DEVELOPMENT.md` and `README.md`.
+
 ## Laboratory release 0.3.0-alpha.1 (published as GitHub prereleases, 2026-12-22)
 
 Release `0.3.0-alpha.1` is the laboratory release after `0.2.0-alpha.1`. It ships the three

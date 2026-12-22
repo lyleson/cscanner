@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -136,6 +137,45 @@ func (a *Authority) Issue(deviceID string, csrPEM string, now time.Time) (*Issue
 		Serial:         serial.Text(16),
 		ExpiresAt:      template.NotAfter,
 	}, nil
+}
+
+const crlLifetime = 7 * 24 * time.Hour
+
+// RevokedCertificate is one revoked device certificate named in a CRL.
+type RevokedCertificate struct {
+	Serial    string
+	RevokedAt time.Time
+}
+
+// CRL signs an X.509 certificate revocation list (DER) for the revoked device
+// certificates. The CRL is signed by the Agent CA and carries no device ids,
+// only serials and revocation times. An invalid serial is an error rather than
+// silently omitted, so a revocation cannot disappear from the list.
+func (a *Authority) CRL(revoked []RevokedCertificate, now time.Time) ([]byte, error) {
+	now = now.UTC()
+	entries := make([]x509.RevocationListEntry, 0, len(revoked))
+	for _, r := range revoked {
+		serial, ok := new(big.Int).SetString(strings.TrimSpace(r.Serial), 16)
+		if !ok || serial.Sign() <= 0 {
+			return nil, fmt.Errorf("revoked certificate serial %q is not a positive hexadecimal number", r.Serial)
+		}
+		at := r.RevokedAt.UTC()
+		if at.IsZero() {
+			at = now
+		}
+		entries = append(entries, x509.RevocationListEntry{SerialNumber: serial, RevocationTime: at})
+	}
+	template := &x509.RevocationList{
+		Number:                    big.NewInt(now.UnixNano()),
+		ThisUpdate:                now,
+		NextUpdate:                now.Add(crlLifetime),
+		RevokedCertificateEntries: entries,
+	}
+	der, err := x509.CreateRevocationList(rand.Reader, template, a.cert, a.key)
+	if err != nil {
+		return nil, fmt.Errorf("signing the certificate revocation list: %w", err)
+	}
+	return der, nil
 }
 
 func createAuthority(certPath, keyPath string) (*Authority, error) {

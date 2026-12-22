@@ -37,6 +37,11 @@ const PathIdentityRenew = "/api/v1/identity/renew"
 // an operator account, never an agent certificate.
 const PathRevoke = "/api/v1/admin/revoke"
 
+// PathCRL is the Agent CA's certificate revocation list (AGENT_SPEC.md §4.3).
+// It answers GET with DER X.509 signed by the Agent CA, listing revoked device
+// certificate serials and their revocation times.
+const PathCRL = "/api/v1/pki/crl"
+
 // PathPolicyPrefix prefixes the policy fetch endpoint: GET /api/v1/policy/{revision}.
 const PathPolicyPrefix = "/api/v1/policy/"
 

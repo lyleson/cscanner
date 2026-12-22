@@ -166,9 +166,16 @@ identity and a body that names another device are refused before any certificate
   agent writes `<state-dir>/revoked` at `0600`, records itself as revoked, stops contacting
   the server, and keeps that state across restarts until an operator removes the marker
   and re-enrolls with a new token. `-diag` reports `identity.revoked` and an issue.
-- Revocation is enforced by the server per request from the stored identity; there is no
-  CRL or OCSP distribution. A revoked device's certificate can still complete its TLS
-  handshake while it is unexpired, but every authenticated agent endpoint refuses it.
+- Revocation is enforced by the server per request from the stored identity. A revoked
+  device's certificate can still complete its TLS handshake while it is unexpired, but every
+  authenticated agent endpoint refuses it. The Agent CA also publishes a signed X.509 CRL
+  (DER, `application/pkix-crl`) at `GET /api/v1/pki/crl`: it lists the serials of revoked
+  device certificates and their revocation times, is valid for seven days from issue, and
+  contains no device ids or tokens. It takes no credential, because a CRL is public by
+  design, and is served only when enrollment is configured (`501 not_implemented`
+  otherwise). OCSP is not provided; the server's per-request refusal and the CRL are the
+  revocation surface. Agents do not fetch the CRL for sync, because the server already
+  refuses them by stored identity.
 
 ## 5. Transport and authentication
 
