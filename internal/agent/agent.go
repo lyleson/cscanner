@@ -104,6 +104,9 @@ type Config struct {
 	DiagSocket string
 	// Logger receives structured logs.
 	Logger *slog.Logger
+	// localLog is attached by New so the local IPC server can record refused
+	// callers in the protected agent log. Unexported: only this package sets it.
+	localLog *localLog
 }
 
 // Agent is the endpoint agent service.
@@ -164,6 +167,11 @@ type Agent struct {
 	// restartResumed makes the post-restart check run once per process, however
 	// many syncs follow.
 	restartResumed bool
+	// localLog is the protected append-only agent log in the state directory
+	// (AGENT_SPEC.md §11). Nil when no state directory was configured.
+	localLog *localLog
+	// syncOK is the last observed sync health, so a transition is logged once.
+	syncOK *bool
 }
 
 // IncompatibleError reports that the server refused this agent's protocol
@@ -241,6 +249,11 @@ func New(cfg Config) (*Agent, error) {
 		return nil, fmt.Errorf("opening the local queue: %w", err)
 	}
 
+	var local *localLog
+	if cfg.StateDir != "" {
+		local = newLocalLog(cfg.StateDir)
+		cfg.localLog = local
+	}
 	a := &Agent{
 		cfg:              cfg,
 		log:              cfg.Logger,
@@ -249,6 +262,7 @@ func New(cfg Config) (*Agent, error) {
 		collect:          cfg.Collect,
 		collector:        collector,
 		queue:            q,
+		localLog:         local,
 		maxBatch:         v1.MaxItemsPerSync,
 		credential:       cred,
 		revoked:          revokedMarkerPresent(cfg.StateDir),
@@ -257,6 +271,14 @@ func New(cfg Config) (*Agent, error) {
 		renewBefore:      DefaultRenewBefore,
 		inventoryEnabled: true,
 		patchEnabled:     true,
+	}
+	if local != nil {
+		q.notify = local.record
+	}
+	if a.revoked {
+		a.auditLocal("identity_revoked", map[string]any{
+			"code": protocol.CodeDeviceRevoked, "source": "persisted",
+		})
 	}
 	if cfg.UpdateURL != "" {
 		if cfg.StateDir == "" {
@@ -338,6 +360,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		"channel", a.cfg.Channel,
 		"interval", a.cfg.Interval.String(),
 	)
+	a.auditLocal("agent_started", map[string]any{
+		"version":  buildinfo.Version,
+		"platform": runtime.GOOS,
+		"arch":     runtime.GOARCH,
+		"channel":  a.cfg.Channel,
+	})
+	defer a.auditLocal("agent_stopped", nil)
 
 	// The local diagnostics endpoint is admin-only and authenticates its caller
 	// (AGENT_SPEC.md §10). A bind failure is reported, not fatal: the agent's
@@ -347,6 +376,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		ipcSrv, err := startIPCServer(ctx, a.cfg.DiagSocket, a.cfg, a.log)
 		if err != nil {
 			a.log.Error("local diagnostics IPC unavailable", "path", a.cfg.DiagSocket, "error", err)
+			a.auditLocal("ipc_unavailable", map[string]any{"path": a.cfg.DiagSocket, "error": err.Error()})
 		} else {
 			defer ipcSrv.Close()
 			a.log.Info("local diagnostics IPC listening", "path", a.cfg.DiagSocket)
@@ -445,6 +475,29 @@ func (a *Agent) SyncOnce(ctx context.Context) (resp *v1.SyncResponse, err error)
 			rec.Rejected = len(resp.Rejected)
 		}
 		recordLastSync(a.cfg.StateDir, rec)
+		if ctx.Err() != nil {
+			// A cancelled sync is a shutdown, not a health event.
+			return
+		}
+		if err != nil {
+			a.auditLocal("sync_failed", map[string]any{
+				"code": rec.Code, "error": rec.Error, "queue_depth": rec.QueueDepth,
+			})
+			a.setSyncHealth(false)
+			return
+		}
+		fields := map[string]any{
+			"accepted": rec.Accepted, "rejected": rec.Rejected, "queue_depth": rec.QueueDepth,
+		}
+		if resp != nil && len(resp.Rejected) > 0 {
+			items := make([]string, 0, len(resp.Rejected))
+			for _, r := range resp.Rejected {
+				items = append(items, r.ItemID+"="+r.Code)
+			}
+			fields["rejected_items"] = strings.Join(items, ",")
+		}
+		a.auditLocal("sync_ok", fields)
+		a.setSyncHealth(true)
 	}()
 	a.recoverUpdate(ctx)
 	a.resumeRestart(ctx)
@@ -501,10 +554,7 @@ func (a *Agent) SyncOnce(ctx context.Context) (resp *v1.SyncResponse, err error)
 		var e v1.ErrorResponse
 		if jsonErr := json.Unmarshal(payload, &e); jsonErr == nil {
 			if e.Error == protocol.CodeDeviceRevoked {
-				a.revoked = true
-				if err := markRevoked(a.cfg.StateDir); err != nil {
-					a.log.Error("recording the revoked identity state", "error", err)
-				}
+				a.noteRevoked(e.Error, e.Message)
 			}
 			switch e.Error {
 			case protocol.CodeDeviceRevoked, protocol.CodeDeviceNotEnrolled,

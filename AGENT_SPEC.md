@@ -791,18 +791,26 @@ caller, so a non-admin user is refused.
 
 ## 11. Audit and logging
 
-Every agent records locally, in a protected append-only log (the structured log records local
-diagnostics IPC refusals today; the protected append-only agent log is still not implemented):
+Every agent records locally, in a protected append-only log. As implemented, the agent
+appends one JSON object per line to `<state-dir>/agent-log.jsonl` (file mode 0600, state
+directory 0700) and rotates to `agent-log.jsonl.1` at 1 MiB, so retention is bounded to two
+files. A write failure is ignored so an unwritable log never breaks sync or update work.
+String values pass through the same redaction the diagnostics surface uses, and the log is
+never uploaded automatically. Records cover:
 
-- start/stop, version changes, health transitions
-- enrollment, re-enrollment, revocation detection
-- policy accept/reject with revision
-- sync attempts, results, rejected items
-- update checks, downloads, verification failures, installs, rollbacks, recovery
-- storage pressure events and eviction counts
-- authorization failures on local IPC
+- start/stop with version, platform, architecture and channel; health transitions between
+  a successful and a failed sync
+- enrollment and enrollment failure, identity renewal, revocation detection (including a
+  persisted revoked marker found at startup)
+- policy accept with revision and schema version, policy reject with code and detail
+- every sync attempt and result, with accepted/rejected counts, queue depth and rejected
+  item ids with their codes; update outcomes (check, verify, stage, install, rollback,
+  recovery)
+- storage pressure transitions, queue evictions under pressure and retention removals
+- authorization failures on local IPC, and an unavailable local IPC endpoint
 
-Logs rotate with bounded retention and MUST NOT contain private keys or enrollment tokens.
+The log MUST NOT contain private keys or enrollment tokens; redaction replaces PEM blocks,
+bearer tokens and credential fields before a record is written.
 
 ## 12. Error model
 

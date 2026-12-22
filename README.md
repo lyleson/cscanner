@@ -227,7 +227,10 @@ Implemented today:
   it. `-diag-socket <path>` changes the endpoint and `-diag-socket none` disables it.
   `-support-bundle-upload` explicitly uploads a redacted bundle through the local IPC
   endpoint to `POST /api/v1/diag/bundle`; the server stores it at 0600 under
-  `<data-dir>/diag-bundles/`. Bundles are never uploaded automatically.
+  `<data-dir>/diag-bundles/`. Bundles are never uploaded automatically. The agent also keeps
+  a protected append-only log at `<state-dir>/agent-log.jsonl` (0600, rotated at 1 MiB to one
+  previous file) with start/stop, health transitions, enrollment, renewal, revocation, policy,
+  sync, update, queue pressure and refused local IPC events, redacted like the support bundle.
 - Server assessment: an optional patch catalogue (`-catalogue <file>`) resolves
   supersedence, collapses each superseded cluster into the single update that resolves
   it, applies severity with a classification floor, and checks the per-release expected

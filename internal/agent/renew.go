@@ -96,10 +96,7 @@ func (a *Agent) renewIdentity(ctx context.Context) error {
 		var e v1.ErrorResponse
 		if jsonErr := json.Unmarshal(body, &e); jsonErr == nil {
 			if e.Error == protocol.CodeDeviceRevoked {
-				a.revoked = true
-				if err := markRevoked(a.cfg.StateDir); err != nil {
-					a.log.Error("recording the revoked identity state", "error", err)
-				}
+				a.noteRevoked(e.Error, e.Message)
 			}
 			switch e.Error {
 			case protocol.CodeDeviceRevoked, protocol.CodeDeviceNotEnrolled,
@@ -153,5 +150,8 @@ func (a *Agent) renewIdentity(ctx context.Context) error {
 		"agent_uuid", renewed.DeviceID,
 		"certificate_expires_at", renewed.ExpiresAt,
 	)
+	a.auditLocal("identity_renewed", map[string]any{
+		"device_id": renewed.DeviceID, "certificate_expires_at": renewed.ExpiresAt,
+	})
 	return nil
 }

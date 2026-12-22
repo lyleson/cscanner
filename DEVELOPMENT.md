@@ -643,6 +643,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 36 | Job expiry and cancellation: pending jobs past their window become `expired` on a periodic sweep and late results are refused; admin-only audited `POST /api/v1/admin/jobs/{id}/cancel` closes pending work as `cancelled`; CLI `job cancel` | done |
 | 37 | Catalogue import tooling: validate a catalogue file, refuse a supersedence cycle or duplicate baseline, write the canonical normalized form with the transitively reduced graph and `superseded_by` inverse, and print input/output SHA-256 | done |
 | 38 | Group-scoped enrollment tokens: an optional `group` on a token puts the enrolled device in that group from the first sync; invalid group names refuse the token file; JSON and PostgreSQL stores apply the group in the enrollment write | done |
+| 39 | Protected append-only agent log: `<state-dir>/agent-log.jsonl` at 0600 with redacted JSON-line records for start/stop, health transitions, enrollment, renewal, revocation, policy accept/reject, sync attempts and results, updates, queue pressure/evictions and refused local IPC callers; bounded rotation to one previous file at 1 MiB | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -828,6 +829,20 @@ later through `POST /api/v1/admin/device-group`. Covered by
 `TestEnrollDeviceUsesTokenGroup`, `TestGroupScopedEnrollmentTokenSetsDeviceGroup`,
 `TestPostgresEnrollDeviceUsesTokenGroup` (PostgreSQL contract test) and the token-loading
 cases in `TestTokenSetFindsAndExpires` and `TestLoadTokensRejectsBadFiles`.
+
+Increment 39 added the protected append-only agent log (`AGENT_SPEC.md` §11). When a state
+directory is configured, the agent appends one JSON object per line to
+`<state-dir>/agent-log.jsonl` (0600, directory 0700), rotates to `agent-log.jsonl.1` when
+the next record would pass 1 MiB, and ignores write failures so the log can never break sync
+or update work. String values pass through `redactText`, so PEM blocks, bearer tokens and
+credential fields never enter the file. Hooks record agent start/stop with version, platform,
+architecture and channel; enrollment success/failure; identity renewal; revocation (including
+a persisted marker at startup); policy applied/rejected with revision; every sync attempt
+and result with accepted/rejected counts, queue depth and rejected item codes; sync health
+transitions; update outcomes; queue pressure transitions, evictions and retention removals;
+and refused local IPC callers plus an unavailable IPC endpoint. Covered by
+`TestLocalLogIsPrivateRotatesAndRedacts` (mode, redaction, rotation bound) and
+`TestAgentLocalLogRecordsLifecycle` (a real agent run writes start, sync and stop events).
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

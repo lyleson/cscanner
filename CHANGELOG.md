@@ -48,6 +48,16 @@ exists for `0.1.0-alpha.1`.
 - Updated `AGENT_SPEC.md` (§4.2), `THREAT_MODEL.md` (TB6), `DEPLOYMENT.md`, `DEVELOPMENT.md`
   and `README.md`.
 
+### Protected append-only agent log (increment 39, after 0.3.0-alpha.1)
+
+- Added `<state-dir>/agent-log.jsonl` (mode 0600, state directory 0700): one redacted JSON
+  record per line for agent start/stop, sync health transitions, enrollment and renewal,
+  revocation, policy accept/reject, sync attempts and results with rejected item codes,
+  updates, queue pressure and evictions, and refused local IPC callers. Rotation to
+  `agent-log.jsonl.1` at 1 MiB bounds retention to two files, and a write failure never
+  breaks sync or update work.
+- Updated `AGENT_SPEC.md` (§11), `ARCHITECTURE.md`, `DEVELOPMENT.md` and `README.md`.
+
 ## Laboratory release 0.3.0-alpha.1 (published as GitHub prereleases, 2026-12-22)
 
 Release `0.3.0-alpha.1` is the laboratory release after `0.2.0-alpha.1`. It ships the three

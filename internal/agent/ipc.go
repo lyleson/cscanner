@@ -139,6 +139,11 @@ func (s *ipcServer) handleConn(ctx context.Context, conn ipcConn) {
 	if err := conn.Authorized(); err != nil {
 		s.log.Warn("local diagnostics IPC caller refused",
 			"peer", conn.Peer(), "code", protocol.CodeUnauthorized, "error", err)
+		if s.cfg.localLog != nil {
+			s.cfg.localLog.record("ipc_unauthorized", map[string]any{
+				"peer": conn.Peer(), "code": protocol.CodeUnauthorized,
+			})
+		}
 		// Drain the request briefly before answering. Closing a socket with
 		// unread bytes can reset the connection before the client reads the
 		// structured refusal.

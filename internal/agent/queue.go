@@ -116,6 +116,9 @@ type queueDoc struct {
 type queue struct {
 	dir    string
 	log    *slog.Logger
+	// notify, when set, records pressure and eviction events in the protected
+	// agent log (AGENT_SPEC.md §11). Best effort like that log itself.
+	notify func(event string, fields map[string]any)
 	policy QueuePolicy
 
 	items             []queuedItem
@@ -444,6 +447,12 @@ func (q *queue) dropRetained(now time.Time) {
 	q.account()
 	q.log.Info("local queue retention removed items",
 		"items", dropped, "retention", q.policy.Retention.String())
+	if q.notify != nil {
+		q.notify("queue_retention", map[string]any{
+			"items": dropped, "retention": q.policy.Retention.String(),
+			"depth": len(q.items), "bytes": q.bytes,
+		})
+	}
 }
 
 // shedLowValue compacts the queue. Under soft pressure it prunes low-value
@@ -484,6 +493,12 @@ func (q *queue) shedLowValue() {
 	q.log.Warn("local queue compacted under storage pressure",
 		"logs", evicted[streamLog], "inventory", evicted[streamInventory],
 		"depth", len(q.items), "bytes", q.bytes)
+	if q.notify != nil {
+		q.notify("queue_evicted", map[string]any{
+			"logs": evicted[streamLog], "inventory": evicted[streamInventory],
+			"depth": len(q.items), "bytes": q.bytes,
+		})
+	}
 }
 
 // oldestLowValueLog returns the position of the oldest log that carries no
@@ -532,6 +547,12 @@ func (q *queue) updatePressure() {
 			q.log.Info("local queue pressure cleared", "depth", len(q.items), "bytes", q.bytes)
 		}
 		q.degraded = false
+	}
+	if q.notify != nil {
+		q.notify("queue_pressure", map[string]any{
+			"pressure": string(next), "depth": len(q.items), "bytes": q.bytes,
+			"degraded": q.degraded,
+		})
 	}
 	q.pressure = next
 }

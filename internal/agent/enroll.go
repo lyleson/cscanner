@@ -102,9 +102,11 @@ func (a *Agent) ensureEnrolled(ctx context.Context) error {
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var e v1.ErrorResponse
 		_ = json.Unmarshal(body, &e)
+		message := strings.TrimSpace(fmt.Sprintf("%d %s", resp.StatusCode, e.Message))
+		a.auditLocal("enrollment_failed", map[string]any{"code": e.Error, "message": message})
 		return &IdentityError{
 			Code:    e.Error,
-			Message: strings.TrimSpace(fmt.Sprintf("%d %s", resp.StatusCode, e.Message)),
+			Message: message,
 		}
 	}
 
@@ -142,6 +144,10 @@ func (a *Agent) ensureEnrolled(ctx context.Context) error {
 		"certificate_expires_at", issued.ExpiresAt,
 		"policy_key_pinned", issued.PolicyKeyPEM != "",
 	)
+	a.auditLocal("enrolled", map[string]any{
+		"device_id": issued.DeviceID, "certificate_expires_at": issued.ExpiresAt,
+		"policy_key_pinned": issued.PolicyKeyPEM != "",
+	})
 	if issued.PolicyKeyPEM == "" {
 		a.log.Warn("the server did not return a policy signing key; policy revisions cannot be verified and will be refused")
 	}

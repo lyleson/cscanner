@@ -196,6 +196,7 @@ func (a *Agent) checkForUpdate(ctx context.Context, directive *v1.UpdateDirectiv
 // reaches the server even if the origin or the install fails offline
 // (AGENT_SPEC.md §9: every attempt is recorded and reported on the next sync).
 func (a *Agent) updateEvent(level, message string) {
+	a.auditLocal("update", map[string]any{"level": level, "message": message})
 	entry := v1.LogEntry{
 		ItemID:  mustUUID(),
 		Level:   level,

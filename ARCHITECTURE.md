@@ -605,8 +605,10 @@ Rules:
 
 - Server: structured JSON logs, request ids, metrics (sync latency, queue depth per agent,
   ingestion failures, rollout progress), health endpoints.
-- Agent: rotating local logs, module-scoped status, support bundle for diagnostics, sync
-  status and queue depth reported to the server.
+- Agent: rotating local logs, a protected append-only JSON-lines log at
+  `<state-dir>/agent-log.jsonl` (0600, bounded rotation, redacted) for lifecycle, security,
+  policy, sync, update and pressure events, module-scoped status, support bundle for
+  diagnostics, sync status and queue depth reported to the server.
 - Audit: every security-relevant action (enrollment, revocation, policy publish, release
   approval, rollout change, key rotation, authentication failure) is recorded with actor,
   object and outcome, and is append-only.

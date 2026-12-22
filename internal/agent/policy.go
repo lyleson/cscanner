@@ -197,6 +197,9 @@ func (a *Agent) applyPolicyRef(ctx context.Context, ref *v1.PolicyRef) {
 		"inventory", a.inventoryEnabled,
 		"patch", a.patchEnabled,
 	)
+	a.auditLocal("policy_applied", map[string]any{
+		"revision": a.policyRevision, "schema_version": a.policySchema,
+	})
 }
 
 // activatePolicy makes a verified revision the active one: it is persisted
@@ -291,6 +294,9 @@ func (a *Agent) fetchPolicy(ctx context.Context, revision int64, wantSignature s
 func (a *Agent) rejectPolicy(code, detail string) {
 	a.log.Error("policy revision rejected; the active revision stays in force",
 		"code", code, "detail", detail, "active_revision", a.policyRevision)
+	a.auditLocal("policy_rejected", map[string]any{
+		"code": code, "detail": detail, "active_revision": a.policyRevision,
+	})
 	entry := v1.LogEntry{
 		ItemID:  mustUUID(),
 		Level:   "error",
