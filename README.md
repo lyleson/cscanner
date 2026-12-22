@@ -235,7 +235,11 @@ Implemented today:
   console and `GET /api/v1/devices`; each one records the `catalogue_version` that judged
   it, so a changed verdict on unchanged device data is explained. An incomplete report
   leaves the previous findings in place, and a device with no catalogue baseline is
-  reported as `catalogue_gap`, never as patched.
+  reported as `catalogue_gap`, never as patched. `cscanner-server catalogue -catalogue <file>`
+  validates a catalogue (refusing a supersedence cycle and a duplicate baseline); with
+  `-catalogue-out <file>` it writes the normalized form with the transitively reduced
+  supersedence graph and the `superseded_by` inverse and prints the input and output
+  SHA-256 so the import can be recorded.
 
 - Vulnerability intelligence: the server ingests NVD CVE API 2.0, CISA KEV, FIRST EPSS and
   repeatable vendor advisory feeds (`-vuln-feeds`, `-vuln-vendor-feed name=url`), stores data in
@@ -275,8 +279,7 @@ Implemented today:
   escape the target and a `schema_version` the build does not support. Stored history stays
   bounded per device (log entries, job results, the idempotency ledger).
 
-Not implemented yet, and deliberately not faked: catalogue import
-tooling (the catalogue is a JSON file the operator maintains), and MSIX
+Not implemented yet, and deliberately not faked: MSIX
 packaging (an MSIX service cannot carry the SCM recovery actions and its immutable install
 path defeats in-place update — see [`DEVELOPMENT.md`](DEVELOPMENT.md) §10). CScanner assesses
 and coordinates; the agent updates only its own verified binary.

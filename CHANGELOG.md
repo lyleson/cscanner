@@ -28,6 +28,16 @@ exists for `0.1.0-alpha.1`.
 - Updated `AGENT_SPEC.md` (§8.1), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEVELOPMENT.md` and
   `README.md`.
 
+### Catalogue import and validation (increment 37, after 0.3.0-alpha.1)
+
+- The catalogue loader now refuses a supersedence cycle and a duplicate baseline row.
+- Added `cscanner-server catalogue -catalogue <file>` to validate a catalogue and, with
+  `-catalogue-out <file>`, write the normalized form atomically: transitively reduced
+  supersedence graph, maintained `superseded_by` inverse, sorted entries and baselines.
+  It prints the input and output SHA-256 hashes so the import can be recorded.
+- Normalized `examples/catalogue.json` with the new command.
+- Updated `ARCHITECTURE.md` (§6.1.1, §4), `DEPLOYMENT.md`, `DEVELOPMENT.md` and `README.md`.
+
 ## Laboratory release 0.3.0-alpha.1 (published as GitHub prereleases, 2026-12-22)
 
 Release `0.3.0-alpha.1` is the laboratory release after `0.2.0-alpha.1`. It ships the three

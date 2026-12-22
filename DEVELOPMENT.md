@@ -641,6 +641,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 34 | Support bundle upload: authenticated `POST /api/v1/diag/bundle` (agent mTLS + signed envelope), archive/manifest validation, 0600 storage in `<data-dir>/diag-bundles/`, explicit `upload_bundle` IPC operation and `-support-bundle-upload` command; elevated Windows admin-only pipe/token verification | done (real Windows admin check run on an elevated account; CI Windows runner exercises it when elevated) |
 | 35 | Agent certificate renewal and revocation handling: authenticated `POST /api/v1/identity/renew` over the current enrolled identity (mTLS + signed envelope), same device id and epoch, new key recorded so the old key stops verifying, refusal of revoked or stale certificates; agent renews within 30 days of expiry, persists the `revoked` marker across restarts, and reports it in diagnostics | done |
 | 36 | Job expiry and cancellation: pending jobs past their window become `expired` on a periodic sweep and late results are refused; admin-only audited `POST /api/v1/admin/jobs/{id}/cancel` closes pending work as `cancelled`; CLI `job cancel` | done |
+| 37 | Catalogue import tooling: validate a catalogue file, refuse a supersedence cycle or duplicate baseline, write the canonical normalized form with the transitively reduced graph and `superseded_by` inverse, and print input/output SHA-256 | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -798,6 +799,22 @@ sends the same request. Covered by `TestJobExpiresWhenItsWindowCloses`,
 `TestJobCancellationClosesOnlyPendingWork`, `TestJobCanBeCancelledAndExpiresAfterItsWindow`,
 `TestJobCancelSendsReason` and `TestPostgresJobCancellationAndExpiry` (PostgreSQL contract
 test, CI `PostgreSQL store` job).
+
+Increment 37 added catalogue import tooling. The catalogue loader now refuses a
+supersedence cycle (including one expressed through `superseded_by`) and a duplicate
+baseline row, so a malformed hand-maintained file fails at startup instead of judging
+devices from a loop or a shadowed baseline. `Catalogue.Canonical` returns a normalized copy
+with the graph transitively reduced, the `superseded_by` inverse filled in for every
+catalogued edge, duplicate edges dropped, and entries and baselines sorted, and
+`CanonicalJSON` renders it deterministically. `cscanner-server catalogue -catalogue <file>`
+validates and prints the version, counts and input SHA-256; with `-catalogue-out <file>` it
+writes the canonical file atomically and prints the output SHA-256 as well. Covered by
+`TestLoadRejectsCyclesAndDuplicateBaselines`,
+`TestCanonicalReducesGraphAndFillsTheInverse`, `TestCanonicalJSONIsDeterministic`,
+`TestRunCatalogueImportWritesNormalizedFile` and
+`TestRunCatalogueImportRefusesCycleAndWritesNothing`. The example catalogue in
+`examples/catalogue.json` was normalized with the new command before the change was
+committed.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

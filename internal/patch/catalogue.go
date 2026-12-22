@@ -122,13 +122,203 @@ func (c *Catalogue) prepare() error {
 			return fmt.Errorf("entries[%d] (%s): severity %q is not valid", i, e.ID, e.Severity)
 		}
 	}
+	seenBaselines := make(map[string]int, len(c.Baselines))
 	for i := range c.Baselines {
-		if strings.TrimSpace(c.Baselines[i].OSRelease) == "" {
+		b := &c.Baselines[i]
+		if strings.TrimSpace(b.OSRelease) == "" {
 			return fmt.Errorf("baselines[%d]: os_release is required", i)
 		}
+		key := strings.ToLower(strings.TrimSpace(b.OSProduct)) + "\x00" + strings.ToLower(strings.TrimSpace(b.OSRelease))
+		if prev, dup := seenBaselines[key]; dup {
+			return fmt.Errorf("baselines[%d]: duplicate baseline for product %q release %q (first at baselines[%d])",
+				i, b.OSProduct, b.OSRelease, prev)
+		}
+		seenBaselines[key] = i
 	}
 	c.index()
+	if err := c.checkCycles(); err != nil {
+		return err
+	}
 	return nil
+}
+
+// checkCycles refuses a supersedence graph with a cycle: supersedence is a DAG
+// (ARCHITECTURE.md §6.1.1), and a loop would make the satisfied set and the
+// update that resolves a cluster depend on where the walk started.
+func (c *Catalogue) checkCycles() error {
+	const (
+		unvisited = iota
+		visiting
+		done
+	)
+	state := make(map[string]int, len(c.Entries))
+	var stack []string
+	var visit func(id string) error
+	visit = func(id string) error {
+		switch state[id] {
+		case visiting:
+			start := 0
+			for i, v := range stack {
+				if v == id {
+					start = i
+					break
+				}
+			}
+			cycle := append(append([]string(nil), stack[start:]...), id)
+			return fmt.Errorf("supersedence cycle: %s", strings.Join(cycle, " -> "))
+		case done:
+			return nil
+		}
+		state[id] = visiting
+		stack = append(stack, id)
+		for _, next := range c.supersedes[id] {
+			if err := visit(next); err != nil {
+				return err
+			}
+		}
+		stack = stack[:len(stack)-1]
+		state[id] = done
+		return nil
+	}
+	for i := range c.Entries {
+		id := c.Entries[i].ID
+		if state[id] == unvisited {
+			if err := visit(id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Canonical returns the catalogue in the normalized form the import tool
+// writes: the supersedence graph transitively reduced, superseded_by filled in
+// as the inverse of every catalogued edge, duplicate edges dropped, and entries
+// and baselines sorted so identical data produces identical bytes. The
+// receiver is not changed.
+func (c *Catalogue) Canonical() *Catalogue {
+	out := &Catalogue{
+		Version:   c.Version,
+		Entries:   make([]Entry, len(c.Entries)),
+		Baselines: append([]Baseline(nil), c.Baselines...),
+	}
+	if out.Baselines == nil {
+		out.Baselines = []Baseline{}
+	}
+	byID := make(map[string]*Entry, len(c.Entries))
+	for i := range c.Entries {
+		e := c.Entries[i]
+		e.Products = append([]string(nil), e.Products...)
+		e.CVEs = append([]string(nil), e.CVEs...)
+		e.Supersedes = nil
+		e.SupersededBy = nil
+		out.Entries[i] = e
+		byID[e.ID] = &out.Entries[i]
+	}
+
+	// The deduplicated edge set comes from both fields, because either side
+	// can express the same relation.
+	edges := make(map[string]map[string]struct{})
+	nodes := make(map[string]struct{})
+	addEdge := func(from, to string) {
+		if from == "" || to == "" || from == to {
+			return
+		}
+		if edges[from] == nil {
+			edges[from] = make(map[string]struct{})
+		}
+		edges[from][to] = struct{}{}
+		nodes[from] = struct{}{}
+		nodes[to] = struct{}{}
+	}
+	for from, targets := range c.supersedes {
+		for _, to := range targets {
+			addEdge(from, to)
+		}
+	}
+
+	// Reachability from every node, so a direct edge that another path already
+	// covers can be removed (transitive reduction of the DAG).
+	reach := make(map[string]map[string]bool, len(nodes))
+	for start := range nodes {
+		seen := map[string]bool{}
+		var queue []string
+		for to := range edges[start] {
+			if !seen[to] {
+				seen[to] = true
+				queue = append(queue, to)
+			}
+		}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			for to := range edges[cur] {
+				if !seen[to] {
+					seen[to] = true
+					queue = append(queue, to)
+				}
+			}
+		}
+		reach[start] = seen
+	}
+	direct := make(map[string]map[string]struct{}, len(edges))
+	for from, targets := range edges {
+		kept := make(map[string]struct{}, len(targets))
+		for to := range targets {
+			redundant := false
+			for via := range targets {
+				if via != to && reach[via] != nil && reach[via][to] {
+					redundant = true
+					break
+				}
+			}
+			if !redundant {
+				kept[to] = struct{}{}
+			}
+		}
+		if len(kept) > 0 {
+			direct[from] = kept
+		}
+	}
+
+	for from, targets := range direct {
+		for to := range targets {
+			if e := byID[from]; e != nil {
+				e.Supersedes = append(e.Supersedes, to)
+			}
+			if e := byID[to]; e != nil {
+				e.SupersededBy = append(e.SupersededBy, from)
+			}
+		}
+	}
+	for i := range out.Entries {
+		e := &out.Entries[i]
+		sort.Strings(e.Supersedes)
+		sort.Strings(e.SupersededBy)
+		sort.Strings(e.CVEs)
+		sort.Strings(e.Products)
+	}
+	sort.Slice(out.Entries, func(i, j int) bool { return out.Entries[i].ID < out.Entries[j].ID })
+	sort.SliceStable(out.Baselines, func(i, j int) bool {
+		if out.Baselines[i].OSProduct != out.Baselines[j].OSProduct {
+			return out.Baselines[i].OSProduct < out.Baselines[j].OSProduct
+		}
+		return out.Baselines[i].OSRelease < out.Baselines[j].OSRelease
+	})
+	// Index the result so a canonical catalogue is directly usable and
+	// canonicalizing it again produces the same graph.
+	out.index()
+	return out
+}
+
+// CanonicalJSON renders the canonical form as indented JSON with a trailing
+// newline, so identical data produces identical bytes.
+func (c *Catalogue) CanonicalJSON() ([]byte, error) {
+	raw, err := json.MarshalIndent(c.Canonical(), "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
 }
 
 // index prepares the lookup tables and the supersedence graph. A

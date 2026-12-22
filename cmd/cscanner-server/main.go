@@ -49,7 +49,7 @@ func run() error {
 	args := os.Args[1:]
 	if len(args) > 0 {
 		switch args[0] {
-		case "serve", "migrate", "bootstrap-admin":
+		case "serve", "migrate", "bootstrap-admin", "catalogue":
 			mode = args[0]
 			args = args[1:]
 		}
@@ -62,6 +62,7 @@ func run() error {
 		databaseURL = flag.String("database-url", os.Getenv("CSCANNER_DATABASE_URL"), "PostgreSQL connection string; empty keeps the single-node JSON document in -data-dir")
 		migrateOnly = flag.Bool("migrate", false, "apply pending PostgreSQL schema migrations, print the schema version and exit (requires -database-url)")
 		catPath     = flag.String("catalogue", "", "path to the patch catalogue JSON (ARCHITECTURE.md §6.1); examples/catalogue.json shows the format and empty means devices report a catalogue_gap")
+		catOut      = flag.String("catalogue-out", "", "with the catalogue subcommand, write the normalized catalogue JSON here; empty only validates and prints the summary")
 		policyPath  = flag.String("policy", "", "path to a policy document JSON (AGENT_SPEC.md §8); it is signed and served, and its revision must increase on every change")
 		enrollFile  = flag.String("enroll-token-file", "", "path to a JSON file of single-use enrollment tokens; enables enrollment, mutual TLS and signed requests, and requires -users-file")
 		usersFile   = flag.String("users-file", "", "path to a JSON file of operator accounts; closes the console and authorises device revocation and job assignment, and requires -enroll-token-file")
@@ -118,6 +119,12 @@ func run() error {
 	}
 	if mode == "bootstrap-admin" {
 		return bootstrapAdminAccount(*usersFile, *email)
+	}
+	if mode == "catalogue" {
+		return runCatalogueImport(*catPath, *catOut, os.Stdout)
+	}
+	if *catOut != "" {
+		return errors.New("-catalogue-out is only used with the catalogue subcommand")
 	}
 
 	dir, err := filepath.Abs(*dataDir)

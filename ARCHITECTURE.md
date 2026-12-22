@@ -284,10 +284,10 @@ the other.
   `-database-url` (or `CSCANNER_DATABASE_URL`) the fleet state lives in PostgreSQL while
   the data directory still holds the CA, policy signing key, audit trail, TLS material and
   vulnerability intelligence file.
-- Not implemented: per-object authorization beyond the `admin`/`viewer` roles, PostgreSQL
-  storage for the vulnerability intelligence file or the audit trail,
-  catalogue import tooling (§6.1.1 leaves import to the operator for now), and the agent's
-  diagnostics/health surface. A non-loopback bind requires both enrollment and operator
+- Not implemented: per-object authorization beyond the `admin`/`viewer` roles, and PostgreSQL
+  storage for the vulnerability intelligence file or the audit trail. The agent's
+  diagnostics, local IPC and support-bundle surface is implemented. A non-loopback bind
+  requires both enrollment and operator
   accounts, because otherwise either the agent API or the fleet view would be open;
   `-allow-unauthenticated-nonloopback` accepts that exposure explicitly.
 
@@ -379,7 +379,11 @@ signed or trusted by the agent, because the agent makes no decision from it.
 
 `supersedes` forms a DAG, transitively reduced at import so the graph stays small and
 queries stay cheap. `superseded_by` is the maintained inverse, used when answering "what
-resolves this finding?" without a graph walk at request time.
+resolves this finding?" without a graph walk at request time. `cscanner-server catalogue
+-catalogue <file> [-catalogue-out <file>]` is the import tool: it validates the file
+(refusing a cycle in the supersedence graph and a duplicate baseline), writes the canonical
+form with the transitively reduced graph and the `superseded_by` inverse, and prints the
+input and output SHA-256 so the import can be recorded.
 
 #### 6.1.2 Resolution rules
 

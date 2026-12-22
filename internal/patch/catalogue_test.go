@@ -1,6 +1,7 @@
 package patch
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -228,6 +229,104 @@ func TestLoadRejectsBadCatalogue(t *testing.T) {
 				t.Fatal("Load accepted an invalid catalogue")
 			}
 		})
+	}
+}
+
+func TestLoadRejectsCyclesAndDuplicateBaselines(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  string
+		want string
+	}{
+		{"self cycle", `{"catalogue_version":"1","entries":[{"id":"KB1","supersedes":["KB1"]}]}`, "cycle"},
+		{"two-node cycle", `{"catalogue_version":"1","entries":[{"id":"KB1","supersedes":["KB2"]},{"id":"KB2","supersedes":["KB1"]}]}`, "cycle"},
+		{"inverse cycle", `{"catalogue_version":"1","entries":[{"id":"KB1","superseded_by":["KB2"]},{"id":"KB2","superseded_by":["KB1"]}]}`, "cycle"},
+		{"duplicate baseline", `{"catalogue_version":"1","baselines":[{"os_product":"Windows 11","os_release":"24H2","minimum_build":1,"cycle_at":"2026-11-01T00:00:00Z"},{"os_product":"windows 11","os_release":"24h2","minimum_build":2,"cycle_at":"2026-11-01T00:00:00Z"}]}`, "duplicate baseline"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(strings.NewReader(tc.doc))
+			if err == nil {
+				t.Fatalf("Load accepted an invalid catalogue (%s)", tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want it to mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// Canonical reduces the supersedence graph transitively and fills in the
+// superseded_by inverse, so the stored catalogue carries one direct graph.
+func TestCanonicalReducesGraphAndFillsTheInverse(t *testing.T) {
+	c := newCatalogue(t, []Entry{
+		{ID: "KB1"},
+		{ID: "KB2", Supersedes: []string{"KB1"}},
+		{ID: "KB3", Supersedes: []string{"KB1", "KB2"}},
+		{ID: "KB9", SupersededBy: []string{"KB3"}},
+	}, nil)
+	canonical := c.Canonical()
+	byID := make(map[string]Entry, len(canonical.Entries))
+	for i, e := range canonical.Entries {
+		byID[e.ID] = e
+		if i > 0 && canonical.Entries[i-1].ID >= e.ID {
+			t.Errorf("canonical entries are not sorted: %q then %q", canonical.Entries[i-1].ID, e.ID)
+		}
+	}
+	if got := strings.Join(byID["KB3"].Supersedes, ","); got != "KB2,KB9" {
+		t.Errorf("KB3 supersedes = %q, want the reduced direct edges KB2,KB9", got)
+	}
+	if got := strings.Join(byID["KB2"].Supersedes, ","); got != "KB1" {
+		t.Errorf("KB2 supersedes = %q, want KB1", got)
+	}
+	if got := strings.Join(byID["KB1"].SupersededBy, ","); got != "KB2" {
+		t.Errorf("KB1 superseded_by = %q, want KB2", got)
+	}
+	if got := strings.Join(byID["KB2"].SupersededBy, ","); got != "KB3" {
+		t.Errorf("KB2 superseded_by = %q, want KB3", got)
+	}
+	if got := strings.Join(byID["KB9"].SupersededBy, ","); got != "KB3" {
+		t.Errorf("KB9 superseded_by = %q, want KB3", got)
+	}
+	// The original catalogue is not rewritten by Canonical.
+	if got := strings.Join(c.Entries[2].Supersedes, ","); got != "KB1,KB2" {
+		t.Errorf("input entry changed: KB3 supersedes = %q, want KB1,KB2", got)
+	}
+}
+
+// Equivalent catalogues expressed with either edge field produce the same
+// canonical bytes, and the normalized catalogue still assesses correctly.
+func TestCanonicalJSONIsDeterministic(t *testing.T) {
+	forward := newCatalogue(t, []Entry{
+		{ID: "KB2", Supersedes: []string{"KB1"}},
+		{ID: "KB1", Supersedes: []string{"KB0"}},
+		{ID: "KB0"},
+		{ID: "KB3", Supersedes: []string{"KB1"}},
+	}, nil)
+	inverse := newCatalogue(t, []Entry{
+		{ID: "KB3"},
+		{ID: "KB0", SupersededBy: []string{"KB1"}},
+		{ID: "KB2"},
+		{ID: "KB1", SupersededBy: []string{"KB2", "KB3"}},
+	}, nil)
+	a, err := forward.CanonicalJSON()
+	if err != nil {
+		t.Fatalf("CanonicalJSON forward: %v", err)
+	}
+	b, err := inverse.CanonicalJSON()
+	if err != nil {
+		t.Fatalf("CanonicalJSON inverse: %v", err)
+	}
+	if !bytes.Equal(a, b) {
+		t.Errorf("canonical bytes differ for equivalent catalogues:\n%s\n---\n%s", a, b)
+	}
+	reloaded, err := Load(bytes.NewReader(a))
+	if err != nil {
+		t.Fatalf("loading the canonical catalogue: %v", err)
+	}
+	v := reloaded.Assess(state([]string{"KB2"}, nil), assessmentTime)
+	if ids := identifiers(v); len(ids) != 1 || ids[0] != "KB:KB3" {
+		t.Errorf("findings after reload = %v, want only KB3 outstanding", ids)
 	}
 }
 

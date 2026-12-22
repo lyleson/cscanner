@@ -10,8 +10,9 @@ corresponding binaries exist; the requirements here are permanent.
 > `-database-url` (or `CSCANNER_DATABASE_URL`) is set; PostgreSQL is the shared store and
 > the default target. Schema migrations apply automatically on open and
 > `-migrate` applies them and exits. The patch catalogue is a JSON file passed with
-> `-catalogue` (entities in [`ARCHITECTURE.md`](ARCHITECTURE.md) §6.1); without one,
-> devices report `catalogue_gap`. The Agent CA, policy signing key, audit trail, TLS
+> `-catalogue` (entities in [`ARCHITECTURE.md`](ARCHITECTURE.md) §6.1), prepared with
+> `cscanner-server catalogue` (§2 step 4); without one, devices report `catalogue_gap`.
+> The Agent CA, policy signing key, audit trail, TLS
 > material and vulnerability intelligence file still live in `-data-dir`; `external_url`,
 > `ca_cert`, `agent_ca_key`, `policy_signing_key` and `update_origin` remain target-only
 > keys and are refused by the configuration parser. TLS, agent authentication and operator authentication **are**
@@ -86,6 +87,17 @@ database growth and retention accordingly.
    password is not stored and the command refuses a file that already holds accounts.
    Without `-database-url` the JSON document store migrates itself on open and `migrate`
    is refused.
+
+   A patch catalogue is validated and normalized before it is served:
+
+   ```bash
+   cscanner-server catalogue -catalogue vendor.json -catalogue-out /etc/cscanner/catalogue.json
+   ```
+
+   The command refuses a supersedence cycle and a duplicate baseline, writes the normalized
+   catalogue with the transitively reduced supersedence graph and the `superseded_by`
+   inverse, and prints the input and output SHA-256 hashes for the change record. Without
+   `-catalogue-out` it only validates and prints the summary.
 
 5. **Service unit** (systemd):
 
