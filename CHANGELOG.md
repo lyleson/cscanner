@@ -38,6 +38,16 @@ exists for `0.1.0-alpha.1`.
 - Normalized `examples/catalogue.json` with the new command.
 - Updated `ARCHITECTURE.md` (§6.1.1, §4), `DEPLOYMENT.md`, `DEVELOPMENT.md` and `README.md`.
 
+### Group-scoped enrollment tokens (increment 38, after 0.3.0-alpha.1)
+
+- An enrollment token entry may carry an optional `group`. The device it enrolls starts in
+  that group in the same write that spends the token, so a rollout wave can target it by
+  name from the first sync. The agent cannot choose its group.
+- An invalid group name in the token file is refused at load, and the token file decoder
+  still rejects unknown fields.
+- Updated `AGENT_SPEC.md` (§4.2), `THREAT_MODEL.md` (TB6), `DEPLOYMENT.md`, `DEVELOPMENT.md`
+  and `README.md`.
+
 ## Laboratory release 0.3.0-alpha.1 (published as GitHub prereleases, 2026-12-22)
 
 Release `0.3.0-alpha.1` is the laboratory release after `0.2.0-alpha.1`. It ships the three

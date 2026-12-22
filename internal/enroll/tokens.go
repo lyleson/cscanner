@@ -36,17 +36,21 @@ var (
 const minTokenLength = 16
 
 // Token is one single-use enrollment token. Server state keeps only its hash.
+// A token may name a group: the device it enrolls starts in that group, which a
+// rollout wave can target by name, and the agent cannot choose it.
 type Token struct {
 	Token     string    `json:"token"`
 	Label     string    `json:"label,omitempty"`
+	Group     string    `json:"group,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // TokenSet is the operator's enrollment token file:
 //
-//	{"tokens": [{"token": "…", "label": "site-a", "expires_at": "2026-12-31T00:00:00Z"}]}
+//	{"tokens": [{"token": "…", "label": "site-a", "expires_at": "2026-12-31T00:00:00Z", "group": "ring-1"}]}
 //
-// It is a secret file, so it is loaded from disk rather than served by the API.
+// The optional group scopes the token: the enrolled device starts in it. It is a
+// secret file, so it is loaded from disk rather than served by the API.
 type TokenSet struct {
 	Tokens []Token `json:"tokens"`
 }
@@ -64,8 +68,12 @@ func LoadTokens(r io.Reader) (*TokenSet, error) {
 	for i := range set.Tokens {
 		tok := &set.Tokens[i]
 		tok.Token = strings.TrimSpace(tok.Token)
+		tok.Group = strings.TrimSpace(tok.Group)
 		if len(tok.Token) < minTokenLength {
 			return nil, fmt.Errorf("tokens[%d]: token is shorter than %d characters", i, minTokenLength)
+		}
+		if tok.Group != "" && !validGroup(tok.Group) {
+			return nil, fmt.Errorf("tokens[%d]: group %q is not valid; use letters, digits, '-', '_' and '.' (at most 64 characters)", i, tok.Group)
 		}
 		if _, dup := seen[tok.Token]; dup {
 			return nil, fmt.Errorf("tokens[%d]: duplicate token", i)
@@ -105,6 +113,23 @@ func (t *TokenSet) Find(raw string, now time.Time) (*Token, error) {
 		return &t.Tokens[i], nil
 	}
 	return nil, ErrTokenUnknown
+}
+
+// validGroup accepts the same group names the server accepts for a device
+// group: a short identifier with no spaces or path separators.
+func validGroup(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // Hash is what the server stores for a spent token, so the token itself is

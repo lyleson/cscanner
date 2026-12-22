@@ -1032,6 +1032,9 @@ type Enrollment struct {
 	TokenHash string
 	Agent     v1.AgentInfo
 	Identity  Identity
+	// Group is the optional group the enrollment token scopes: the enrolled
+	// device starts in it, which a rollout wave can then target by name.
+	Group string
 }
 
 // EnrollDevice records a newly issued identity and spends the enrollment token
@@ -1047,6 +1050,9 @@ func (s *Store) EnrollDevice(e Enrollment, at time.Time) error {
 	if use, used := s.state.EnrollmentTokens[e.TokenHash]; used {
 		return fmt.Errorf("%w (already used by device %s at %s)",
 			ErrTokenUsed, use.DeviceID, use.UsedAt.Format(time.RFC3339))
+	}
+	if e.Group != "" && !validName(e.Group) {
+		return fmt.Errorf("%w: %q", ErrInvalidGroup, e.Group)
 	}
 
 	var previous *Device
@@ -1064,6 +1070,9 @@ func (s *Store) EnrollDevice(e Enrollment, at time.Time) error {
 	dev.Arch = e.Agent.Arch
 	dev.AgentVersion = e.Agent.Version
 	dev.Channel = e.Agent.Channel
+	if e.Group != "" {
+		dev.Group = e.Group
+	}
 
 	identity := e.Identity
 	identity.Epoch = 1

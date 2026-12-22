@@ -281,8 +281,10 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
   -server-ca /etc/cscanner/tls/server-ca.crt -enroll-token <one-time-token>
 ```
 
-- `enroll-tokens.json` is `{"tokens":[{"token":"…","label":"host-01","expires_at":"…"}]}`.
-  A spent token is recorded (as a hash) in the server's state document and cannot be reused.
+- `enroll-tokens.json` is `{"tokens":[{"token":"…","label":"host-01","expires_at":"…","group":"win-servers"}]}`.
+  `group` is optional; when present the device starts in that group, so a rollout wave can
+  target it by name. A spent token is recorded (as a hash) in the server's state document and
+  cannot be reused.
 - `users.json` is `{"users":[{"username":"alice","role":"admin","password_hash":"pbkdf2-sha256$…"}]}`.
   Create and extend it with `-add-operator <user> [-role admin|viewer] -users-file <path>`, which
   hashes the password, writes the file `0600` and keeps it out of a shell history. At least one

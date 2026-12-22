@@ -88,7 +88,8 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().UTC()
-	if _, err := s.enroll.Tokens.Find(req.Token, now); err != nil {
+	token, err := s.enroll.Tokens.Find(req.Token, now)
+	if err != nil {
 		// One answer for unknown, expired and spent tokens. The token is a
 		// secret, and telling a caller which of the three it hit helps only the
 		// caller.
@@ -122,6 +123,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		DeviceID:  deviceID,
 		TokenHash: enroll.Hash(req.Token),
 		Agent:     req.Agent,
+		Group:     token.Group,
 		Identity: store.Identity{
 			Fingerprint: issued.Fingerprint,
 			Serial:      issued.Serial,
@@ -147,6 +149,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		"platform", req.Agent.Platform,
 		"arch", req.Agent.Arch,
 		"agent_version", req.Agent.Version,
+		"group", token.Group,
 		"certificate_fingerprint", issued.Fingerprint,
 		"certificate_expires_at", issued.ExpiresAt,
 	)

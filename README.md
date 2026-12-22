@@ -328,7 +328,9 @@ can assess against before replacing it with vendor data. Without one, every devi
 Enrollment is opt-in and takes two files: `-enroll-token-file` (the single-use tokens, see
 [`AGENT_SPEC.md`](AGENT_SPEC.md) §6.5) and `-users-file` (the operator accounts, one of which
 must be an `admin`, because an identity that cannot be revoked is not an identity). Both are
-required together. The agent passes `-enroll-token` once; it stores the issued identity at
+required together. An entry in the token file may name a `group`
+(`{"token":…,"label":…,"expires_at":…,"group":"ring-1"}`); the device it enrolls starts
+in that group. The agent passes `-enroll-token` once; it stores the issued identity at
 `0600` in `-state-dir` and reuses it from then on.
 
 Policy is optional and requires enrollment: pass `-policy <file>` to publish a revision. Its

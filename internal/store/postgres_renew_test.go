@@ -6,6 +6,31 @@ import (
 	"time"
 )
 
+// A group-scoped enrollment token puts the new device in that group on
+// PostgreSQL too, and an invalid group is refused before the token is spent.
+func TestPostgresEnrollDeviceUsesTokenGroup(t *testing.T) {
+	pg := openTestPostgres(t)
+	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	uuid := "0f5f2c1e-5b6a-4d7e-8f00-556677889900"
+	e := testEnrollment(uuid, "token-group-pg", now)
+	e.Group = "ring-pg"
+	if err := pg.EnrollDevice(e, now); err != nil {
+		t.Fatalf("EnrollDevice: %v", err)
+	}
+	var group string
+	if err := pg.db.QueryRow(`SELECT group_name FROM devices WHERE uuid = $1`, uuid).Scan(&group); err != nil {
+		t.Fatalf("reading device group: %v", err)
+	}
+	if group != "ring-pg" {
+		t.Errorf("group_name = %q, want ring-pg", group)
+	}
+	bad := testEnrollment("0f5f2c1e-5b6a-4d7e-8f00-556677889901", "token-group-pg-bad", now)
+	bad.Group = "not a group"
+	if err := pg.EnrollDevice(bad, now); !errors.Is(err, ErrInvalidGroup) {
+		t.Errorf("invalid token group = %v, want ErrInvalidGroup", err)
+	}
+}
+
 // Cancellation and expiry on PostgreSQL close pending jobs and refuse work
 // that is already closed.
 func TestPostgresJobCancellationAndExpiry(t *testing.T) {

@@ -642,6 +642,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 35 | Agent certificate renewal and revocation handling: authenticated `POST /api/v1/identity/renew` over the current enrolled identity (mTLS + signed envelope), same device id and epoch, new key recorded so the old key stops verifying, refusal of revoked or stale certificates; agent renews within 30 days of expiry, persists the `revoked` marker across restarts, and reports it in diagnostics | done |
 | 36 | Job expiry and cancellation: pending jobs past their window become `expired` on a periodic sweep and late results are refused; admin-only audited `POST /api/v1/admin/jobs/{id}/cancel` closes pending work as `cancelled`; CLI `job cancel` | done |
 | 37 | Catalogue import tooling: validate a catalogue file, refuse a supersedence cycle or duplicate baseline, write the canonical normalized form with the transitively reduced graph and `superseded_by` inverse, and print input/output SHA-256 | done |
+| 38 | Group-scoped enrollment tokens: an optional `group` on a token puts the enrolled device in that group from the first sync; invalid group names refuse the token file; JSON and PostgreSQL stores apply the group in the enrollment write | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -815,6 +816,18 @@ writes the canonical file atomically and prints the output SHA-256 as well. Cove
 `TestRunCatalogueImportRefusesCycleAndWritesNothing`. The example catalogue in
 `examples/catalogue.json` was normalized with the new command before the change was
 committed.
+
+Increment 38 added group scoping to enrollment tokens. A token entry may carry an optional
+`group`; the token loader refuses a name that is not a valid group identifier (the same
+letters, digits, `-`, `_` and `.` rule a device group uses, at most 64 characters), and the
+server passes the token's group into the enrollment write. Both stores put the new device in
+that group in the same write that spends the token, so a rollout wave can target the group
+from the device's first sync and the agent cannot choose its own group. A token without a
+`group` enrolls the device into no group, and the operator can still change a device's group
+later through `POST /api/v1/admin/device-group`. Covered by
+`TestEnrollDeviceUsesTokenGroup`, `TestGroupScopedEnrollmentTokenSetsDeviceGroup`,
+`TestPostgresEnrollDeviceUsesTokenGroup` (PostgreSQL contract test) and the token-loading
+cases in `TestTokenSetFindsAndExpires` and `TestLoadTokensRejectsBadFiles`.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

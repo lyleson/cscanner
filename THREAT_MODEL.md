@@ -182,9 +182,11 @@ its certificate over that identity before the 365-day expiry (`AGENT_SPEC.md` §
 server requires the current certificate on record, keeps the device id and epoch, records
 the new key so the previous key can no longer sign requests, and refuses a revoked identity.
 The agent persists a `revoked` marker when the server reports `device_revoked` and stops
-contacting the server across restarts. Not implemented from this table: token scoping to a
-group and the approval/review queue, and CRL/OCSP distribution of revoked certificates
-(revocation is enforced by the server from the stored identity on every request).
+contacting the server across restarts. An enrollment token may name a group, and the device
+it enrolls starts in that group, which a rollout wave can target by name; the group is the
+server's record and the agent cannot choose it. Not implemented from this table: the
+approval/review queue, and CRL/OCSP distribution of revoked certificates (revocation is
+enforced by the server from the stored identity on every request).
 
 ## 4. Supply chain (A7)
 

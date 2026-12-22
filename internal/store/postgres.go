@@ -236,6 +236,9 @@ func channelDevices(ctx context.Context, tx *sql.Tx, channel string) ([]*Device,
 // EnrollDevice spends the token and records the identity in one transaction, so
 // the same token cannot enroll two devices even under a concurrent race.
 func (p *Postgres) EnrollDevice(e Enrollment, at time.Time) error {
+	if e.Group != "" && !validName(e.Group) {
+		return fmt.Errorf("%w: %q", ErrInvalidGroup, e.Group)
+	}
 	return p.inTx(func(ctx context.Context, tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `
 INSERT INTO enrollment_tokens (token_hash, device_id, used_at)
@@ -266,6 +269,9 @@ ON CONFLICT (token_hash) DO NOTHING`, e.TokenHash, e.DeviceID, at.UTC())
 		dev.Arch = e.Agent.Arch
 		dev.AgentVersion = e.Agent.Version
 		dev.Channel = e.Agent.Channel
+		if e.Group != "" {
+			dev.Group = e.Group
+		}
 		identity := e.Identity
 		identity.Epoch = 1
 		if dev.Identity != nil {

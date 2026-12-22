@@ -113,9 +113,12 @@ NOT silently re-enroll with a stale token.
 **As implemented in this build** (wire format in §6.5):
 
 - Tokens are single-use entries in a JSON file the server loads at start
-  (`-enroll-token-file`), each with a `label` and `expires_at`. Only the token's SHA-256 is
-  stored once it is spent, and that ledger is persisted, so a token enrolls exactly one
-  device and cannot be replayed after a restart. Tokens are not yet scoped to a group.
+  (`-enroll-token-file`), each with a `label`, an `expires_at` and an optional `group`. Only
+  the token's SHA-256 is stored once it is spent, and that ledger is persisted, so a token
+  enrolls exactly one device and cannot be replayed after a restart. A token that names a
+  `group` enrolls its device into that group, so a rollout wave can target the group by name
+  from the first sync without an operator moving the device by hand. An invalid group name
+  refuses the token file at load; a token without one leaves the device in no group.
 - Proof of possession is the PEM PKCS#10 certificate request the agent signs with the key it
   keeps; a request whose signature does not verify is refused.
 - The server chooses the device id and returns it. An `agent.uuid` supplied in the request is

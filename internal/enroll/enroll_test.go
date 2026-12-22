@@ -125,14 +125,14 @@ func TestIssueRejectsUnusableRequest(t *testing.T) {
 
 func TestTokenSetFindsAndExpires(t *testing.T) {
 	set, err := LoadTokens(strings.NewReader(`{"tokens": [
-		{"token": "token-aaaaaaaaaaaaaaaa", "label": "a", "expires_at": "2026-12-01T00:00:00Z"},
+		{"token": "token-aaaaaaaaaaaaaaaa", "label": "a", "group": "ring-1", "expires_at": "2026-12-01T00:00:00Z"},
 		{"token": "token-bbbbbbbbbbbbbbbb", "label": "b", "expires_at": "2026-01-01T00:00:00Z"}
 	]}`))
 	if err != nil {
 		t.Fatalf("LoadTokens: %v", err)
 	}
-	if tok, err := set.Find("token-aaaaaaaaaaaaaaaa", testNow); err != nil || tok.Label != "a" {
-		t.Errorf("Find(valid) = %+v, %v; want token a", tok, err)
+	if tok, err := set.Find("token-aaaaaaaaaaaaaaaa", testNow); err != nil || tok.Label != "a" || tok.Group != "ring-1" {
+		t.Errorf("Find(valid) = %+v, %v; want token a scoped to ring-1", tok, err)
 	}
 	if _, err := set.Find("token-bbbbbbbbbbbbbbbb", testNow); !errors.Is(err, ErrTokenExpired) {
 		t.Errorf("Find(expired) = %v, want ErrTokenExpired", err)
@@ -151,6 +151,8 @@ func TestLoadTokensRejectsBadFiles(t *testing.T) {
 		`{"tokens": [{"token": "short"}]}`,
 		`{"tokens": [{"token": "token-aaaaaaaaaaaaaaaa"}, {"token": "token-aaaaaaaaaaaaaaaa"}]}`,
 		`{"tokens": [{"token": "token-aaaaaaaaaaaaaaaa", "ttl": 5}]}`,
+		`{"tokens": [{"token": "token-aaaaaaaaaaaaaaaa", "group": "not a group"}]}`,
+		`{"tokens": [{"token": "token-aaaaaaaaaaaaaaaa", "group": "group/slash"}]}`,
 	} {
 		if _, err := LoadTokens(strings.NewReader(doc)); err == nil {
 			t.Errorf("LoadTokens accepted %s", doc)

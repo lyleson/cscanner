@@ -51,8 +51,14 @@ func newEnrolledServer(t *testing.T) (*httptest.Server, *store.Store, *enroll.Au
 // operator requests in the test were recorded in.
 func newEnrolledServerWith(t *testing.T) (*httptest.Server, *store.Store, *enroll.Authority, *policy.SigningKey, string) {
 	t.Helper()
-	tokens, err := enroll.LoadTokens(strings.NewReader(
-		`{"tokens": [{"token": "` + testEnrollToken + `", "label": "test", "expires_at": "2028-01-01T00:00:00Z"}]}`))
+	return newEnrolledServerWithTokens(t, `{"tokens": [{"token": "`+testEnrollToken+`", "label": "test", "expires_at": "2028-01-01T00:00:00Z"}]}`)
+}
+
+// newEnrolledServerWithTokens is newEnrolledServerWith with a caller-supplied
+// enrollment token file, for tests that need extra token fields.
+func newEnrolledServerWithTokens(t *testing.T, tokensJSON string) (*httptest.Server, *store.Store, *enroll.Authority, *policy.SigningKey, string) {
+	t.Helper()
+	tokens, err := enroll.LoadTokens(strings.NewReader(tokensJSON))
 	if err != nil {
 		t.Fatalf("loading tokens: %v", err)
 	}
@@ -303,6 +309,46 @@ func TestEnrollIssuesServerSideIdentity(t *testing.T) {
 	resp, payload := syncAs(t, srv, device, syncBodyFor(device.ID))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("enrolled sync status = %d, want 200; body: %s", resp.StatusCode, payload)
+	}
+}
+
+// A token that names a group enrolls its device into that group, so a rollout
+// wave can target the group from the first sync without an operator moving the
+// device by hand.
+func TestGroupScopedEnrollmentTokenSetsDeviceGroup(t *testing.T) {
+	tokens := `{"tokens": [{"token": "group-token-0123456789abcd", "label": "site-a", "group": "ring-1", "expires_at": "2028-01-01T00:00:00Z"}]}`
+	srv, _, _, _, _ := newEnrolledServerWithTokens(t, tokens)
+	body, _ := enrollBody(t, "group-token-0123456789abcd")
+	resp, payload := post(t, srv, v1.PathEnroll, body, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("enroll status = %d, want 201; body: %s", resp.StatusCode, payload)
+	}
+	approve := `{"channel":"stable","release":"0.3.0","sha256":"` + testApprovalSHA + `"}`
+	if resp, payload := post(t, srv, v1.PathReleases, approve, adminAuth()); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("approving release: %d %s", resp.StatusCode, payload)
+	}
+	roll := postRollout(t, srv, `{"channel":"stable","waves":[{"percent":0,"groups":["ring-1"]}]}`)
+	req, err := http.NewRequest(http.MethodGet, srv.URL+v1.PathRolloutPrefix+roll.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range viewerAuth() {
+		req.Header.Set(k, v)
+	}
+	viewResp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET rollout: %v", err)
+	}
+	defer viewResp.Body.Close()
+	var out v1.RolloutResponse
+	if err := json.NewDecoder(viewResp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if viewResp.StatusCode != http.StatusOK {
+		t.Fatalf("rollout status = %d, want 200", viewResp.StatusCode)
+	}
+	if len(out.Rollout.Waves) != 1 || out.Rollout.Waves[0].Devices != 1 {
+		t.Fatalf("waves = %+v, want the enrolled device in group ring-1", out.Rollout.Waves)
 	}
 }
 
