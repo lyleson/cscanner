@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -66,9 +67,16 @@ func TestRolloutGatesTheChannelByWaveAndReportsProgress(t *testing.T) {
 		t.Fatalf("list status = %d: %s", resp.StatusCode, payload)
 	}
 
+	// The wave assignment hashes the device id with the rollout id, and the
+	// rollout id is random, so a fixed device count can land almost all devices
+	// in one wave. Add devices until the first wave has two (one to install and
+	// one to report a failure) and the second wave has at least one.
 	var offered, withheld []string
-	for i := 0; i < 10; i++ {
-		uuid := "device-" + string(rune('a'+i))
+	for i := 0; len(offered) < 2 || len(withheld) == 0; i++ {
+		if i >= 200 {
+			t.Fatalf("offered %d devices, withheld from %d; want both waves populated", len(offered), len(withheld))
+		}
+		uuid := fmt.Sprintf("device-%03d", i)
 		if out := syncAgent(t, srv, uuid, "stable", "0.2.0", nil); out.Update != nil {
 			if out.Update.Release != "0.3.0" || out.Update.SHA256 != testApprovalSHA {
 				t.Fatalf("%s got %+v, want the approved release", uuid, out.Update)
@@ -77,9 +85,6 @@ func TestRolloutGatesTheChannelByWaveAndReportsProgress(t *testing.T) {
 		} else {
 			withheld = append(withheld, uuid)
 		}
-	}
-	if len(offered) == 0 || len(withheld) == 0 {
-		t.Fatalf("offered %d devices, withheld from %d; want both waves populated", len(offered), len(withheld))
 	}
 
 	// One device in the first wave installs the release; another reports that
