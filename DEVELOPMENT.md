@@ -616,6 +616,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 32 | Agent diagnostics and redacted support bundle: `-diag`, `-diag-connectivity` and `-support-bundle` over local state (health, module status, queue, last sync, TUF state, installed versions); manifest-first ZIP with redaction and no automatic upload | done |
 | 33 | Agent local diagnostics IPC: root-only unix socket and Administrators-only named pipe, kernel peer UID / Windows client token authentication, newline-delimited JSON `ping`/`diagnostics`/`support_bundle` operations, `-diag-ipc` client mode | done |
 | 34 | Support bundle upload: authenticated `POST /api/v1/diag/bundle` (agent mTLS + signed envelope), archive/manifest validation, 0600 storage in `<data-dir>/diag-bundles/`, explicit `upload_bundle` IPC operation and `-support-bundle-upload` command; elevated Windows admin-only pipe/token verification | done (real Windows admin check run on an elevated account; CI Windows runner exercises it when elevated) |
+| 35 | Agent certificate renewal and revocation handling: authenticated `POST /api/v1/identity/renew` over the current enrolled identity (mTLS + signed envelope), same device id and epoch, new key recorded so the old key stops verifying, refusal of revoked or stale certificates; agent renews within 30 days of expiry, persists the `revoked` marker across restarts, and reports it in diagnostics | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -731,6 +732,34 @@ loop never uploads. Tests: `TestDiagBundleUploadStoresAuthenticatedBundle`,
 `TestDiagBundleUploadRejectsInvalidBundles`, `TestUploadSupportBundleUsesSignedEnvelope`,
 `TestIPCOperationsUploadOnlyWhenExplicitlyRequested` and
 `TestIPCRefusedCallerCannotUploadBundle`.
+
+Increment 35 added certificate renewal and revocation handling over the enrolled mutual TLS
+identity. `POST /api/v1/identity/renew` takes `{"protocol":1,"agent":{...},"csr":"..."}`
+and authenticates exactly like sync: mutual TLS with the issued certificate and the signed
+envelope over the exact body. No enrollment token is used. The server requires the presented
+certificate's fingerprint to match the current identity on record, issues a certificate for
+the same device id, and keeps the enrollment epoch while replacing fingerprint, serial,
+expiry and request-signing public key in one store write (JSON document and PostgreSQL). The
+previous key therefore stops verifying request envelopes immediately, even while its
+certificate is still unexpired. A revoked identity is refused with `403 device_revoked`, and
+the revocation is never cleared. The agent renews during sync when the stored certificate is
+within 30 days of expiry: it generates a fresh Ed25519 key and CSR, signs with the current
+credential, saves the new `<state-dir>/credential.json` atomically at `0600` (keeping the
+device id and pinned policy key) and drops idle connections. When the server reports
+`device_revoked`, the agent writes `<state-dir>/revoked` at `0600`, stays revoked across
+restarts, makes no further requests, and reports `identity.revoked` with an issue in `-diag`.
+Revocation is enforced by the server from the stored identity on every request; there is no
+CRL or OCSP distribution. Tests: `TestIdentityRenewIssuesNewCertificateForSameDevice`,
+`TestIdentityRenewRequiresClientCertificate`, `TestIdentityRenewRefusedForRevokedDevice`,
+`TestIdentityRenewRejectsStaleCertificateAfterRenewal`,
+`TestIdentityRenewRejectsMismatchedDeviceAndBadCSR`,
+`TestIdentityRenewNotImplementedWithoutEnrollment`,
+`TestRenewIdentityBeforeExpiryReplacesCredential`,
+`TestRenewIdentitySkippedWhenCertificateNotNearExpiry`,
+`TestRenewIdentityRefusedWhenRevokedPersistsState`,
+`TestRenewIdentityRejectsChangedDeviceID`, `TestRenewIdentityKeepsEpochAndRefusesRevoked`
+and `TestPostgresRenewIdentityAndRevocation` (PostgreSQL contract test, CI `PostgreSQL store`
+job).
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

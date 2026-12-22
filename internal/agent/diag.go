@@ -123,6 +123,7 @@ type IdentityDiag struct {
 	Enrolled             bool       `json:"enrolled"`
 	DeviceID             string     `json:"device_id,omitempty"`
 	CertificateExpiresAt *time.Time `json:"certificate_expires_at,omitempty"`
+	Revoked              bool       `json:"revoked,omitempty"`
 }
 
 // TUFDiag is the persisted TUF metadata and update state.
@@ -243,6 +244,10 @@ func Diagnose(ctx context.Context, cfg Config, opts DiagOptions) (*Diagnostics, 
 	} else {
 		d.Identity.Enrolled = true
 		d.Identity.DeviceID = cred.DeviceID
+		d.Identity.Revoked = revokedMarkerPresent(cfg.StateDir)
+		if d.Identity.Revoked {
+			addIssue("the server revoked this device identity; a new token and operator action are required", false)
+		}
 		if !cred.ExpiresAt.IsZero() {
 			expires := cred.ExpiresAt
 			d.Identity.CertificateExpiresAt = &expires

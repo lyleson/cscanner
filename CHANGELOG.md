@@ -14,6 +14,21 @@ exists for `0.1.0-alpha.1`.
 
 ## Unreleased
 
+### Agent certificate renewal and revocation handling (increment 35, after 0.2.0-alpha.1)
+
+- Added `POST /api/v1/identity/renew` for enrolled agents. It uses the same mutual TLS and
+  signed envelope as sync, never an enrollment token, and keeps the device id and enrollment
+  epoch. The server requires the current certificate on record, stores the renewed
+  fingerprint, serial, expiry and public key in one write, and refuses a revoked identity
+  with `device_revoked`.
+- The agent renews the certificate during sync when it expires within 30 days, generating a
+  new key and CSR and replacing `<state-dir>/credential.json` atomically at 0600. The old key
+  stops verifying requests as soon as the renewal is recorded.
+- When the server reports `device_revoked`, the agent persists `<state-dir>/revoked` across
+  restarts, stops contacting the server, and reports `identity.revoked` in `-diag`.
+- Updated `AGENT_SPEC.md` (§4.3, §6), `COMPATIBILITY.md` §4.2, `THREAT_MODEL.md` TB6,
+  `DEVELOPMENT.md` and `README.md`.
+
 ### Support bundle upload (increment 34, after 0.2.0-alpha.1)
 
 - Added `POST /api/v1/diag/bundle` for optional, operator-requested support bundle uploads.

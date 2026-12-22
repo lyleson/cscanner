@@ -922,6 +922,10 @@ var ErrTokenUsed = errors.New("enrollment token has already been used")
 // enrolled.
 var ErrUnknownDevice = errors.New("device is not enrolled")
 
+// ErrDeviceRevoked is returned when a certificate renewal is attempted for an
+// identity an operator ended. Renewal never reverses a revocation.
+var ErrDeviceRevoked = errors.New("device identity is revoked")
+
 // Enrollment is one accepted enrollment: the identity the server issued, the
 // token that authorised it and the agent that presented it.
 type Enrollment struct {
@@ -994,6 +998,43 @@ func (s *Store) Identity(deviceID string) (Identity, bool) {
 		return Identity{}, false
 	}
 	return *dev.Identity, true
+}
+
+// RenewIdentity replaces the certificate material of an existing identity
+// without changing the device id or the enrollment epoch. A revoked identity
+// cannot be renewed: revocation is an operator decision, not something a
+// renewal undoes.
+func (s *Store) RenewIdentity(deviceID string, identity Identity, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	dev, ok := s.state.Devices[deviceID]
+	if !ok || dev.Identity == nil {
+		return fmt.Errorf("%w: %s", ErrUnknownDevice, deviceID)
+	}
+	if dev.Identity.Revoked() {
+		return fmt.Errorf("%w: %s", ErrDeviceRevoked, deviceID)
+	}
+	if identity.Fingerprint == "" || identity.Serial == "" || identity.PublicKey == "" {
+		return errors.New("a renewed identity needs a fingerprint, serial and public key")
+	}
+	previous := *dev.Identity
+	next := identity
+	next.Epoch = dev.Identity.Epoch
+	next.RevokedAt = nil
+	next.RevokedReason = ""
+	if next.IssuedAt.IsZero() {
+		next.IssuedAt = at.UTC()
+	}
+	dev.Identity = &next
+	if s.dir == "" {
+		return nil
+	}
+	if err := s.persist(); err != nil {
+		dev.Identity = &previous
+		return err
+	}
+	return nil
 }
 
 // SetDeviceGroup records the group a device belongs to, which a rollout wave can

@@ -177,9 +177,14 @@ Ed25519 agent CA whose certificates carry client-authentication EKU only, operat
 revocation, and refusal of any sync from a device that is not enrolled or is revoked.
 Transport authentication is now enforced: a sync must present the issued certificate over
 mutual TLS and carry a signed envelope, so a caller cannot claim another device id in the
-body and a captured batch cannot be replayed (`AGENT_SPEC.md` §5). Not implemented from this
-table: token scoping to a group and the approval/review queue. Certificate renewal before the
-365-day expiry and revocation list distribution are also still manual.
+body and a captured batch cannot be replayed (`AGENT_SPEC.md` §5). An enrolled agent renews
+its certificate over that identity before the 365-day expiry (`AGENT_SPEC.md` §4.3); the
+server requires the current certificate on record, keeps the device id and epoch, records
+the new key so the previous key can no longer sign requests, and refuses a revoked identity.
+The agent persists a `revoked` marker when the server reports `device_revoked` and stops
+contacting the server across restarts. Not implemented from this table: token scoping to a
+group and the approval/review queue, and CRL/OCSP distribution of revoked certificates
+(revocation is enforced by the server from the stored identity on every request).
 
 ## 4. Supply chain (A7)
 

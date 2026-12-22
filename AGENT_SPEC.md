@@ -134,6 +134,39 @@ id from the certificate, refuses a body or envelope that names another device, a
 the signature against the key the certificate request carried at enrollment
 (`ARCHITECTURE.md` §4.4).
 
+### 4.3 Certificate renewal and revocation handling
+
+An enrolled agent renews its certificate over its existing enrolled identity, before the
+certificate expires: `POST /api/v1/identity/renew` carries a new PEM PKCS#10 certificate
+request, arrives over mutual TLS with the current certificate, and carries the signed
+envelope of §5 over the exact body. No enrollment token is involved. The server issues a
+certificate for the same device id and keeps the enrollment epoch; only the certificate
+fingerprint, serial, expiry and request-signing public key change. A certificate that is
+not the device's current certificate on record, a missing client certificate, a revoked
+identity and a body that names another device are refused before any certificate is issued.
+
+**As implemented in this build:**
+
+- The agent renews during a sync when the stored certificate expires within
+  `DefaultRenewBefore` (30 days). It generates a new Ed25519 key and CSR, signs the
+  request with the current credential, and after a valid response replaces
+  `<state-dir>/credential.json` atomically at `0600`. It keeps the device id and pinned
+  policy key, drops idle connections, and the next sync presents the renewed certificate.
+  A credential with no recorded expiry is left alone instead of renewing on every sync.
+- The server requires the presented certificate's SHA-256 fingerprint to match the
+  identity on record, and records the new certificate material in one store write (JSON
+  document or PostgreSQL). The old private key stops verifying request envelopes as soon
+  as the renewal is recorded, even though the old certificate is still within its validity
+  period; a client still presenting it is refused with `401 signature_invalid`.
+- A revoked identity cannot be renewed: the server answers `403 device_revoked` and the
+  stored identity is unchanged. On seeing `device_revoked` (from sync or renewal), the
+  agent writes `<state-dir>/revoked` at `0600`, records itself as revoked, stops contacting
+  the server, and keeps that state across restarts until an operator removes the marker
+  and re-enrolls with a new token. `-diag` reports `identity.revoked` and an issue.
+- Revocation is enforced by the server per request from the stored identity; there is no
+  CRL or OCSP distribution. A revoked device's certificate can still complete its TLS
+  handshake while it is unexpired, but every authenticated agent endpoint refuses it.
+
 ## 5. Transport and authentication
 
 - Outbound HTTPS only; mutual TLS with the agent certificate; TLS 1.2 minimum, 1.3 preferred.
@@ -175,6 +208,7 @@ All paths are versioned. Breaking changes require `/api/v2`.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `POST` | `/api/v1/enroll` | Enrollment |
+| `POST` | `/api/v1/identity/renew` | Renew the certificate of an enrolled identity |
 | `POST` | `/api/v1/sync` | Submit queued results; receive work and state |
 | `POST` | `/api/v1/heartbeat` | Liveness, health, queue depth (lightweight) |
 | `GET` | `/api/v1/policy/{revision}` | Fetch a policy document and its signature |

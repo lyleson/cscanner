@@ -62,7 +62,7 @@ func writeTestCredential(t *testing.T, dir string) {
 		CertificatePEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
 		PrivateKeyPEM:  string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})),
 		CAPEM:          "test-only",
-		ExpiresAt:      time.Now().Add(time.Hour),
+		ExpiresAt:      time.Now().Add(90 * 24 * time.Hour),
 	})
 	if err != nil {
 		t.Fatalf("saving credential: %v", err)

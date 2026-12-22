@@ -135,8 +135,11 @@ type Agent struct {
 	// credential is the server-issued identity, nil until this agent enrolls.
 	credential *credential
 	// revoked records that the server ended this identity, so the agent never
-	// silently re-enrolls with a stale token.
+	// silently re-enrolls with a stale token or renews the certificate.
 	revoked bool
+	// renewBefore is how long before certificate expiry the agent renews. New
+	// sets DefaultRenewBefore; tests lower it to exercise renewal.
+	renewBefore time.Duration
 	// minBackoff and maxBackoff are the retry bounds. They are fields rather
 	// than constants only so tests can shorten them; New always sets the
 	// defaults above.
@@ -248,8 +251,10 @@ func New(cfg Config) (*Agent, error) {
 		queue:            q,
 		maxBatch:         v1.MaxItemsPerSync,
 		credential:       cred,
+		revoked:          revokedMarkerPresent(cfg.StateDir),
 		minBackoff:       defaultMinBackoff,
 		maxBackoff:       defaultMaxBackoff,
+		renewBefore:      DefaultRenewBefore,
 		inventoryEnabled: true,
 		patchEnabled:     true,
 	}
@@ -446,6 +451,10 @@ func (a *Agent) SyncOnce(ctx context.Context) (resp *v1.SyncResponse, err error)
 	if err := a.ensureEnrolled(ctx); err != nil {
 		return nil, err
 	}
+	// Renew the certificate before expiry, over the current enrolled identity.
+	if err := a.renewIdentity(ctx); err != nil {
+		return nil, err
+	}
 
 	// Results are queued before they are sent, and only removed once the server
 	// accepts them, so a failed sync loses nothing.
@@ -493,6 +502,9 @@ func (a *Agent) SyncOnce(ctx context.Context) (resp *v1.SyncResponse, err error)
 		if jsonErr := json.Unmarshal(payload, &e); jsonErr == nil {
 			if e.Error == protocol.CodeDeviceRevoked {
 				a.revoked = true
+				if err := markRevoked(a.cfg.StateDir); err != nil {
+					a.log.Error("recording the revoked identity state", "error", err)
+				}
 			}
 			switch e.Error {
 			case protocol.CodeDeviceRevoked, protocol.CodeDeviceNotEnrolled,

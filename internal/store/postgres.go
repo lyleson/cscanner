@@ -295,6 +295,35 @@ func (p *Postgres) Identity(deviceID string) (Identity, bool) {
 	return out, found
 }
 
+// RenewIdentity replaces the certificate material of an unrevoked identity in
+// one transaction, keeping the device id and enrollment epoch.
+func (p *Postgres) RenewIdentity(deviceID string, identity Identity, at time.Time) error {
+	if identity.Fingerprint == "" || identity.Serial == "" || identity.PublicKey == "" {
+		return fmt.Errorf("a renewed identity needs a fingerprint, serial and public key")
+	}
+	return p.inTx(func(ctx context.Context, tx *sql.Tx) error {
+		dev, ok, err := lockDevice(ctx, tx, deviceID)
+		if err != nil {
+			return err
+		}
+		if !ok || dev.Identity == nil {
+			return fmt.Errorf("%w: %s", ErrUnknownDevice, deviceID)
+		}
+		if dev.Identity.Revoked() {
+			return fmt.Errorf("%w: %s", ErrDeviceRevoked, deviceID)
+		}
+		next := identity
+		next.Epoch = dev.Identity.Epoch
+		next.RevokedAt = nil
+		next.RevokedReason = ""
+		if next.IssuedAt.IsZero() {
+			next.IssuedAt = at.UTC()
+		}
+		dev.Identity = &next
+		return storeDevice(ctx, tx, dev)
+	})
+}
+
 // Revoke ends a device's identity.
 func (p *Postgres) Revoke(deviceID, reason string, at time.Time) (time.Time, error) {
 	var stamp time.Time

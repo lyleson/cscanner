@@ -28,6 +28,11 @@ const PathSync = "/api/v1/sync"
 // PathEnroll is the enrollment endpoint (AGENT_SPEC.md §4.2, §6.5).
 const PathEnroll = "/api/v1/enroll"
 
+// PathIdentityRenew is the certificate renewal endpoint for an already
+// enrolled agent (AGENT_SPEC.md §4.3). It requires the current certificate over
+// mutual TLS and a signed envelope, never an enrollment token.
+const PathIdentityRenew = "/api/v1/identity/renew"
+
 // PathRevoke is the operator endpoint that revokes a device identity. It takes
 // an operator account, never an agent certificate.
 const PathRevoke = "/api/v1/admin/revoke"
@@ -291,6 +296,38 @@ type EnrollResponse struct {
 	// omits it, and the agent then refuses to apply policy at all rather than
 	// trusting an unverifiable document.
 	PolicyKey string `json:"policy_key,omitempty"`
+}
+
+// IdentityRenewRequest is the body of POST /api/v1/identity/renew. It is sent
+// over the enrolled identity: mutual TLS with the current certificate and a
+// signed envelope over the exact body. The server keeps the device id and
+// issues a certificate for the new CSR key; the private key stays on the agent.
+type IdentityRenewRequest struct {
+	Protocol int       `json:"protocol"`
+	Agent    AgentInfo `json:"agent"`
+	CSR      string    `json:"csr"`
+}
+
+// Validate checks the structural fields the server needs before issuing.
+func (r IdentityRenewRequest) Validate() error {
+	if strings.TrimSpace(r.Agent.UUID) == "" {
+		return errors.New("agent.uuid is required")
+	}
+	if strings.TrimSpace(r.CSR) == "" {
+		return errors.New("csr is required")
+	}
+	return nil
+}
+
+// IdentityRenewResponse is the renewed certificate for the same device id.
+type IdentityRenewResponse struct {
+	Protocol    int        `json:"protocol"`
+	ServerTime  time.Time  `json:"server_time"`
+	DeviceID    string     `json:"device_id"`
+	Certificate string     `json:"certificate"`
+	CA          string     `json:"ca,omitempty"`
+	ExpiresAt   time.Time  `json:"expires_at"`
+	Sync        SyncLimits `json:"sync"`
 }
 
 // RevokeRequest is the body of POST /api/v1/admin/revoke.

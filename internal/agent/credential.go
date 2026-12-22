@@ -16,6 +16,11 @@ import (
 // credentialFileName is the server-issued identity inside the state directory.
 const credentialFileName = "credential.json"
 
+// revokedMarkerName records that the server reported this device identity as
+// revoked. It is persisted so a restarted agent keeps the revoked state and
+// does not retry as if nothing happened (AGENT_SPEC.md §4.2, §4.3).
+const revokedMarkerName = "revoked"
+
 // credential is the identity the server issued at enrollment.
 //
 // The certificate is bound to a device id the server chose, and the private key
@@ -62,6 +67,51 @@ func (c *credential) privateKey() (ed25519.PrivateKey, error) {
 		return nil, errors.New("the stored private key is not Ed25519")
 	}
 	return key, nil
+}
+
+// revokedMarkerPresent reports whether the server ended this identity earlier.
+func revokedMarkerPresent(stateDir string) bool {
+	if stateDir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(stateDir, revokedMarkerName))
+	return err == nil
+}
+
+// markRevoked persists the revoked state atomically at 0600. It is not an
+// identity proof, only the agent's record that an operator ended the identity.
+func markRevoked(stateDir string) error {
+	if stateDir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return fmt.Errorf("creating state directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(stateDir, "revoked-*")
+	if err != nil {
+		return fmt.Errorf("creating revoked marker: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return fmt.Errorf("securing revoked marker: %w", err)
+	}
+	if _, err := fmt.Fprintf(tmp, "%s\n", time.Now().UTC().Format(time.RFC3339)); err != nil {
+		tmp.Close()
+		return fmt.Errorf("writing revoked marker: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("syncing revoked marker: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("closing revoked marker: %w", err)
+	}
+	if err := os.Rename(tmpName, filepath.Join(stateDir, revokedMarkerName)); err != nil {
+		return fmt.Errorf("recording revoked marker: %w", err)
+	}
+	return nil
 }
 
 // loadCredential returns the stored credential, or nil when the agent has not
