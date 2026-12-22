@@ -1295,8 +1295,9 @@ A success clears both counts, an attempt during the cooldown does not extend it,
 table is bounded and evicted least-recently-used, so the control cannot be turned into a
 permanent lockout. The lock state is re-checked under the counter's lock before a failure is
 counted, so two requests that passed the check before either had hashed cannot lengthen the
-cooldown the first of them started. The source is the connection's own peer address, never a forwarded header,
-because a header would let a client choose its own bucket. Because a refused probe would
+cooldown the first of them started. The source is the connection's own peer address; a
+forwarded header is read only when that peer is a configured trusted reverse proxy
+(increment 40), because otherwise a header would let a client choose its own bucket. Because a refused probe would
 otherwise write a record per request, only the failure that starts a cooldown is audited
 (`auth.locked`); the probes during it are logged. The verifier also gives its single hashing slot
 back on every return path, including a panic while hashing, because one leaked slot would leave

@@ -88,6 +88,16 @@ func TestParseServerConfigRefusesBadInput(t *testing.T) {
 	}
 }
 
+func TestSplitCSVTrimsAndDropsEmptyEntries(t *testing.T) {
+	got := splitCSV(" 10.0.0.0/8, ,192.168.10.5,, ")
+	if len(got) != 2 || got[0] != "10.0.0.0/8" || got[1] != "192.168.10.5" {
+		t.Errorf("splitCSV = %#v, want [10.0.0.0/8 192.168.10.5]", got)
+	}
+	if got := splitCSV(" "); len(got) != 0 {
+		t.Errorf("splitCSV(blank) = %#v, want empty", got)
+	}
+}
+
 func TestApplyServerConfigKeepsExplicitFlagsAndEnvironment(t *testing.T) {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	addr := fs.String("addr", "127.0.0.1:8443", "")
