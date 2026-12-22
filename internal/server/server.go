@@ -133,6 +133,12 @@ type Server struct {
 	intelCancel    context.CancelFunc
 	intelRefreshMu sync.Mutex
 
+	// The job sweeper moves pending work whose window closed to expired. It
+	// runs for the lifetime of the listener.
+	jobSweepDone  chan struct{}
+	jobSweepStart sync.Once
+	jobSweepStop  sync.Once
+
 	// diagDir stores uploaded support bundles. diagMem is used only when the
 	// store has no directory (in-memory tests); diagMu guards it.
 	diagDir   string
@@ -232,6 +238,7 @@ func New(cfg Config) (*Server, error) {
 	if notifier != nil {
 		s.notifyDone = make(chan struct{})
 	}
+	s.jobSweepDone = make(chan struct{})
 	if cfg.Accounts != nil {
 		// One verifier for the process, so the bound on password hashing is
 		// process-wide rather than per connection (internal/accounts).
@@ -258,6 +265,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("POST "+v1.PathSync, s.handleSync)
 	mux.HandleFunc("GET "+v1.PathPolicyPrefix+"{revision}", s.handlePolicy)
 	mux.Handle("POST "+v1.PathJobs, s.operatorRoute(s.handleAssignJob))
+	mux.Handle("POST "+v1.PathJobPrefix+"{id}/cancel", s.operatorRoute(s.handleCancelJob))
 	// Release approvals: a viewer may read the decisions, an admin makes them.
 	mux.Handle("GET "+v1.PathReleases, s.operatorRoute(s.handleReleases))
 	mux.Handle("POST "+v1.PathReleases, s.operatorRoute(s.handleDecideRelease))
@@ -330,6 +338,7 @@ func (s *Server) TLS() bool { return s.http.TLSConfig != nil }
 func (s *Server) ListenAndServe() error {
 	s.startNotifier()
 	s.startIntelligenceLoop()
+	s.startJobSweeper()
 	var err error
 	if s.http.TLSConfig != nil {
 		err = s.http.ListenAndServeTLS("", "")
@@ -347,6 +356,7 @@ func (s *Server) ListenAndServe() error {
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.stopNotifier()
 	s.stopIntelligenceLoop()
+	s.stopJobSweeper()
 	return s.http.Shutdown(ctx)
 }
 

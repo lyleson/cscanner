@@ -640,6 +640,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 33 | Agent local diagnostics IPC: root-only unix socket and Administrators-only named pipe, kernel peer UID / Windows client token authentication, newline-delimited JSON `ping`/`diagnostics`/`support_bundle` operations, `-diag-ipc` client mode | done |
 | 34 | Support bundle upload: authenticated `POST /api/v1/diag/bundle` (agent mTLS + signed envelope), archive/manifest validation, 0600 storage in `<data-dir>/diag-bundles/`, explicit `upload_bundle` IPC operation and `-support-bundle-upload` command; elevated Windows admin-only pipe/token verification | done (real Windows admin check run on an elevated account; CI Windows runner exercises it when elevated) |
 | 35 | Agent certificate renewal and revocation handling: authenticated `POST /api/v1/identity/renew` over the current enrolled identity (mTLS + signed envelope), same device id and epoch, new key recorded so the old key stops verifying, refusal of revoked or stale certificates; agent renews within 30 days of expiry, persists the `revoked` marker across restarts, and reports it in diagnostics | done |
+| 36 | Job expiry and cancellation: pending jobs past their window become `expired` on a periodic sweep and late results are refused; admin-only audited `POST /api/v1/admin/jobs/{id}/cancel` closes pending work as `cancelled`; CLI `job cancel` | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -783,6 +784,20 @@ CRL or OCSP distribution. Tests: `TestIdentityRenewIssuesNewCertificateForSameDe
 `TestRenewIdentityRejectsChangedDeviceID`, `TestRenewIdentityKeepsEpochAndRefusesRevoked`
 and `TestPostgresRenewIdentityAndRevocation` (PostgreSQL contract test, CI `PostgreSQL store`
 job).
+
+Increment 36 added automatic job expiry and operator cancellation. A pending job whose window
+closes (`not_after`, or `deadline` when `not_after` is omitted) without a result is moved to
+`expired` by a one-minute sweep started with the listener, and once at startup; a result that
+arrives after the window is refused with `job_already_completed` and the job is recorded as
+expired in the same sync write. `POST /api/v1/admin/jobs/{id}/cancel` (admin role, audited as
+`job.cancel`, optional `reason`) closes a pending job as `cancelled` and refuses a job that
+already has a result, has expired or was cancelled with `409 job_already_completed`; an
+unknown id answers `404 unknown_job`. Neither terminal state is dispatched again, and the sync
+response and agent protocol are unchanged. `cscanner-cli job cancel [-reason TEXT] <job-id>`
+sends the same request. Covered by `TestJobExpiresWhenItsWindowCloses`,
+`TestJobCancellationClosesOnlyPendingWork`, `TestJobCanBeCancelledAndExpiresAfterItsWindow`,
+`TestJobCancelSendsReason` and `TestPostgresJobCancellationAndExpiry` (PostgreSQL contract
+test, CI `PostgreSQL store` job).
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

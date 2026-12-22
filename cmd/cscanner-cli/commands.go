@@ -442,12 +442,38 @@ func revokeDevice(c *apiClient, cfg config, args []string, out io.Writer) error 
 
 func jobCommand(c *apiClient, cfg config, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return usagef(`job needs "collect"`)
+		return usagef(`job needs "collect" or "cancel"`)
 	}
-	if args[0] != "collect" {
-		return usagef("unknown job kind %q: collect is the only kind this build assigns", args[0])
+	switch args[0] {
+	case "collect":
+		return assignCollect(c, cfg, args[1:], out)
+	case "cancel":
+		return cancelJob(c, cfg, args[1:], out)
 	}
-	return assignCollect(c, cfg, args[1:], out)
+	return usagef("unknown job command %q: use collect or cancel", args[0])
+}
+
+func cancelJob(c *apiClient, cfg config, args []string, out io.Writer) error {
+	fs := newFlagSet("job cancel")
+	reason := fs.String("reason", "", "why the job was cancelled; recorded in the audit trail")
+	if err := fs.Parse(args); err != nil {
+		return usagef("job cancel: %v", err)
+	}
+	pos, err := positional(fs, 1, "one job id")
+	if err != nil {
+		return err
+	}
+	req := v1.JobCancelRequest{Reason: strings.TrimSpace(*reason)}
+	var resp v1.JobCancelResponse
+	raw, err := c.post(v1.PathJobPrefix+url.PathEscape(pos[0])+"/cancel", req, &resp)
+	if err != nil {
+		return err
+	}
+	if cfg.asJSON {
+		return printJSON(out, raw)
+	}
+	fmt.Fprintf(out, "cancelled job %s at %s\n", resp.JobID, stamp(resp.ClosedAt))
+	return nil
 }
 
 func assignCollect(c *apiClient, cfg config, args []string, out io.Writer) error {

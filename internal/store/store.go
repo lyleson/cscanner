@@ -534,7 +534,29 @@ const (
 	JobSucceeded JobState = "succeeded"
 	JobFailed    JobState = "failed"
 	JobCancelled JobState = "cancelled"
+	// JobExpired is a pending job whose window closed without a result. It is
+	// terminal like a result and is never dispatched again.
+	JobExpired JobState = "expired"
 )
+
+// Job errors the API maps to a status of its own. A cancellation or result
+// for work that is no longer pending is ErrJobClosed; work the server never
+// assigned is ErrUnknownJob.
+var (
+	ErrUnknownJob = errors.New("unknown job")
+	ErrJobClosed  = errors.New("job is no longer pending")
+)
+
+// jobExpiredAt reports whether a pending job's window has closed by now. A job
+// stops being dispatchable at not_after (or at its deadline when no not_after
+// was set), so that is when automatic expiry closes it.
+func jobExpiredAt(j *Job, now time.Time) bool {
+	closed := j.NotAfter
+	if closed.IsZero() || (!j.Deadline.IsZero() && j.Deadline.Before(closed)) {
+		closed = j.Deadline
+	}
+	return !closed.IsZero() && now.After(closed)
+}
 
 // Job is one unit of work assigned to a device.
 type Job struct {
@@ -579,6 +601,71 @@ func (s *Store) CreateJob(j Job) (Job, error) {
 		return Job{}, err
 	}
 	return stored, nil
+}
+
+// ExpireJobs closes pending work whose window has passed without a result. It
+// returns how many jobs changed state; a repeated sweep writes nothing.
+func (s *Store) ExpireJobs(now time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	type closedJob struct {
+		id       string
+		previous Job
+	}
+	var changed []closedJob
+	for id, job := range s.state.Jobs {
+		if job.State != JobPending || !jobExpiredAt(job, now) {
+			continue
+		}
+		previous := *job
+		at := now
+		job.State = JobExpired
+		job.CompletedAt = &at
+		changed = append(changed, closedJob{id, previous})
+	}
+	if len(changed) == 0 || s.dir == "" {
+		return len(changed), nil
+	}
+	if err := s.persist(); err != nil {
+		for _, c := range changed {
+			restored := c.previous
+			s.state.Jobs[c.id] = &restored
+		}
+		return 0, err
+	}
+	return len(changed), nil
+}
+
+// CancelJob ends a pending job at an operator's request and returns it. Work
+// that already has a result, has expired or was cancelled is refused, and a
+// cancellation is persisted in the same write.
+func (s *Store) CancelJob(id string, now time.Time) (Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	job, ok := s.state.Jobs[id]
+	if !ok {
+		return Job{}, fmt.Errorf("%w: %s", ErrUnknownJob, id)
+	}
+	if job.State != JobPending {
+		return Job{}, fmt.Errorf("%w: job %s is already %s", ErrJobClosed, id, job.State)
+	}
+	if jobExpiredAt(job, now) {
+		return Job{}, fmt.Errorf("%w: job %s has expired", ErrJobClosed, id)
+	}
+	previous := *job
+	at := now
+	job.State = JobCancelled
+	job.CompletedAt = &at
+	if s.dir != "" {
+		if err := s.persist(); err != nil {
+			restored := previous
+			s.state.Jobs[id] = &restored
+			return Job{}, err
+		}
+	}
+	return *job, nil
 }
 
 // DueJobs returns the work a device may execute now: pending, inside its
@@ -794,6 +881,18 @@ func applyBatch(dev *Device, req *v1.SyncRequest, received time.Time, assess Ass
 			rejected = append(rejected, v1.RejectedItem{
 				ItemID: res.ItemID, Code: protocol.CodeJobAlreadyCompleted,
 				Message: fmt.Sprintf("job %s is already %s", job.ID, job.State),
+			})
+			continue
+		case jobExpiredAt(job, received):
+			// The window closed before the result arrived, so the job is
+			// expired rather than completed. Record that in the same write.
+			at := received
+			job.State = JobExpired
+			job.CompletedAt = &at
+			putJob(job)
+			rejected = append(rejected, v1.RejectedItem{
+				ItemID: res.ItemID, Code: protocol.CodeJobAlreadyCompleted,
+				Message: fmt.Sprintf("job %s is already expired", job.ID),
 			})
 			continue
 		}

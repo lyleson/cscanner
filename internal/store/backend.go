@@ -28,6 +28,8 @@ type Backend interface {
 	Policy() (PolicyDoc, bool)
 	PublishPolicy(p PolicyDoc, at time.Time) error
 	CreateJob(j Job) (Job, error)
+	CancelJob(id string, now time.Time) (Job, error)
+	ExpireJobs(now time.Time) (int, error)
 	DueJobs(deviceID string, now time.Time) []v1.Job
 	DecideRelease(r Release, at time.Time) (Release, error)
 	ApprovedRelease(channel, deviceID string, now time.Time) (Release, bool)

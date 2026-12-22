@@ -214,6 +214,82 @@ func TestJobIsAssignedDispatchedAndCompleted(t *testing.T) {
 	}
 }
 
+func TestJobCanBeCancelledAndExpiresAfterItsWindow(t *testing.T) {
+	srv, data, _, _ := newEnrolledServer(t)
+	device := enrollDevice(t, srv)
+	assign := `{"device_id":"` + device.ID + `","kind":"collect"}`
+	resp, payload := post(t, srv, v1.PathJobs, assign, adminAuth())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("assignment status = %d; body: %s", resp.StatusCode, payload)
+	}
+	var assigned v1.JobAssignResponse
+	if err := json.Unmarshal(payload, &assigned); err != nil {
+		t.Fatal(err)
+	}
+	cancelPath := v1.PathJobPrefix + assigned.Job.ID + "/cancel"
+	if resp, _ := post(t, srv, cancelPath, `{"reason":"stale"}`, viewerAuth()); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("viewer cancel status = %d, want 403", resp.StatusCode)
+	}
+	resp, payload = post(t, srv, cancelPath, `{"reason":"stale"}`, adminAuth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("admin cancel status = %d, want 200; body: %s", resp.StatusCode, payload)
+	}
+	var cancelled v1.JobCancelResponse
+	if err := json.Unmarshal(payload, &cancelled); err != nil {
+		t.Fatal(err)
+	}
+	if cancelled.JobID != assigned.Job.ID || cancelled.State != string(store.JobCancelled) || cancelled.ClosedAt.IsZero() {
+		t.Errorf("cancel response = %+v, want the cancelled job", cancelled)
+	}
+	_, payload = syncAs(t, srv, device, syncBodyFor(device.ID))
+	var dispatched v1.SyncResponse
+	if err := json.Unmarshal(payload, &dispatched); err != nil {
+		t.Fatal(err)
+	}
+	if len(dispatched.Jobs) != 0 {
+		t.Errorf("a cancelled job was dispatched: %+v", dispatched.Jobs)
+	}
+	if resp, _ := post(t, srv, cancelPath, `{}`, adminAuth()); resp.StatusCode != http.StatusConflict {
+		t.Errorf("second cancel status = %d, want 409", resp.StatusCode)
+	}
+	if resp, _ := post(t, srv, v1.PathJobPrefix+"job-404/cancel", `{}`, adminAuth()); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("cancel of an unknown job status = %d, want 404", resp.StatusCode)
+	}
+
+	resp, payload = post(t, srv, v1.PathJobs, assign, adminAuth())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("second assignment status = %d; body: %s", resp.StatusCode, payload)
+	}
+	var second v1.JobAssignResponse
+	if err := json.Unmarshal(payload, &second); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := data.ExpireJobs(time.Now().UTC().Add(2 * time.Hour)); err != nil || n != 1 {
+		t.Fatalf("ExpireJobs = %d, %v; want 1, nil", n, err)
+	}
+	_, payload = syncAs(t, srv, device, syncBodyFor(device.ID))
+	if err := json.Unmarshal(payload, &dispatched); err != nil {
+		t.Fatal(err)
+	}
+	if len(dispatched.Jobs) != 0 {
+		t.Errorf("an expired job was dispatched: %+v", dispatched.Jobs)
+	}
+	found := false
+	for _, d := range data.Devices() {
+		if d.UUID != device.ID {
+			continue
+		}
+		for _, j := range d.Jobs {
+			if j.ID == second.Job.ID && j.State == store.JobExpired {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Error("the swept job is not shown as expired")
+	}
+}
+
 func TestJobAssignmentRejectsUnsupportedKindAndUnknownDevice(t *testing.T) {
 	srv, _, _, _ := newEnrolledServer(t)
 	headers := adminAuth()

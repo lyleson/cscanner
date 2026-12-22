@@ -6,6 +6,59 @@ import (
 	"time"
 )
 
+// Cancellation and expiry on PostgreSQL close pending jobs and refuse work
+// that is already closed.
+func TestPostgresJobCancellationAndExpiry(t *testing.T) {
+	pg := openTestPostgres(t)
+	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	uuid := "0f5f2c1e-5b6a-4d7e-8f00-112233445566"
+	if err := pg.EnrollDevice(testEnrollment(uuid, "token-jobs", now), now); err != nil {
+		t.Fatalf("EnrollDevice: %v", err)
+	}
+	for _, id := range []string{"job-cancel", "job-expire"} {
+		if _, err := pg.CreateJob(Job{
+			ID: id, DeviceID: uuid, Kind: "collect",
+			NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
+			Deadline: now.Add(time.Hour), CreatedAt: now,
+		}); err != nil {
+			t.Fatalf("CreateJob %s: %v", id, err)
+		}
+	}
+	job, err := pg.CancelJob("job-cancel", now.Add(time.Minute))
+	if err != nil || job.State != JobCancelled {
+		t.Fatalf("CancelJob = %+v, %v; want cancelled", job, err)
+	}
+	if _, err := pg.CancelJob("job-cancel", now.Add(2*time.Minute)); !errors.Is(err, ErrJobClosed) {
+		t.Errorf("second CancelJob = %v, want ErrJobClosed", err)
+	}
+	if _, err := pg.CancelJob("job-missing", now); !errors.Is(err, ErrUnknownJob) {
+		t.Errorf("unknown CancelJob = %v, want ErrUnknownJob", err)
+	}
+	n, err := pg.ExpireJobs(now.Add(2 * time.Hour))
+	if err != nil || n != 1 {
+		t.Fatalf("ExpireJobs = %d, %v; want 1, nil", n, err)
+	}
+	if due := pg.DueJobs(uuid, now.Add(2*time.Hour)); len(due) != 0 {
+		t.Errorf("DueJobs after expiry = %+v, want none", due)
+	}
+	views := pg.Devices()
+	if len(views) != 1 || len(views[0].Jobs) != 2 {
+		t.Fatalf("device views = %+v, want two jobs", views)
+	}
+	for _, j := range views[0].Jobs {
+		switch j.ID {
+		case "job-cancel":
+			if j.State != JobCancelled {
+				t.Errorf("job-cancel state = %q, want cancelled", j.State)
+			}
+		case "job-expire":
+			if j.State != JobExpired {
+				t.Errorf("job-expire state = %q, want expired", j.State)
+			}
+		}
+	}
+}
+
 // Renewal on PostgreSQL keeps the device id and enrollment epoch and refuses
 // a revoked identity inside the same transaction.
 func TestPostgresRenewIdentityAndRevocation(t *testing.T) {

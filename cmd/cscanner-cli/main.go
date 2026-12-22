@@ -85,6 +85,7 @@ Commands:
   device ungroup <device-id>
   device revoke [-reason TEXT] <device-id>
   job collect [-profile NAME] [-not-before RFC3339] [-not-after RFC3339] [-deadline RFC3339] <device-id>
+  job cancel [-reason TEXT] <job-id>
   audit [-since RFC3339] [-actor NAME] [-action NAME] [-outcome NAME] [-limit N]
 
 A wave spec is comma-separated key=value fields; promote_on_health may stand

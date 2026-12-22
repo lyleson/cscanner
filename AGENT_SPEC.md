@@ -568,8 +568,13 @@ full interval. The result travels in `job_results` like any other queued item an
 from queue pressure (§7.2). The server accepts a result only from the device the job was assigned
 to: an unknown or foreign `job_id` is rejected with `unknown_job`, and a second result for an
 already completed job with `job_already_completed`. Completed jobs and their result are shown in
-`GET /api/v1/devices` under `jobs`. Automatic job expiry and cancellation are not implemented: a
-job whose window closes without a result stays `pending`.
+`GET /api/v1/devices` under `jobs`. An admin cancels a pending job with
+`POST /api/v1/admin/jobs/{id}/cancel` (optional `reason`); the decision is audited as
+`job.cancel` and the job becomes `cancelled` (`409 job_already_completed` if it is already
+closed, `404 unknown_job` if it does not exist). The server also sweeps pending work: a job
+whose window closes (`not_after`, or `deadline` when no `not_after` is set) without a result
+becomes `expired`. `cancelled` and `expired` are terminal: neither is dispatched again, and a
+late result is refused as `job_already_completed`.
 
 ## 9. Update management
 

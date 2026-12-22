@@ -42,6 +42,8 @@ const (
 	ActionDeviceRevoke = "device.revoke"
 	// ActionJobAssign is work being assigned to a device.
 	ActionJobAssign = "job.assign"
+	// ActionJobCancel ends a pending job before its window closes.
+	ActionJobCancel = "job.cancel"
 	// ActionDeviceGroup puts a device in a group, which a rollout wave targets
 	// instead of a share of the channel (AGENT_SPEC.md §9).
 	ActionDeviceGroup = "device.group"

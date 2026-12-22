@@ -14,6 +14,20 @@ explicit approval. The earlier laboratory tags `server-v0.1.0-alpha.1`, `win-age
 `linux-agent-v0.1.0-alpha.1` are pushed to `origin` and remain unchanged; no GitHub release
 exists for `0.1.0-alpha.1`.
 
+## Unreleased
+
+### Job expiry and cancellation (increment 36, after 0.3.0-alpha.1)
+
+- Added automatic job expiry: a pending job whose window closes (`not_after`, or `deadline`
+  when `not_after` is omitted) without a result becomes `expired` on a periodic sweep. A late
+  result is refused with `job_already_completed` and the job is recorded as expired.
+- Added `POST /api/v1/admin/jobs/{id}/cancel` for an admin to cancel a pending job, audited as
+  `job.cancel`. An already completed, expired or cancelled job is refused with `409`, and an
+  unknown id answers `404 unknown_job`. Neither `cancelled` nor `expired` is dispatched again.
+- Added `cscanner-cli job cancel [-reason TEXT] <job-id>`.
+- Updated `AGENT_SPEC.md` (§8.1), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEVELOPMENT.md` and
+  `README.md`.
+
 ## Laboratory release 0.3.0-alpha.1 (published as GitHub prereleases, 2026-12-22)
 
 Release `0.3.0-alpha.1` is the laboratory release after `0.2.0-alpha.1`. It ships the three

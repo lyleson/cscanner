@@ -280,6 +280,32 @@ func TestJobCollectUsesTheOnlyImplementedKind(t *testing.T) {
 	}
 }
 
+func TestJobCancelSendsReason(t *testing.T) {
+	t.Setenv(envPassword, "s3cret")
+	var got v1.JobCancelRequest
+	var path, method string
+	code, out, errOut := cli(t, func(w http.ResponseWriter, r *http.Request) {
+		method, path = r.Method, r.URL.Path
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decoding the cancellation: %v", err)
+		}
+		fmt.Fprint(w, `{"protocol":1,"job_id":"job-1","state":"cancelled","closed_at":"2026-06-02T10:00:00Z"}`)
+	}, "", "job", "cancel", "-reason", "stale", "job-1")
+
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut)
+	}
+	if method != http.MethodPost || path != v1.PathJobPrefix+"job-1/cancel" {
+		t.Errorf("request = %s %s, want POST %sjob-1/cancel", method, path, v1.PathJobPrefix)
+	}
+	if got.Reason != "stale" {
+		t.Errorf("reason = %q, want stale", got.Reason)
+	}
+	if !strings.Contains(out, "cancelled job job-1") {
+		t.Errorf("output = %q", out)
+	}
+}
+
 func TestServerRefusalIsReported(t *testing.T) {
 	t.Setenv(envPassword, "s3cret")
 	code, out, errOut := cli(t, func(w http.ResponseWriter, r *http.Request) {

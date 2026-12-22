@@ -41,7 +41,12 @@ const PathRevoke = "/api/v1/admin/revoke"
 const PathPolicyPrefix = "/api/v1/policy/"
 
 // PathJobs is the operator endpoint that assigns work to a device.
-const PathJobs = "/api/v1/admin/jobs"
+// PathJobPrefix prefixes one job: POST /api/v1/admin/jobs/{id}/cancel cancels
+// it while it is still pending.
+const (
+	PathJobs      = "/api/v1/admin/jobs"
+	PathJobPrefix = "/api/v1/admin/jobs/"
+)
 
 // PathDiagBundle is the optional, operator-requested support bundle upload
 // endpoint (AGENT_SPEC.md §6, §10).
@@ -417,6 +422,21 @@ type JobAssignRequest struct {
 type JobAssignResponse struct {
 	Protocol int `json:"protocol"`
 	Job      Job `json:"job"`
+}
+
+// JobCancelRequest is the body of POST /api/v1/admin/jobs/{id}/cancel. An
+// admin cancels a pending job before its window closes; the reason is recorded
+// in the audit trail.
+type JobCancelRequest struct {
+	Reason string `json:"reason,omitempty"`
+}
+
+// JobCancelResponse confirms one cancelled job.
+type JobCancelResponse struct {
+	Protocol int       `json:"protocol"`
+	JobID    string    `json:"job_id"`
+	State    string    `json:"state"`
+	ClosedAt time.Time `json:"closed_at"`
 }
 
 // PathReleases is the operator endpoint for release approvals (AGENT_SPEC.md

@@ -165,3 +165,103 @@ func (s *Server) handleAssignJob(w http.ResponseWriter, r *http.Request) {
 	)
 	writeJSON(w, http.StatusCreated, v1.JobAssignResponse{Protocol: protocol.Current, Job: spec})
 }
+
+// handleCancelJob cancels one pending job at an operator's request. It takes
+// the admin role and records the decision in the audit trail. Work that already
+// has a result, has expired or was cancelled is refused as closed.
+func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	var req v1.JobCancelRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, err.Error())
+		return
+	}
+	operator, ok := s.requireAdmin(w, r, audit.ActionJobCancel, id)
+	if !ok {
+		return
+	}
+	detail := "cancel job"
+	if reason := strings.TrimSpace(req.Reason); reason != "" {
+		detail += " (" + reason + ")"
+	}
+	if !s.auditOrRefuse(w, r, audit.Event{
+		Actor:   operator.Username,
+		Role:    string(operator.Role),
+		Action:  audit.ActionJobCancel,
+		Target:  id,
+		Outcome: audit.OutcomeAllowed,
+		Detail:  detail,
+	}) {
+		return
+	}
+	job, err := s.data.CancelJob(id, time.Now().UTC())
+	if err != nil {
+		status, code := http.StatusInternalServerError, protocol.CodeInternalError
+		switch {
+		case errors.Is(err, store.ErrUnknownJob):
+			status, code = http.StatusNotFound, protocol.CodeUnknownJob
+		case errors.Is(err, store.ErrJobClosed):
+			status, code = http.StatusConflict, protocol.CodeJobAlreadyCompleted
+		}
+		s.appendAudit(w, r, audit.Event{
+			Actor:   operator.Username,
+			Role:    string(operator.Role),
+			Action:  audit.ActionJobCancel,
+			Target:  id,
+			Outcome: audit.OutcomeFailed,
+			Detail:  err.Error(),
+		})
+		writeError(w, status, code, err.Error())
+		return
+	}
+	closedAt := time.Now().UTC()
+	if job.CompletedAt != nil {
+		closedAt = *job.CompletedAt
+	}
+	s.log.Info("job cancelled", "job_id", job.ID, "device_id", job.DeviceID,
+		"request_id", w.Header().Get("X-Request-Id"))
+	writeJSON(w, http.StatusOK, v1.JobCancelResponse{
+		Protocol: protocol.Current,
+		JobID:    job.ID,
+		State:    string(job.State),
+		ClosedAt: closedAt,
+	})
+}
+
+// jobSweepInterval is how often pending work whose window has closed is moved
+// to the expired state. A minute keeps the stored state current without a
+// write when nothing has expired.
+const jobSweepInterval = time.Minute
+
+func (s *Server) startJobSweeper() {
+	s.jobSweepStart.Do(func() { go s.jobSweepLoop() })
+}
+
+func (s *Server) stopJobSweeper() {
+	s.jobSweepStop.Do(func() { close(s.jobSweepDone) })
+}
+
+func (s *Server) jobSweepLoop() {
+	s.expireJobs(time.Now().UTC())
+	ticker := time.NewTicker(jobSweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.jobSweepDone:
+			return
+		case now := <-ticker.C:
+			s.expireJobs(now.UTC())
+		}
+	}
+}
+
+func (s *Server) expireJobs(now time.Time) {
+	n, err := s.data.ExpireJobs(now)
+	if err != nil {
+		s.log.Warn("expiring jobs failed", "error", err)
+		return
+	}
+	if n > 0 {
+		s.log.Info("jobs expired", "count", n)
+	}
+}

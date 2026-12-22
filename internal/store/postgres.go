@@ -648,6 +648,85 @@ ON CONFLICT (id) DO NOTHING`, stored.ID, stored.DeviceID, string(stored.State), 
 	return stored, nil
 }
 
+// ExpireJobs closes pending work whose window has passed without a result.
+func (p *Postgres) ExpireJobs(now time.Time) (int, error) {
+	changed := 0
+	err := p.inTx(func(ctx context.Context, tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT data::text FROM jobs WHERE state = $1 FOR UPDATE`, string(JobPending))
+		if err != nil {
+			return fmt.Errorf("reading pending jobs: %w", err)
+		}
+		var jobs []*Job
+		for rows.Next() {
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				rows.Close()
+				return err
+			}
+			var job Job
+			if err := json.Unmarshal([]byte(raw), &job); err != nil {
+				rows.Close()
+				return fmt.Errorf("decoding job row: %w", err)
+			}
+			jobs = append(jobs, &job)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, job := range jobs {
+			if !jobExpiredAt(job, now) {
+				continue
+			}
+			at := now
+			job.State = JobExpired
+			job.CompletedAt = &at
+			if err := storeJob(ctx, tx, job); err != nil {
+				return err
+			}
+			changed++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return changed, nil
+}
+
+// CancelJob ends a pending job at an operator's request.
+func (p *Postgres) CancelJob(id string, now time.Time) (Job, error) {
+	var out Job
+	err := p.inTx(func(ctx context.Context, tx *sql.Tx) error {
+		var raw string
+		err := tx.QueryRowContext(ctx, `SELECT data::text FROM jobs WHERE id = $1 FOR UPDATE`, id).Scan(&raw)
+		if isNoRows(err) {
+			return fmt.Errorf("%w: %s", ErrUnknownJob, id)
+		}
+		if err != nil {
+			return fmt.Errorf("locking job %s: %w", id, err)
+		}
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			return fmt.Errorf("decoding job %s: %w", id, err)
+		}
+		if out.State != JobPending {
+			return fmt.Errorf("%w: job %s is already %s", ErrJobClosed, id, out.State)
+		}
+		if jobExpiredAt(&out, now) {
+			return fmt.Errorf("%w: job %s has expired", ErrJobClosed, id)
+		}
+		at := now
+		out.State = JobCancelled
+		out.CompletedAt = &at
+		return storeJob(ctx, tx, &out)
+	})
+	if err != nil {
+		return Job{}, err
+	}
+	return out, nil
+}
+
 // DueJobs returns the work a device may execute now.
 func (p *Postgres) DueJobs(deviceID string, now time.Time) []v1.Job {
 	out := make([]v1.Job, 0)

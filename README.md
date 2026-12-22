@@ -201,8 +201,10 @@ Implemented today:
   it against the key pinned at enrollment, then applies it — or keeps the previous revision and
   reports the refusal. Operators assign `collect` work with `POST /api/v1/admin/jobs`; the agent
   runs each job at most once, returns the result through the same durable queue, and completed
-  jobs appear in `GET /api/v1/devices`. Both surfaces are API-only for now: the console does
-  not render them.
+  jobs appear in `GET /api/v1/devices`. An admin cancels a pending job with
+  `POST /api/v1/admin/jobs/{id}/cancel` (audited as `job.cancel`), and a job whose window closes
+  without a result expires automatically; neither is dispatched again. Both surfaces are
+  API-only for now: the console does not render them.
 - Agent updates: with `-update-url` and `-tuf-root` the agent verifies the repository's
   `root`, `timestamp`, `snapshot` and `targets` metadata — signatures, expiry, rollback and
   downgrade protection, hash and length — and stages this platform's target. `-update-install`
@@ -273,7 +275,7 @@ Implemented today:
   escape the target and a `schema_version` the build does not support. Stored history stays
   bounded per device (log entries, job results, the idempotency ledger).
 
-Not implemented yet, and deliberately not faked: job expiry/cancellation, catalogue import
+Not implemented yet, and deliberately not faked: catalogue import
 tooling (the catalogue is a JSON file the operator maintains), and MSIX
 packaging (an MSIX service cannot carry the SCM recovery actions and its immutable install
 path defeats in-place update — see [`DEVELOPMENT.md`](DEVELOPMENT.md) §10). CScanner assesses

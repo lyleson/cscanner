@@ -284,9 +284,8 @@ the other.
   `-database-url` (or `CSCANNER_DATABASE_URL`) the fleet state lives in PostgreSQL while
   the data directory still holds the CA, policy signing key, audit trail, TLS material and
   vulnerability intelligence file.
-- Not implemented: per-object authorization beyond the `admin`/`viewer` roles, job
-  expiry/cancellation, PostgreSQL storage for the vulnerability intelligence file or the
-  audit trail,
+- Not implemented: per-object authorization beyond the `admin`/`viewer` roles, PostgreSQL
+  storage for the vulnerability intelligence file or the audit trail,
   catalogue import tooling (§6.1.1 leaves import to the operator for now), and the agent's
   diagnostics/health surface. A non-loopback bind requires both enrollment and operator
   accounts, because otherwise either the agent API or the fleet view would be open;
