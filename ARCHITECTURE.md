@@ -185,7 +185,9 @@ the other.
   acted. Records are one JSON object per line written with `O_APPEND` and flushed before the
   call returns; the file only grows, and an action the trail cannot record is refused before
   it is applied. It carries no password, and `-backup` archives it with the rest of the data
-  directory. `GET /api/v1/admin/audit` and the console's **Audit trail** section read it
+  directory. With `-database-url` the trail lives in PostgreSQL instead: the `audit_records`
+  table (created by store migration 2) holds the indexed fields and the JSON record, an
+  append-only trigger refuses `UPDATE`/`DELETE`, and `pg_dump` backs it up with the fleet. `GET /api/v1/admin/audit` and the console's **Audit trail** section read it
   read-only for either role: the newest records, filtered by `since`, `actor`, `action`,
   `outcome` and `limit`, newest first, with the oldest record the file holds and any line that
   did not parse reported rather than hidden. The read appends nothing. Retention is a rule,
@@ -281,11 +283,11 @@ the other.
   advisory lock, each migration commits with its ledger row, and a database newer than
   the build is refused. Both implementations call the same rules for sync merging, device
   summaries, vulnerability lifecycle and rollout gating, so they cannot disagree. With
-  `-database-url` (or `CSCANNER_DATABASE_URL`) the fleet state lives in PostgreSQL while
-  the data directory still holds the CA, policy signing key, audit trail, TLS material and
-  vulnerability intelligence file.
+  `-database-url` (or `CSCANNER_DATABASE_URL`) the fleet state and the audit trail live in
+  PostgreSQL while the data directory still holds the CA, policy signing key, TLS material
+  and vulnerability intelligence file.
 - Not implemented: per-object authorization beyond the `admin`/`viewer` roles, and PostgreSQL
-  storage for the vulnerability intelligence file or the audit trail. Operator lockout sources
+  storage for the vulnerability intelligence file. Operator lockout sources
   and audit remote addresses use the connection peer unless that peer is a configured trusted
   reverse proxy (`-trusted-proxies`), in which case the rightmost untrusted `X-Forwarded-For`
   hop is used. The agent's

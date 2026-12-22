@@ -133,9 +133,10 @@ These are permanent requirements from the project's architectural mandates.
   proxy every operator still appears to come from the proxy's address and shares one bucket;
   listing the proxy's address or range in `trusted_proxies` gives each forwarded client its
   own bucket (see `internal/server/proxy.go`).
-- All security-relevant decisions are written to an append-only audit log:
-  `<data-dir>/audit/audit.jsonl`, one JSON object per line, appended with `O_APPEND` and
-  flushed before the request completes. It records the account, role, action, target,
+- All security-relevant decisions are written to an append-only audit log: with
+  `-database-url`, the PostgreSQL `audit_records` table, where each `Append` is one committed
+  `INSERT` and a trigger refuses `UPDATE` and `DELETE`; otherwise `<data-dir>/audit/audit.jsonl`,
+  one JSON object per line, appended with `O_APPEND` and flushed before the request completes. It records the account, role, action, target,
   outcome, remote address and request id for every refused authentication and every
   administrative decision, allowed or refused; it never records a password. A successful read
   of the console or the device view is deliberately not a record, so refreshing the fleet does
@@ -144,11 +145,12 @@ These are permanent requirements from the project's architectural mandates.
   console's **Audit trail** section by either role, because an account that may only read must
   still be able to check what was done; the read itself is not a record. **Retention:** the
   server appends and never deletes, truncates or rewrites a record, so the trail is complete
-  for as long as the file is kept. Retaining at least one year is the operator's duty
-  (`DEPLOYMENT.md` §5), and so is copying it off the host; archiving or rotating the file is a
-  stop-copy-start step on the file, never an edit in place. A read reports lines it could not
-  parse rather than hiding them, and the oldest record the file still holds, so a shorter
-  trail than expected is visible instead of silent.
+  for as long as the store keeps it. Retaining at least one year is the operator's duty
+  (`DEPLOYMENT.md` §5), and so is copying it off the host; with the file trail, archiving or
+  rotating the file is a stop-copy-start step on the file, never an edit in place, and with
+  PostgreSQL it is backed up by `pg_dump`. A read reports lines it could not parse rather than
+  hiding them, and the oldest record the store still holds, so a shorter trail than expected
+  is visible instead of silent.
 
 ### 3.5 Input handling
 

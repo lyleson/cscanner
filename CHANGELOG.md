@@ -68,6 +68,16 @@ exists for `0.1.0-alpha.1`.
 - Updated `SECURITY.md` (§3.4), `THREAT_MODEL.md` (TB4), `DEPLOYMENT.md`, `ARCHITECTURE.md`,
   `DEVELOPMENT.md` and `README.md`.
 
+### PostgreSQL audit trail (increment 41, after 0.3.0-alpha.1)
+
+- With `-database-url` the audit trail is now the PostgreSQL `audit_records` table instead of a
+  file on one host: store migration 2 creates it with an append-only trigger that refuses
+  `UPDATE` and `DELETE`, every append commits before returning, and reads use the same
+  filters and limits. The trail covers every server sharing the database and is backed up by
+  `pg_dump`; the JSON store keeps `<data-dir>/audit/audit.jsonl`.
+- Updated `ARCHITECTURE.md`, `SECURITY.md` (§3.4), `DEPLOYMENT.md`, `DEVELOPMENT.md` and
+  `README.md`.
+
 ## Laboratory release 0.3.0-alpha.1 (published as GitHub prereleases, 2026-12-22)
 
 Release `0.3.0-alpha.1` is the laboratory release after `0.2.0-alpha.1`. It ships the three

@@ -239,13 +239,22 @@ func run() error {
 		data = st
 	}
 
-	// The audit trail lives in the data directory, so -backup archives it with
+	// With a PostgreSQL store the audit trail lives in the database, so it
+	// covers every server sharing the fleet and is backed up with pg_dump.
+	// Without one it stays in the data directory and -backup archives it with
 	// the state it describes. It is opened before anything can act on it.
-	var auditLog *audit.Log
+	var auditLog audit.Trail
 	if operatorAccounts != nil {
-		auditLog, err = audit.Open(filepath.Join(dir, "audit"))
-		if err != nil {
-			return fmt.Errorf("opening the audit log: %w", err)
+		if *databaseURL != "" {
+			auditLog, err = audit.OpenPostgres(*databaseURL)
+			if err != nil {
+				return fmt.Errorf("opening the PostgreSQL audit trail: %w", err)
+			}
+		} else {
+			auditLog, err = audit.Open(filepath.Join(dir, "audit"))
+			if err != nil {
+				return fmt.Errorf("opening the audit log: %w", err)
+			}
 		}
 		defer auditLog.Close()
 	}

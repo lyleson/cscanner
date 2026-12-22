@@ -59,7 +59,7 @@ type Config struct {
 	// Audit receives the append-only record of every refused operator
 	// authentication, every lockout and every administrative decision. It is
 	// required whenever Accounts is set.
-	Audit *audit.Log
+	Audit audit.Trail
 	// PolicyPublicKey is the PEM public half of the policy signing key. It is
 	// returned at enrollment so the agent can pin it and verify every policy
 	// revision; empty means policy is published unsigned, and an agent then
@@ -117,7 +117,7 @@ type Server struct {
 	enroll    *Enrollment
 	accounts  *accounts.Set
 	verifier  operatorVerifier
-	audit     *audit.Log
+	audit     audit.Trail
 	policyKey string
 	replay    *replayCache
 

@@ -645,6 +645,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 38 | Group-scoped enrollment tokens: an optional `group` on a token puts the enrolled device in that group from the first sync; invalid group names refuse the token file; JSON and PostgreSQL stores apply the group in the enrollment write | done |
 | 39 | Protected append-only agent log: `<state-dir>/agent-log.jsonl` at 0600 with redacted JSON-line records for start/stop, health transitions, enrollment, renewal, revocation, policy accept/reject, sync attempts and results, updates, queue pressure/evictions and refused local IPC callers; bounded rotation to one previous file at 1 MiB | done |
 | 40 | Reverse-proxy-aware operator lockout: `-trusted-proxies` / `trusted_proxies` lists proxy IPs or CIDRs; only for a listed peer is `X-Forwarded-For` walked from the right to the first untrusted hop for the per-source lockout bucket and the audit remote address, with malformed chains falling back to the peer | done |
+| 41 | PostgreSQL audit trail: with `-database-url` the trail is the `audit_records` table (store migration 2, append-only trigger refusing `UPDATE`/`DELETE`), read with the same filters/limits and backed up by `pg_dump`; the JSON store keeps `<data-dir>/audit/audit.jsonl` | done (PostgreSQL contract test runs in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -855,6 +856,19 @@ a malformed or empty chain falls back to the peer address. Covered by
 `TestTrustedProxyGivesEachForwardedClientItsOwnBucket` (a locked forwarded client behind the
 proxy does not lock out another client behind the same proxy, and the audit record names the
 forwarded client).
+
+Increment 41 moved the audit trail into PostgreSQL when the server runs with
+`-database-url`. `audit.Postgres` implements the same `audit.Trail` contract as the file
+`audit.Log`: `Append` commits one `INSERT` before returning, `Read` returns newest-first
+records with the same `since`/`actor`/`action`/`outcome` filters and limits, and `Span` names
+the oldest record. Store migration 2 creates `audit_records` with a trigger that refuses
+`UPDATE` and `DELETE` (`audit_records_append_only`), and `audit.OpenPostgres` applies the
+same idempotent schema under the store's migration lock so the package also works alone;
+server construction accepts any `audit.Trail`. With PostgreSQL the trail covers every
+server sharing the fleet and is backed up with `pg_dump`; without it the local
+`audit/audit.jsonl` trail is unchanged and `-backup` still archives it. Covered by
+`TestPostgresAuditTrailAppendsReadsAndIsAppendOnly` (PostgreSQL contract test; skipped when
+`CSCANNER_TEST_DATABASE_URL` is unset) and the existing file-trail tests.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

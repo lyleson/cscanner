@@ -274,8 +274,10 @@ Implemented today:
   open (or with `-migrate`), each decision commits in one transaction, and a database newer
   than the build is refused. Without `-database-url` the single-node JSON document in
   `-data-dir` remains the default, so existing installations upgrade without a database.
-  The Agent CA, policy signing key, audit trail, TLS material and vulnerability
-  intelligence file still live in `-data-dir`.
+  With `-database-url` the audit trail is the append-only `audit_records` table (a trigger
+  refuses `UPDATE` and `DELETE`); otherwise it is `<data-dir>/audit/audit.jsonl`. The Agent
+  CA, policy signing key, TLS material and vulnerability intelligence file still live in
+  `-data-dir`.
 - Backup and restore: `cscanner-server -backup <archive>` archives the whole data directory —
   the state document, the agent CA, the policy signing key and the TLS material — and
   `-restore` puts it back into an absent or empty directory, refusing links, entries that

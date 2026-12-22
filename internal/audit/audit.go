@@ -94,6 +94,17 @@ type Event struct {
 	RequestID string    `json:"request_id,omitempty"`
 }
 
+// Trail is the append-only audit store the server writes and reads. Log is the
+// local JSON-lines file; Postgres is the shared database trail used when the
+// server runs with -database-url.
+type Trail interface {
+	Append(Event) error
+	Read(Query) (Result, error)
+	Span() (time.Time, bool)
+	Path() string
+	Close() error
+}
+
 // Log is an open audit trail. It is safe for concurrent use: each record is one
 // write under a mutex, so records never interleave.
 type Log struct {

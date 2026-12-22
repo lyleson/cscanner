@@ -12,8 +12,9 @@ corresponding binaries exist; the requirements here are permanent.
 > `-migrate` applies them and exits. The patch catalogue is a JSON file passed with
 > `-catalogue` (entities in [`ARCHITECTURE.md`](ARCHITECTURE.md) §6.1), prepared with
 > `cscanner-server catalogue` (§2 step 4); without one, devices report `catalogue_gap`.
-> The Agent CA, policy signing key, audit trail, TLS
-> material and vulnerability intelligence file still live in `-data-dir`; `external_url`,
+> The Agent CA, policy signing key, TLS material and vulnerability intelligence file still
+> live in `-data-dir`; with `-database-url` the audit trail lives in PostgreSQL
+> (`audit_records`, backed up with `pg_dump`), otherwise at `<data-dir>/audit/audit.jsonl`; `external_url`,
 > `ca_cert`, `agent_ca_key`, `policy_signing_key` and `update_origin` remain target-only
 > keys and are refused by the configuration parser. TLS, agent authentication and operator authentication **are**
 > implemented: with `-enroll-token-file` and `-users-file` the server serves TLS,
@@ -165,8 +166,9 @@ docker run -d --name cscanner-server -p 8443:8443 \
   `users.json`, presented as HTTP Basic credentials: a browser prompts for them and a script
   passes `curl -u alice`. An `admin` account may also revoke a device and assign work; a
      `viewer` may only read. A refused sign-in and every administrative action are appended to
-  `/data/audit/audit.jsonl`, inside the data directory and therefore part of the backup; a
-  successful read of the fleet is not recorded. Password verification is bounded — one hash at
+  the audit trail — `/data/audit/audit.jsonl` inside the data directory, or `audit_records`
+  in PostgreSQL with `-database-url` — and are therefore part of the backup; a successful
+  read of the fleet is not recorded. Password verification is bounded — one hash at
   a time, a two-second wait before `503 busy` with `Retry-After`, and a minute of reuse per
   success — and repeated failures lock that account and address out with `429 rate_limited` for
   a cooldown capped at five minutes. A release is installable only after an admin approves it
@@ -368,8 +370,9 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
       `0600`/`0640`, owned by the service user, and excluded from backups where possible
       (regenerate/document instead). A replaced policy key must be re-pinned by re-enrollment.
 - [ ] `-enroll-token-file` and `-users-file` are `0600`, contain no reused token and no
-      shared password; the spent-token ledger, the agent CA and `audit/audit.jsonl` live in
-      `data_dir` and are backed up. Each operator has their own account, so a departure
+      shared password; the spent-token ledger and the agent CA live in `data_dir` and are
+      backed up, and the audit trail is backed up with them (file) or by `pg_dump`
+      (PostgreSQL). Each operator has their own account, so a departure
       removes that account instead of rotating a credential everybody shares: edit
       `users.json`, delete the entry and restart the server. `-add-operator` only adds — it
       refuses an existing name and has no option that removes or edits one — so there is no
@@ -378,10 +381,11 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
 - [ ] Audit log retention ≥ 1 year and shipped to a separate log store where available. The
       server never deletes, truncates or rewrites a record, so retention is yours to hold:
       `GET /api/v1/admin/audit` and the console's **Audit trail** section read the newest
-      records and report the oldest one the file still holds. To archive or rotate, stop the
-      server, move `audit/audit.jsonl` aside, copy it to the log store and start the server
-      again; it appends to a new file. Do not edit the file in place, and do not delete it
-      while it is the only copy.
+      records and report the oldest one the store still holds. For the file trail, to archive
+      or rotate, stop the server, move `audit/audit.jsonl` aside, copy it to the log store and
+      start the server again; it appends to a new file. With `-database-url`, back up
+      `audit_records` with `pg_dump` and copy the dump off the host. Do not edit the trail in
+      place, and do not delete it while it is the only copy.
 - [ ] Uploaded support bundles in `<data-dir>/diag-bundles/` are `0600` files containing
       redacted diagnostics, config summary and update audit log; treat them as sensitive
       fleet data, include them in access review and retention, and delete them when no longer
@@ -398,8 +402,9 @@ When the server uses PostgreSQL (`-database-url`), the fleet state is in the dat
 back it up with `pg_dump` and restore it with `pg_restore` or `psql`. `-backup` and
 `-restore` act on the local data directory only and are refused while `-database-url` is
 set, because an archive of the CA and keys without the database would be a backup that
-loses the fleet. Also copy the data directory (Agent CA, policy signing key, TLS material,
-audit trail, vulnerability intelligence file) as its own backup.
+loses the fleet. The audit trail lives in the database too, so `pg_dump` covers it. Also copy
+the data directory (Agent CA, policy signing key, TLS material, vulnerability intelligence
+file) as its own backup.
 
 For the JSON document store, back up the **whole data directory** as one unit: `state.json`, the agent CA, the policy
 signing key, the TLS material and `audit/audit.jsonl`. The CA is what enrolled agents authenticate against and the
@@ -602,9 +607,11 @@ cscanner-cli -server https://cscanner.example.internal -user alice \
 Reading the trail is not itself a record: the trail holds decisions, and a page view is not
 one. The retention rule is stated in `SECURITY.md` §3.4: the server appends and never deletes,
 truncates or rewrites a record, so keep a year of it and ship a copy off the host. The size of
-`audit/audit.jsonl` is the one thing to watch. A `damaged` count above zero means that many
-lines could not be parsed: a torn write after a crash leaves one, and so does an edit made
-outside this server. The count is reported, never hidden.
+With the JSON store, `audit/audit.jsonl` is the one thing to watch. A `damaged` count above
+zero means that many lines could not be parsed: a torn write after a crash leaves one, and
+so does an edit made outside this server. The count is reported, never hidden. With
+`-database-url`, the trail is the `audit_records` table; a trigger refuses `UPDATE` and
+`DELETE`, so it is append-only in the database as well as in the server.
 
 ## 9. Uninstall
 

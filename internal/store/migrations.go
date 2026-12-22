@@ -77,6 +77,33 @@ CREATE TABLE rollouts (
 CREATE INDEX rollouts_channel_state_idx ON rollouts (channel, state);
 `,
 	},
+	{
+		version: 2,
+		name:    "append-only audit trail",
+		sql: `
+CREATE TABLE audit_records (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  time timestamptz NOT NULL,
+  actor text NOT NULL DEFAULT '',
+  role text NOT NULL DEFAULT '',
+  action text NOT NULL,
+  target text NOT NULL DEFAULT '',
+  outcome text NOT NULL,
+  detail text NOT NULL DEFAULT '',
+  remote text NOT NULL DEFAULT '',
+  request_id text NOT NULL DEFAULT '',
+  data jsonb NOT NULL
+);
+CREATE INDEX audit_records_time_idx ON audit_records (time DESC, id DESC);
+CREATE OR REPLACE FUNCTION audit_records_append_only() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'audit_records is append-only';
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER audit_records_append_only BEFORE UPDATE OR DELETE ON audit_records
+FOR EACH ROW EXECUTE FUNCTION audit_records_append_only();
+`,
+	},
 }
 
 // databaseSchemaVersion is the newest migration this build knows.
