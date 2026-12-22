@@ -114,8 +114,8 @@ type queueDoc struct {
 // queue is the durable local queue. With an empty directory it is memory-only,
 // which is a one-shot connectivity mode, not an offline deployment.
 type queue struct {
-	dir    string
-	log    *slog.Logger
+	dir string
+	log *slog.Logger
 	// notify, when set, records pressure and eviction events in the protected
 	// agent log (AGENT_SPEC.md §11). Best effort like that log itself.
 	notify func(event string, fields map[string]any)
