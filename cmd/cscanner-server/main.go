@@ -259,10 +259,19 @@ func run() error {
 		defer auditLog.Close()
 	}
 
-	intel, err := vulnintel.Open(filepath.Join(dir, "vuln-intel.json"))
-	if err != nil {
-		return fmt.Errorf("opening vulnerability intelligence: %w", err)
+	var intel *vulnintel.Store
+	if *databaseURL != "" {
+		intel, err = vulnintel.OpenPostgres(*databaseURL)
+		if err != nil {
+			return fmt.Errorf("opening PostgreSQL vulnerability intelligence: %w", err)
+		}
+	} else {
+		intel, err = vulnintel.Open(filepath.Join(dir, "vuln-intel.json"))
+		if err != nil {
+			return fmt.Errorf("opening vulnerability intelligence: %w", err)
+		}
 	}
+	defer intel.Close()
 	feedConfigs, err := vulnerabilityFeedConfigs(*vulnFeeds, *vulnNVDURL, *vulnKEVURL, *vulnEPSSURL, vendorFeeds)
 	if err != nil {
 		return err

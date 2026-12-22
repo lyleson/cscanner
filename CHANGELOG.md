@@ -78,6 +78,16 @@ exists for `0.1.0-alpha.1`.
 - Updated `ARCHITECTURE.md`, `SECURITY.md` (§3.4), `DEPLOYMENT.md`, `DEVELOPMENT.md` and
   `README.md`.
 
+### PostgreSQL vulnerability intelligence (increment 42, after 0.3.0-alpha.1)
+
+- With `-database-url` the vulnerability intelligence document is now the `vuln_intel`
+  singleton row in PostgreSQL (store migration 3) instead of a file on one host. Reads reload
+  the committed row; feed and configuration changes reload, merge and write back in one
+  transaction under an advisory lock, so several servers can refresh feeds without losing
+  each other's records. `pg_dump` backs it up with the fleet; the JSON store keeps
+  `<data-dir>/vuln-intel.json`.
+- Updated `ARCHITECTURE.md`, `DEPLOYMENT.md`, `DEVELOPMENT.md` and `README.md`.
+
 ## Laboratory release 0.3.0-alpha.1 (published as GitHub prereleases, 2026-12-22)
 
 Release `0.3.0-alpha.1` is the laboratory release after `0.2.0-alpha.1`. It ships the three

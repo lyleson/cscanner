@@ -104,6 +104,18 @@ CREATE TRIGGER audit_records_append_only BEFORE UPDATE OR DELETE ON audit_record
 FOR EACH ROW EXECUTE FUNCTION audit_records_append_only();
 `,
 	},
+	{
+		version: 3,
+		name:    "shared vulnerability intelligence",
+		sql: `
+CREATE TABLE vuln_intel (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  schema_version integer NOT NULL,
+  updated_at timestamptz NOT NULL,
+  data jsonb NOT NULL
+);
+`,
+	},
 }
 
 // databaseSchemaVersion is the newest migration this build knows.

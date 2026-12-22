@@ -275,9 +275,9 @@ Implemented today:
   than the build is refused. Without `-database-url` the single-node JSON document in
   `-data-dir` remains the default, so existing installations upgrade without a database.
   With `-database-url` the audit trail is the append-only `audit_records` table (a trigger
-  refuses `UPDATE` and `DELETE`); otherwise it is `<data-dir>/audit/audit.jsonl`. The Agent
-  CA, policy signing key, TLS material and vulnerability intelligence file still live in
-  `-data-dir`.
+  refuses `UPDATE` and `DELETE`) and vulnerability intelligence is the `vuln_intel` row;
+  otherwise they are `<data-dir>/audit/audit.jsonl` and `<data-dir>/vuln-intel.json`. The
+  Agent CA, policy signing key and TLS material still live in `-data-dir`.
 - Backup and restore: `cscanner-server -backup <archive>` archives the whole data directory —
   the state document, the agent CA, the policy signing key and the TLS material — and
   `-restore` puts it back into an absent or empty directory, refusing links, entries that

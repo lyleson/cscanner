@@ -646,6 +646,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 39 | Protected append-only agent log: `<state-dir>/agent-log.jsonl` at 0600 with redacted JSON-line records for start/stop, health transitions, enrollment, renewal, revocation, policy accept/reject, sync attempts and results, updates, queue pressure/evictions and refused local IPC callers; bounded rotation to one previous file at 1 MiB | done |
 | 40 | Reverse-proxy-aware operator lockout: `-trusted-proxies` / `trusted_proxies` lists proxy IPs or CIDRs; only for a listed peer is `X-Forwarded-For` walked from the right to the first untrusted hop for the per-source lockout bucket and the audit remote address, with malformed chains falling back to the peer | done |
 | 41 | PostgreSQL audit trail: with `-database-url` the trail is the `audit_records` table (store migration 2, append-only trigger refusing `UPDATE`/`DELETE`), read with the same filters/limits and backed up by `pg_dump`; the JSON store keeps `<data-dir>/audit/audit.jsonl` | done (PostgreSQL contract test runs in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
+| 42 | PostgreSQL vulnerability intelligence: with `-database-url` the document is the `vuln_intel` singleton row (store migration 3); reads reload the committed row and feed/config mutations reload, merge and write back under an advisory lock; the JSON store keeps `<data-dir>/vuln-intel.json` | done (PostgreSQL contract test runs in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -659,8 +660,9 @@ with its ledger row, and refuses a database newer than the build, the same rule 
 document's `schema_version` follows. `cscanner-server -database-url` (or
 `CSCANNER_DATABASE_URL`) selects PostgreSQL and `-migrate` applies migrations and exits;
 `-backup` and `-restore` are refused with a database because the fleet state is then in
-PostgreSQL and is backed up with `pg_dump`. The Agent CA, policy signing key, audit trail,
-TLS material and vulnerability intelligence file still live in `-data-dir`. Both backends
+PostgreSQL and is backed up with `pg_dump`. The Agent CA, policy signing key and TLS
+material still live in `-data-dir`; increments 41 and 42 later moved the audit trail and
+vulnerability intelligence into PostgreSQL when `-database-url` is set. Both backends
 call shared helpers for sync merging (`applyBatch`), device summaries
 (`summarizeDevice`), totals (`computeTotals`), vulnerability lifecycle and rollout gating
 (`computeProgress`, `validateTargetsAgainst`, `allowsInstallWithProgress`), so their rules
@@ -869,6 +871,18 @@ server sharing the fleet and is backed up with `pg_dump`; without it the local
 `audit/audit.jsonl` trail is unchanged and `-backup` still archives it. Covered by
 `TestPostgresAuditTrailAppendsReadsAndIsAppendOnly` (PostgreSQL contract test; skipped when
 `CSCANNER_TEST_DATABASE_URL` is unset) and the existing file-trail tests.
+
+Increment 42 moved vulnerability intelligence into PostgreSQL when the server runs with
+`-database-url`. `vulnintel.OpenPostgres` keeps the same `Store` logic and JSON document
+format but stores it in the `vuln_intel` singleton row (store migration 3; the package also
+applies the idempotent schema under the store's migration lock so it works alone).
+`Configure` and `ApplyFeed` reload the latest committed row, apply the change and write it
+back in one transaction under an advisory lock, so two servers refreshing feeds cannot lose
+each other's records; `Snapshot` and `Health` reload the row so every server sees committed
+intelligence. Without `-database-url` the store keeps `<data-dir>/vuln-intel.json`
+unchanged. Covered by `TestPostgresVulnIntelPersistsFeedsAndAdvisories` (PostgreSQL
+contract test; skipped when `CSCANNER_TEST_DATABASE_URL` is unset) and the existing file and
+in-memory intelligence tests.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

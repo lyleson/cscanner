@@ -12,9 +12,10 @@ corresponding binaries exist; the requirements here are permanent.
 > `-migrate` applies them and exits. The patch catalogue is a JSON file passed with
 > `-catalogue` (entities in [`ARCHITECTURE.md`](ARCHITECTURE.md) §6.1), prepared with
 > `cscanner-server catalogue` (§2 step 4); without one, devices report `catalogue_gap`.
-> The Agent CA, policy signing key, TLS material and vulnerability intelligence file still
-> live in `-data-dir`; with `-database-url` the audit trail lives in PostgreSQL
-> (`audit_records`, backed up with `pg_dump`), otherwise at `<data-dir>/audit/audit.jsonl`; `external_url`,
+> The Agent CA, policy signing key and TLS material still live in `-data-dir`; with
+> `-database-url` the audit trail (`audit_records`) and vulnerability intelligence
+> (`vuln_intel`) live in PostgreSQL and are backed up with `pg_dump`, otherwise at
+> `<data-dir>/audit/audit.jsonl` and `<data-dir>/vuln-intel.json`; `external_url`,
 > `ca_cert`, `agent_ca_key`, `policy_signing_key` and `update_origin` remain target-only
 > keys and are refused by the configuration parser. TLS, agent authentication and operator authentication **are**
 > implemented: with `-enroll-token-file` and `-users-file` the server serves TLS,
@@ -402,9 +403,9 @@ When the server uses PostgreSQL (`-database-url`), the fleet state is in the dat
 back it up with `pg_dump` and restore it with `pg_restore` or `psql`. `-backup` and
 `-restore` act on the local data directory only and are refused while `-database-url` is
 set, because an archive of the CA and keys without the database would be a backup that
-loses the fleet. The audit trail lives in the database too, so `pg_dump` covers it. Also copy
-the data directory (Agent CA, policy signing key, TLS material, vulnerability intelligence
-file) as its own backup.
+loses the fleet. The audit trail and vulnerability intelligence live in the database too, so
+`pg_dump` covers them. Also copy the data directory (Agent CA, policy signing key, TLS
+material) as its own backup.
 
 For the JSON document store, back up the **whole data directory** as one unit: `state.json`, the agent CA, the policy
 signing key, the TLS material and `audit/audit.jsonl`. The CA is what enrolled agents authenticate against and the

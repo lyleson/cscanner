@@ -1,6 +1,7 @@
 package vulnintel
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,8 @@ type Store struct {
 	path string
 	now  func() time.Time
 	db   database
+	// pg is non-nil when the store persists to PostgreSQL instead of a file.
+	pg *sql.DB
 }
 
 // Open loads or creates the intelligence database at path.
@@ -79,13 +82,22 @@ func (d *database) ensure() {
 	}
 }
 
-// Path returns the database file path, or empty for in-memory.
-func (s *Store) Path() string { return s.path }
+// Path returns the database file path, the PostgreSQL table name when the
+// store persists to PostgreSQL, or empty for in-memory.
+func (s *Store) Path() string {
+	if s.pg != nil {
+		return "postgresql (vuln_intel)"
+	}
+	return s.path
+}
 
 // Snapshot returns a deep-enough copy for read-only use.
 func (s *Store) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.pg != nil {
+		_ = s.loadPostgresLocked()
+	}
 	out := Snapshot{
 		UpdatedAt:  s.db.UpdatedAt,
 		Feeds:      make(map[string]FeedStatus, len(s.db.Feeds)),
@@ -166,6 +178,22 @@ func (s *Store) persistLocked() error {
 func (s *Store) ApplyFeed(status FeedStatus, apply func(*database)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.pg != nil {
+		return s.withPostgresMutation(func() error {
+			s.db.ensure()
+			if apply != nil {
+				apply(&s.db)
+				status.Items = feedItemCount(&s.db, status.Kind, status.Items)
+			}
+			status.LastAttempt = status.LastAttempt.UTC()
+			if !status.LastSuccess.IsZero() {
+				status.LastSuccess = status.LastSuccess.UTC()
+			}
+			s.db.Feeds[status.Name] = status
+			s.db.UpdatedAt = s.now().UTC()
+			return nil
+		})
+	}
 	s.db.ensure()
 	if apply != nil {
 		apply(&s.db)
@@ -219,17 +247,26 @@ func feedItemCount(db *database, kind string, fallback int) int {
 func (s *Store) Configure(configs []FeedConfig, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.db.ensure()
-	for _, cfg := range configs {
-		st := s.db.Feeds[cfg.Name]
-		st.Name = cfg.Name
-		st.Kind = cfg.Kind
-		st.URL = cfg.URL
-		s.db.Feeds[cfg.Name] = st
+	applyConfig := func() {
+		s.db.ensure()
+		for _, cfg := range configs {
+			st := s.db.Feeds[cfg.Name]
+			st.Name = cfg.Name
+			st.Kind = cfg.Kind
+			st.URL = cfg.URL
+			s.db.Feeds[cfg.Name] = st
+		}
+		if s.db.UpdatedAt.IsZero() {
+			s.db.UpdatedAt = now.UTC()
+		}
 	}
-	if s.db.UpdatedAt.IsZero() {
-		s.db.UpdatedAt = now.UTC()
+	if s.pg != nil {
+		return s.withPostgresMutation(func() error {
+			applyConfig()
+			return nil
+		})
 	}
+	applyConfig()
 	return s.persistLocked()
 }
 
@@ -239,6 +276,9 @@ func (s *Store) Configure(configs []FeedConfig, now time.Time) error {
 func (s *Store) Health(now time.Time, maxAge time.Duration) HealthView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.pg != nil {
+		_ = s.loadPostgresLocked()
+	}
 	return healthOf(s.db, now, maxAge, true)
 }
 

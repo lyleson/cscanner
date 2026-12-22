@@ -283,11 +283,12 @@ the other.
   advisory lock, each migration commits with its ledger row, and a database newer than
   the build is refused. Both implementations call the same rules for sync merging, device
   summaries, vulnerability lifecycle and rollout gating, so they cannot disagree. With
-  `-database-url` (or `CSCANNER_DATABASE_URL`) the fleet state and the audit trail live in
-  PostgreSQL while the data directory still holds the CA, policy signing key, TLS material
-  and vulnerability intelligence file.
-- Not implemented: per-object authorization beyond the `admin`/`viewer` roles, and PostgreSQL
-  storage for the vulnerability intelligence file. Operator lockout sources
+  `-database-url` (or `CSCANNER_DATABASE_URL`) the fleet state, the audit trail and the
+  vulnerability intelligence document live in PostgreSQL (the `vuln_intel` singleton row,
+  created by migration 3, is updated under an advisory lock so several servers cannot lose
+  each other's feed results), while the data directory still holds the CA, policy signing key
+  and TLS material.
+- Not implemented: per-object authorization beyond the `admin`/`viewer` roles. Operator lockout sources
   and audit remote addresses use the connection peer unless that peer is a configured trusted
   reverse proxy (`-trusted-proxies`), in which case the rightmost untrusted `X-Forwarded-For`
   hop is used. The agent's
