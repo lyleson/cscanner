@@ -34,6 +34,7 @@ vuln_sync_interval = "6h"
 vuln_no_startup_refresh = true
 ready_min_free = 268435456
 allow_unauthenticated_nonloopback = false
+trusted_proxies = "10.0.0.0/8,192.168.0.0/16"
 `)
 	values, err := parseServerConfig(path)
 	if err != nil {
@@ -50,6 +51,7 @@ allow_unauthenticated_nonloopback = false
 		"vuln-no-startup-refresh":           "true",
 		"ready-min-free":                    "268435456",
 		"allow-unauthenticated-nonloopback": "false",
+		"trusted-proxies":                   "10.0.0.0/8,192.168.0.0/16",
 	}
 	for name, value := range want {
 		if got := values[name]; got != value {

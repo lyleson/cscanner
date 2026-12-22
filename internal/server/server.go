@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -91,6 +92,12 @@ type Config struct {
 	// Empty uses <data-dir>/diag-bundles when the store has a directory; with an
 	// in-memory store the bundles stay in memory.
 	DiagBundleDir string
+	// TrustedProxies are the reverse proxy IP addresses or CIDR ranges whose
+	// X-Forwarded-For chain is trusted for the operator per-source lockout and
+	// audit remote address. A request whose direct peer is not listed is keyed
+	// on its own peer address, so an untrusted client cannot choose its bucket
+	// with a header. Empty trusts no proxy.
+	TrustedProxies []string
 }
 
 // Enrollment is the enrollment authority: the single-use tokens that may enroll
@@ -116,6 +123,8 @@ type Server struct {
 
 	// minFree is the free-space floor GET /readyz reports against.
 	minFree uint64
+	// trustedProxies are the parsed TrustedProxies prefixes (proxy.go).
+	trustedProxies []netip.Prefix
 	// notifier is nil unless a webhook is configured. notifyDone stops the loop
 	// on shutdown, and the two Once values make starting and stopping idempotent.
 	notifier    *notifier
@@ -193,6 +202,10 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	trustedProxies, err := parseTrustedProxies(cfg.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
 
 	minFree := cfg.ReadyMinFree
 	if minFree == 0 {
@@ -223,6 +236,7 @@ func New(cfg Config) (*Server, error) {
 		audit:          cfg.Audit,
 		policyKey:      cfg.PolicyPublicKey,
 		replay:         newReplayCache(),
+		trustedProxies: trustedProxies,
 		minFree:        minFree,
 		notifier:       notifier,
 		intel:          intel,

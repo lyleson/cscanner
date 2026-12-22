@@ -55,37 +55,38 @@ func run() error {
 		}
 	}
 	var (
-		addr        = flag.String("addr", "127.0.0.1:8443", "listen address")
-		configPath  = flag.String("config", "", "path to the server TOML configuration file; explicit flags override it and CSCANNER_* environment variables sit between file and flags")
-		email       = flag.String("email", "", "account name for bootstrap-admin")
-		dataDir     = flag.String("data-dir", "cscanner-data", "directory holding the persistent state document and the server's local files (CA, policy key, audit, TLS)")
-		databaseURL = flag.String("database-url", os.Getenv("CSCANNER_DATABASE_URL"), "PostgreSQL connection string; empty keeps the single-node JSON document in -data-dir")
-		migrateOnly = flag.Bool("migrate", false, "apply pending PostgreSQL schema migrations, print the schema version and exit (requires -database-url)")
-		catPath     = flag.String("catalogue", "", "path to the patch catalogue JSON (ARCHITECTURE.md §6.1); examples/catalogue.json shows the format and empty means devices report a catalogue_gap")
-		catOut      = flag.String("catalogue-out", "", "with the catalogue subcommand, write the normalized catalogue JSON here; empty only validates and prints the summary")
-		policyPath  = flag.String("policy", "", "path to a policy document JSON (AGENT_SPEC.md §8); it is signed and served, and its revision must increase on every change")
-		enrollFile  = flag.String("enroll-token-file", "", "path to a JSON file of single-use enrollment tokens; enables enrollment, mutual TLS and signed requests, and requires -users-file")
-		usersFile   = flag.String("users-file", "", "path to a JSON file of operator accounts; closes the console and authorises device revocation and job assignment, and requires -enroll-token-file")
-		addOperator = flag.String("add-operator", "", "add the operator account named here to -users-file, reading the password from stdin, and exit")
-		role        = flag.String("role", "admin", "role for -add-operator: admin or viewer")
-		tlsCert     = flag.String("tls-cert", "", "server certificate in PEM; required with enrollment when not generated for loopback development")
-		tlsKey      = flag.String("tls-key", "", "private key for -tls-cert in PEM")
-		anyIface    = flag.Bool("allow-unauthenticated-nonloopback", false, "allow binding a non-loopback address with no agent authentication")
-		notifyURL   = flag.String("notify-url", "", "webhook URL that receives one JSON POST per failed rollout wave update and per silent device; empty disables notifications")
-		notifyAfter = flag.Duration("notify-silent-after", 24*time.Hour, "how long a device may go without a sync before -notify-url reports it silent")
-		readyMin    = flag.Uint64("ready-min-free", 256<<20, "free bytes the data directory needs for /readyz to report ready")
-		backupPath  = flag.String("backup", "", "write a gzip-compressed archive of the data directory to this file and exit (DEPLOYMENT.md §6)")
-		restorePath = flag.String("restore", "", "replace the data directory with the archive at this path and exit; the data directory must be empty or absent")
-		showVersion = flag.Bool("version", false, "print version and exit")
-		logLevel    = flag.String("log-level", "info", "log level: debug, info, warn, error")
-		vulnFeeds   = flag.String("vuln-feeds", "nvd,kev,epss", "comma-separated public vulnerability feeds to ingest: nvd, kev, epss, vendor; use none to disable ingestion")
-		vulnNVDURL  = flag.String("vuln-nvd-url", vulnintel.DefaultNVDURL, "NVD CVE API 2.0 endpoint")
-		vulnKEVURL  = flag.String("vuln-kev-url", vulnintel.DefaultKEVURL, "CISA KEV JSON feed endpoint")
-		vulnEPSSURL = flag.String("vuln-epss-url", vulnintel.DefaultEPSSURL, "FIRST EPSS CSV endpoint")
-		vulnNVDKey  = flag.String("vuln-nvd-api-key", "", "optional NVD API key (defaults to CSCANNER_NVD_API_KEY); never logged")
-		vulnEvery   = flag.Duration("vuln-sync-interval", 6*time.Hour, "how often vulnerability intelligence feeds refresh")
-		vulnMaxAge  = flag.Duration("vuln-max-age", 24*time.Hour, "how old a successful feed update may be before assessments are treated as incomplete")
-		vulnNoStart = flag.Bool("vuln-no-startup-refresh", false, "do not refresh vulnerability feeds when the server starts")
+		addr           = flag.String("addr", "127.0.0.1:8443", "listen address")
+		configPath     = flag.String("config", "", "path to the server TOML configuration file; explicit flags override it and CSCANNER_* environment variables sit between file and flags")
+		email          = flag.String("email", "", "account name for bootstrap-admin")
+		dataDir        = flag.String("data-dir", "cscanner-data", "directory holding the persistent state document and the server's local files (CA, policy key, audit, TLS)")
+		databaseURL    = flag.String("database-url", os.Getenv("CSCANNER_DATABASE_URL"), "PostgreSQL connection string; empty keeps the single-node JSON document in -data-dir")
+		migrateOnly    = flag.Bool("migrate", false, "apply pending PostgreSQL schema migrations, print the schema version and exit (requires -database-url)")
+		catPath        = flag.String("catalogue", "", "path to the patch catalogue JSON (ARCHITECTURE.md §6.1); examples/catalogue.json shows the format and empty means devices report a catalogue_gap")
+		catOut         = flag.String("catalogue-out", "", "with the catalogue subcommand, write the normalized catalogue JSON here; empty only validates and prints the summary")
+		policyPath     = flag.String("policy", "", "path to a policy document JSON (AGENT_SPEC.md §8); it is signed and served, and its revision must increase on every change")
+		trustedProxies = flag.String("trusted-proxies", "", "comma-separated IP addresses or CIDR ranges of reverse proxies whose X-Forwarded-For chain is trusted for the operator per-source lockout and audit remote address; empty trusts none")
+		enrollFile     = flag.String("enroll-token-file", "", "path to a JSON file of single-use enrollment tokens; enables enrollment, mutual TLS and signed requests, and requires -users-file")
+		usersFile      = flag.String("users-file", "", "path to a JSON file of operator accounts; closes the console and authorises device revocation and job assignment, and requires -enroll-token-file")
+		addOperator    = flag.String("add-operator", "", "add the operator account named here to -users-file, reading the password from stdin, and exit")
+		role           = flag.String("role", "admin", "role for -add-operator: admin or viewer")
+		tlsCert        = flag.String("tls-cert", "", "server certificate in PEM; required with enrollment when not generated for loopback development")
+		tlsKey         = flag.String("tls-key", "", "private key for -tls-cert in PEM")
+		anyIface       = flag.Bool("allow-unauthenticated-nonloopback", false, "allow binding a non-loopback address with no agent authentication")
+		notifyURL      = flag.String("notify-url", "", "webhook URL that receives one JSON POST per failed rollout wave update and per silent device; empty disables notifications")
+		notifyAfter    = flag.Duration("notify-silent-after", 24*time.Hour, "how long a device may go without a sync before -notify-url reports it silent")
+		readyMin       = flag.Uint64("ready-min-free", 256<<20, "free bytes the data directory needs for /readyz to report ready")
+		backupPath     = flag.String("backup", "", "write a gzip-compressed archive of the data directory to this file and exit (DEPLOYMENT.md §6)")
+		restorePath    = flag.String("restore", "", "replace the data directory with the archive at this path and exit; the data directory must be empty or absent")
+		showVersion    = flag.Bool("version", false, "print version and exit")
+		logLevel       = flag.String("log-level", "info", "log level: debug, info, warn, error")
+		vulnFeeds      = flag.String("vuln-feeds", "nvd,kev,epss", "comma-separated public vulnerability feeds to ingest: nvd, kev, epss, vendor; use none to disable ingestion")
+		vulnNVDURL     = flag.String("vuln-nvd-url", vulnintel.DefaultNVDURL, "NVD CVE API 2.0 endpoint")
+		vulnKEVURL     = flag.String("vuln-kev-url", vulnintel.DefaultKEVURL, "CISA KEV JSON feed endpoint")
+		vulnEPSSURL    = flag.String("vuln-epss-url", vulnintel.DefaultEPSSURL, "FIRST EPSS CSV endpoint")
+		vulnNVDKey     = flag.String("vuln-nvd-api-key", "", "optional NVD API key (defaults to CSCANNER_NVD_API_KEY); never logged")
+		vulnEvery      = flag.Duration("vuln-sync-interval", 6*time.Hour, "how often vulnerability intelligence feeds refresh")
+		vulnMaxAge     = flag.Duration("vuln-max-age", 24*time.Hour, "how old a successful feed update may be before assessments are treated as incomplete")
+		vulnNoStart    = flag.Bool("vuln-no-startup-refresh", false, "do not refresh vulnerability feeds when the server starts")
 	)
 	var vendorFeeds stringList
 	flag.Var(&vendorFeeds, "vuln-vendor-feed", "repeatable name=url vendor advisory feed (JSON advisories with fixed versions)")
@@ -336,6 +337,7 @@ func run() error {
 		IntelMaxAge:       *vulnMaxAge,
 		IntelSyncOnStart:  !*vulnNoStart,
 		DiagBundleDir:     filepath.Join(dir, "diag-bundles"),
+		TrustedProxies:    splitCSV(*trustedProxies),
 	}
 	if *enrollFile != "" {
 		enrollment, err := newEnrollment(dir, *enrollFile)
@@ -419,6 +421,17 @@ func run() error {
 type stringList []string
 
 func (s *stringList) String() string { return strings.Join(*s, ",") }
+
+// splitCSV splits a comma-separated flag value and drops empty entries.
+func splitCSV(value string) []string {
+	var out []string
+	for _, part := range strings.Split(value, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
 
 func (s *stringList) Set(v string) error {
 	*s = append(*s, v)

@@ -147,10 +147,13 @@ evicted least-recently-used, so they are lost on restart and an attacker able to
 distinct attempts could evict an older lockout. Three residual costs are named rather than
 hidden: a client that keeps the hashing slot busy still makes the console answer `503` until it
 stops (that attempt is not counted, because nothing was checked); anyone who knows a user name
-can delay that account by up to five minutes at a time; and behind a reverse proxy every
-operator shares the proxy's peer address, so the per-source counter covers the proxy rather
-than the client — forwarded headers are deliberately not trusted, because a client could then
-choose its own bucket.
+can delay that account by up to five minutes at a time; and behind an unconfigured reverse
+proxy every operator shares the proxy's peer address, so the per-source counter covers the
+proxy rather than the client. An operator who lists the proxy's address or CIDR range in
+`-trusted-proxies` / `trusted_proxies` makes the server walk `X-Forwarded-For` from the right
+and key on the first address that is not itself a trusted proxy; a request whose direct peer is
+not listed never has its header read, and a malformed chain falls back to the peer, so an
+untrusted client cannot choose its own bucket. The audit remote address follows the same rule.
 Console XSS is constrained by the escaping and CSP of the served page (row 4), not by an
 import-time sanitiser.
 

@@ -54,6 +54,7 @@ var serverConfigKeys = map[string]configKey{
 	"vuln_no_startup_refresh":           {"vuln-no-startup-refresh", configBool},
 	"ready_min_free":                    {"ready-min-free", configUint},
 	"allow_unauthenticated_nonloopback": {"allow-unauthenticated-nonloopback", configBool},
+	"trusted_proxies":                   {"trusted-proxies", configString},
 }
 
 // parseServerConfig reads the configuration file at path and returns flag names

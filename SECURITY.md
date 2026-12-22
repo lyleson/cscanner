@@ -115,8 +115,11 @@ These are permanent requirements from the project's architectural mandates.
   runs per process at a time, a request that cannot start one within two seconds is answered
   `503 busy` with `Retry-After` rather than queued, and a successful verification is reused
   for sixty seconds, keyed by an HMAC of the credentials under a per-process key and never by
-  the password itself. Failures are counted per attempted account and per peer address (the
-  connection's own address, never a forwarded header): the fifth consecutive failure starts a
+  the password itself. Failures are counted per attempted account and per peer address: the
+  connection's own address, unless that peer is listed in `-trusted-proxies` /
+  `trusted_proxies` as a reverse proxy, in which case the client is taken from the rightmost
+  untrusted hop of `X-Forwarded-For`; an unlisted peer never has its forwarded header read, and
+  a malformed chain falls back to the peer. The audit remote address uses the same rule. The fifth consecutive failure starts a
   cooldown of thirty seconds that doubles with each further failure to a cap of five minutes,
   during which that account or address is answered `429 rate_limited` with `Retry-After`
   before any password is hashed, even when the password is right. A success clears both counts,
@@ -126,9 +129,10 @@ These are permanent requirements from the project's architectural mandates.
   control cannot become a permanent lockout. Two costs are accepted: a client that keeps the hashing slot busy can still make
   the console answer `503` (that attempt is not counted, because nothing was checked), and
   anyone who knows a user name can delay that account by up to five minutes at a time. What is
-  not implemented yet: authorization finer than the two roles, and a per-source limit that
-  understands a reverse proxy — behind one, every operator appears to come from the proxy's
-  address and shares a single bucket.
+  not implemented yet: authorization finer than the two roles. Behind an unconfigured reverse
+  proxy every operator still appears to come from the proxy's address and shares one bucket;
+  listing the proxy's address or range in `trusted_proxies` gives each forwarded client its
+  own bucket (see `internal/server/proxy.go`).
 - All security-relevant decisions are written to an append-only audit log:
   `<data-dir>/audit/audit.jsonl`, one JSON object per line, appended with `O_APPEND` and
   flushed before the request completes. It records the account, role, action, target,

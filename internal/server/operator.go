@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -40,18 +39,6 @@ type operatorVerifier interface {
 	Authenticate(source, username, password string) (accounts.Account, bool, error)
 }
 
-// operatorSource is what the failure counter is keyed on: the address the
-// connection came from. It is deliberately not X-Forwarded-For or any other
-// header, because a header would let a client choose its own bucket and walk
-// around the per-source limit.
-func operatorSource(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
-
 // operatorFrom returns the account that authenticated this request.
 func operatorFrom(ctx context.Context) (accounts.Account, bool) {
 	a, ok := ctx.Value(operatorKey{}).(accounts.Account)
@@ -77,7 +64,7 @@ func (s *Server) withOperatorAuth(next http.Handler) http.Handler {
 			s.challengeOperator(w, r)
 			return
 		}
-		acct, ok, err := s.verifier.Authenticate(operatorSource(r), username, password)
+		acct, ok, err := s.verifier.Authenticate(s.operatorSource(r), username, password)
 		if err != nil {
 			var lock *accounts.LockoutError
 			if errors.As(err, &lock) {
@@ -229,7 +216,7 @@ func (s *Server) appendAudit(w http.ResponseWriter, r *http.Request, ev audit.Ev
 		s.log.Error("no audit log configured; dropping record", "action", ev.Action, "actor", ev.Actor)
 		return
 	}
-	ev.Remote = r.RemoteAddr
+	ev.Remote = s.operatorSource(r)
 	ev.RequestID = w.Header().Get("X-Request-Id")
 	if err := s.audit.Append(ev); err != nil {
 		s.log.Error("writing audit record", "action", ev.Action, "actor", ev.Actor, "error", err)
@@ -246,7 +233,7 @@ func (s *Server) auditOrRefuse(w http.ResponseWriter, r *http.Request, ev audit.
 			"the server has no audit log, so the action was refused")
 		return false
 	}
-	ev.Remote = r.RemoteAddr
+	ev.Remote = s.operatorSource(r)
 	ev.RequestID = w.Header().Get("X-Request-Id")
 	if err := s.audit.Append(ev); err != nil {
 		s.log.Error("writing audit record", "action", ev.Action, "actor", ev.Actor, "error", err)

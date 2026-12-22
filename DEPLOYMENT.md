@@ -70,7 +70,10 @@ database growth and retention accordingly.
    Supported keys: `listen`, `data_dir`, `database_url`, `catalogue`, `policy`,
    `enroll_token_file`, `users_file`, `tls_cert`, `tls_key`, `log_level`, `notify_url`,
    `notify_silent_after`, `vuln_feeds`, `vuln_sync_interval`, `vuln_max_age`,
-   `vuln_no_startup_refresh`, `ready_min_free` and `allow_unauthenticated_nonloopback`.
+   `vuln_no_startup_refresh`, `ready_min_free`, `allow_unauthenticated_nonloopback` and
+   `trusted_proxies` (comma-separated proxy IPs or CIDR ranges, for example
+   `"10.0.0.0/8,192.168.10.5"`; only these peers have `X-Forwarded-For` read for the operator
+   per-source lockout and audit remote address, and empty trusts none).
    Unknown keys and sections are refused, not ignored. Configuration precedence: file →
    environment (`CSCANNER_DATABASE_URL`, `CSCANNER_NVD_API_KEY`) → explicit flags. Secrets
    may be supplied through environment variables or a secret store instead of the file.

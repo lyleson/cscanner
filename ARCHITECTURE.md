@@ -285,7 +285,10 @@ the other.
   the data directory still holds the CA, policy signing key, audit trail, TLS material and
   vulnerability intelligence file.
 - Not implemented: per-object authorization beyond the `admin`/`viewer` roles, and PostgreSQL
-  storage for the vulnerability intelligence file or the audit trail. The agent's
+  storage for the vulnerability intelligence file or the audit trail. Operator lockout sources
+  and audit remote addresses use the connection peer unless that peer is a configured trusted
+  reverse proxy (`-trusted-proxies`), in which case the rightmost untrusted `X-Forwarded-For`
+  hop is used. The agent's
   diagnostics, local IPC and support-bundle surface is implemented. A non-loopback bind
   requires both enrollment and operator
   accounts, because otherwise either the agent API or the fleet view would be open;

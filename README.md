@@ -321,6 +321,9 @@ console and `GET /api/v1/devices` require an operator account and agent sync req
 TLS and a signed envelope. Accounts are per-operator and carry a role, so see
 [`SECURITY.md`](SECURITY.md) §3 for what is still missing before exposing it: password hashing
 is bounded and repeated failures are locked out, but authorization is still just the two roles.
+Behind a reverse proxy, pass its address or CIDR range in `-trusted-proxies` (or
+`trusted_proxies` in the file) so the per-source lockout and the audit remote address use the
+forwarded client; a peer not in that list never has `X-Forwarded-For` read.
 
 A patch catalogue is optional: pass `-catalogue <file>` to load one. Its shape is the
 `patch_entry` and `os_release_baseline` entities of [`ARCHITECTURE.md`](ARCHITECTURE.md)

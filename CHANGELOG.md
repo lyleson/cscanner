@@ -58,6 +58,16 @@ exists for `0.1.0-alpha.1`.
   breaks sync or update work.
 - Updated `AGENT_SPEC.md` (§11), `ARCHITECTURE.md`, `DEVELOPMENT.md` and `README.md`.
 
+### Reverse-proxy-aware operator lockout (increment 40, after 0.3.0-alpha.1)
+
+- Added `-trusted-proxies` (config key `trusted_proxies`, comma-separated IPs or CIDR ranges).
+  When the direct peer is in that list, the operator per-source lockout bucket and the audit
+  remote address use the rightmost untrusted `X-Forwarded-For` hop; an unlisted peer never has
+  the header read and a malformed chain falls back to the peer. Invalid entries refuse server
+  startup.
+- Updated `SECURITY.md` (§3.4), `THREAT_MODEL.md` (TB4), `DEPLOYMENT.md`, `ARCHITECTURE.md`,
+  `DEVELOPMENT.md` and `README.md`.
+
 ## Laboratory release 0.3.0-alpha.1 (published as GitHub prereleases, 2026-12-22)
 
 Release `0.3.0-alpha.1` is the laboratory release after `0.2.0-alpha.1`. It ships the three
