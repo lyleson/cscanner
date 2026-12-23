@@ -67,6 +67,11 @@ func (s *Server) handleIdentityRenew(w http.ResponseWriter, r *http.Request) {
 			"this device's identity was revoked by an operator; a renewal cannot undo it")
 		return
 	}
+	if identity.PendingApproval {
+		writeError(w, http.StatusForbidden, protocol.CodeDevicePendingApproval,
+			"this device's enrollment is waiting for operator approval before it may renew")
+		return
+	}
 	// Only the certificate currently on record may renew. An older certificate
 	// from the same device is not a second, independent way in.
 	cert := r.TLS.PeerCertificates[0]

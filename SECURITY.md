@@ -128,7 +128,11 @@ These are permanent requirements from the project's architectural mandates.
   the counter table is bounded and evicted least-recently-used, so guessing is slow and the
   control cannot become a permanent lockout. Two costs are accepted: a client that keeps the hashing slot busy can still make
   the console answer `503` (that attempt is not counted, because nothing was checked), and
-  anyone who knows a user name can delay that account by up to five minutes at a time. What is
+  anyone who knows a user name can delay that account by up to five minutes at a time. An
+  enrollment token may set `require_approval`: its device is enrolled but stays pending, and
+  its sync and renewal are refused with `403 device_pending_approval` until an admin approves
+  it (`POST /api/v1/admin/device-approve`, audited as `device.approve`); a viewer is refused
+  with `403 forbidden`, and revoking the identity rejects the pending device. What is
   not implemented yet: authorization finer than the two roles. Behind an unconfigured reverse
   proxy every operator still appears to come from the proxy's address and shares one bucket;
   listing the proxy's address or range in `trusted_proxies` gives each forwarded client its

@@ -8,6 +8,40 @@ import (
 
 // A group-scoped enrollment token puts the new device in that group on
 // PostgreSQL too, and an invalid group is refused before the token is spent.
+// Pending approval survives in PostgreSQL and is cleared by ApproveDevice; a
+// revoked identity cannot be approved.
+func TestPostgresEnrollmentApproval(t *testing.T) {
+	pg := openTestPostgres(t)
+	now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	uuid := "0f5f2c1e-5b6a-4d7e-8f00-556677889902"
+	e := testEnrollment(uuid, "token-approval-pg", now)
+	e.RequireApproval = true
+	if err := pg.EnrollDevice(e, now); err != nil {
+		t.Fatalf("EnrollDevice: %v", err)
+	}
+	ident, ok := pg.Identity(uuid)
+	if !ok || !ident.PendingApproval || ident.ApprovedAt != nil {
+		t.Fatalf("identity = %+v, want pending approval", ident)
+	}
+	approvedAt := now.Add(time.Minute)
+	if err := pg.ApproveDevice(uuid, approvedAt); err != nil {
+		t.Fatalf("ApproveDevice: %v", err)
+	}
+	ident, _ = pg.Identity(uuid)
+	if ident.PendingApproval || ident.ApprovedAt == nil || !ident.ApprovedAt.Equal(approvedAt) {
+		t.Errorf("identity after approval = %+v, want approved at %v", ident, approvedAt)
+	}
+	if _, err := pg.Revoke(uuid, "rejected", now); err != nil {
+		t.Fatalf("Revoke: %v", err)
+	}
+	if err := pg.ApproveDevice(uuid, now); !errors.Is(err, ErrDeviceRevoked) {
+		t.Errorf("approving a revoked device = %v, want ErrDeviceRevoked", err)
+	}
+	if err := pg.ApproveDevice("missing-device", now); !errors.Is(err, ErrUnknownDevice) {
+		t.Errorf("approving an unknown device = %v, want ErrUnknownDevice", err)
+	}
+}
+
 func TestPostgresEnrollDeviceUsesTokenGroup(t *testing.T) {
 	pg := openTestPostgres(t)
 	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)

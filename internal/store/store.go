@@ -117,6 +117,11 @@ type Identity struct {
 	Epoch         int        `json:"epoch"`
 	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
 	RevokedReason string     `json:"revoked_reason,omitempty"`
+	// PendingApproval is true when the enrollment token required operator
+	// approval and no admin has approved the device yet. The identity is
+	// recorded but sync and renewal are refused.
+	PendingApproval bool       `json:"pending_approval,omitempty"`
+	ApprovedAt      *time.Time `json:"approved_at,omitempty"`
 }
 
 // Revoked reports whether an operator has ended this identity.
@@ -1035,6 +1040,8 @@ type Enrollment struct {
 	// Group is the optional group the enrollment token scopes: the enrolled
 	// device starts in it, which a rollout wave can then target by name.
 	Group string
+	// RequireApproval holds the enrolled device until an admin approves it.
+	RequireApproval bool
 }
 
 // EnrollDevice records a newly issued identity and spends the enrollment token
@@ -1079,6 +1086,8 @@ func (s *Store) EnrollDevice(e Enrollment, at time.Time) error {
 	if dev.Identity != nil {
 		identity.Epoch = dev.Identity.Epoch + 1
 	}
+	identity.PendingApproval = e.RequireApproval
+	identity.ApprovedAt = nil
 	dev.Identity = &identity
 	s.state.EnrollmentTokens[e.TokenHash] = TokenUse{DeviceID: e.DeviceID, UsedAt: at}
 
@@ -1169,6 +1178,39 @@ func (s *Store) SetDeviceGroup(deviceID, group string) (string, error) {
 		return "", err
 	}
 	return group, nil
+}
+
+// ApproveDevice admits a device whose enrollment token required approval.
+// Approving an already approved device is a no-op; a revoked identity cannot be
+// approved.
+func (s *Store) ApproveDevice(deviceID string, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	dev, ok := s.state.Devices[deviceID]
+	if !ok || dev.Identity == nil {
+		return fmt.Errorf("%w: %s", ErrUnknownDevice, deviceID)
+	}
+	if dev.Identity.Revoked() {
+		return fmt.Errorf("%w: %s", ErrDeviceRevoked, deviceID)
+	}
+	if !dev.Identity.PendingApproval {
+		return nil
+	}
+	previousPending := dev.Identity.PendingApproval
+	previousAt := dev.Identity.ApprovedAt
+	stamp := at.UTC()
+	dev.Identity.PendingApproval = false
+	dev.Identity.ApprovedAt = &stamp
+	if s.dir == "" {
+		return nil
+	}
+	if err := s.persist(); err != nil {
+		dev.Identity.PendingApproval = previousPending
+		dev.Identity.ApprovedAt = previousAt
+		return err
+	}
+	return nil
 }
 
 // Revoke ends a device's identity. The certificate stays on record, so the
@@ -1308,13 +1350,15 @@ type DeviceSummary struct {
 
 // IdentityView is the enrollment state reduced to what an operator needs first.
 type IdentityView struct {
-	Serial        string     `json:"serial"`
-	IssuedAt      time.Time  `json:"issued_at"`
-	ExpiresAt     time.Time  `json:"expires_at"`
-	Epoch         int        `json:"epoch"`
-	Revoked       bool       `json:"revoked"`
-	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
-	RevokedReason string     `json:"revoked_reason,omitempty"`
+	Serial          string     `json:"serial"`
+	IssuedAt        time.Time  `json:"issued_at"`
+	ExpiresAt       time.Time  `json:"expires_at"`
+	Epoch           int        `json:"epoch"`
+	Revoked         bool       `json:"revoked"`
+	RevokedAt       *time.Time `json:"revoked_at,omitempty"`
+	RevokedReason   string     `json:"revoked_reason,omitempty"`
+	PendingApproval bool       `json:"pending_approval,omitempty"`
+	ApprovedAt      *time.Time `json:"approved_at,omitempty"`
 }
 
 // JobView is an assigned job reduced to its lifecycle for the fleet view.
@@ -1430,12 +1474,14 @@ func summarizeDevice(d *Device, jobs []*Job) DeviceSummary {
 	})
 	if ident := d.Identity; ident != nil {
 		view := &IdentityView{
-			Serial:        ident.Serial,
-			IssuedAt:      ident.IssuedAt,
-			ExpiresAt:     ident.ExpiresAt,
-			Epoch:         ident.Epoch,
-			Revoked:       ident.Revoked(),
-			RevokedReason: ident.RevokedReason,
+			Serial:          ident.Serial,
+			IssuedAt:        ident.IssuedAt,
+			ExpiresAt:       ident.ExpiresAt,
+			Epoch:           ident.Epoch,
+			Revoked:         ident.Revoked(),
+			RevokedReason:   ident.RevokedReason,
+			PendingApproval: ident.PendingApproval,
+			ApprovedAt:      ident.ApprovedAt,
 		}
 		view.RevokedAt = ident.RevokedAt
 		sum.Identity = view

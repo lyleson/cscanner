@@ -358,17 +358,41 @@ func setRolloutState(c *apiClient, cfg config, args []string, out io.Writer, sta
 
 func deviceCommand(c *apiClient, cfg config, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return usagef(`device needs "group", "ungroup" or "revoke"`)
+		return usagef(`device needs "group", "ungroup", "approve" or "revoke"`)
 	}
 	switch args[0] {
 	case "group":
 		return setDeviceGroup(c, cfg, args[1:], out, true)
 	case "ungroup":
 		return setDeviceGroup(c, cfg, args[1:], out, false)
+	case "approve":
+		return approveDevice(c, cfg, args[1:], out)
 	case "revoke":
 		return revokeDevice(c, cfg, args[1:], out)
 	}
 	return usagef("unknown device command %q", args[0])
+}
+
+func approveDevice(c *apiClient, cfg config, args []string, out io.Writer) error {
+	fs := newFlagSet("device approve")
+	if err := fs.Parse(args); err != nil {
+		return usagef("device approve: %v", err)
+	}
+	pos, err := positional(fs, 1, "one device id")
+	if err != nil {
+		return err
+	}
+	req := v1.DeviceApproveRequest{DeviceID: pos[0]}
+	var resp v1.DeviceApproveResponse
+	raw, err := c.post(v1.PathDeviceApprove, req, &resp)
+	if err != nil {
+		return err
+	}
+	if cfg.asJSON {
+		return printJSON(out, raw)
+	}
+	fmt.Fprintf(out, "approved device %s at %s; it may now sync\n", resp.DeviceID, stamp(resp.ApprovedAt))
+	return nil
 }
 
 // setDeviceGroup puts a device in a group a rollout wave can name, or takes it

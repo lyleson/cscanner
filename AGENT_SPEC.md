@@ -118,7 +118,11 @@ NOT silently re-enroll with a stale token.
   enrolls exactly one device and cannot be replayed after a restart. A token that names a
   `group` enrolls its device into that group, so a rollout wave can target the group by name
   from the first sync without an operator moving the device by hand. An invalid group name
-  refuses the token file at load; a token without one leaves the device in no group.
+  refuses the token file at load; a token without one leaves the device in no group. A token
+  may set `require_approval`: the device is enrolled and its identity recorded, but sync and
+  renewal are refused with `403 device_pending_approval` until an admin approves it through
+  `POST /api/v1/admin/device-approve`. A pending refusal is not a revocation: the agent keeps
+  its identity and retries with normal backoff.
 - Proof of possession is the PEM PKCS#10 certificate request the agent signs with the key it
   keeps; a request whose signature does not verify is refused.
 - The server chooses the device id and returns it. An `agent.uuid` supplied in the request is
@@ -161,6 +165,7 @@ identity and a body that names another device are refused before any certificate
   document or PostgreSQL). The old private key stops verifying request envelopes as soon
   as the renewal is recorded, even though the old certificate is still within its validity
   period; a client still presenting it is refused with `401 signature_invalid`.
+- A pending-approval identity cannot be renewed: the server answers `403 device_pending_approval`.
 - A revoked identity cannot be renewed: the server answers `403 device_revoked` and the
   stored identity is unchanged. On seeing `device_revoked` (from sync or renewal), the
   agent writes `<state-dir>/revoked` at `0600`, records itself as revoked, stops contacting
@@ -441,7 +446,9 @@ policy rather than trusting an unverifiable document.
 
 Failures use the v1 error body: `403 enroll_token_invalid` (unknown, expired or already used
 — deliberately one answer for all three), `400 enroll_csr_invalid`, `409 incompatible_agent`,
-and `501 not_implemented` when the server has no enrollment configured. The issued
+and `501 not_implemented` when the server has no enrollment configured. A pending-approval
+device receives `403 device_pending_approval` on sync and renewal until an admin approves it
+(`POST /api/v1/admin/device-approve` with `{"device_id": "…"}`). The issued
 certificate carries the client-authentication extended key usage only: it authorises TLS
 client authentication and nothing else. Once enrolled, the agent presents it on every sync
 and signs the envelope of §5; the certificate's subject is the device id the server issued
@@ -825,6 +832,7 @@ Errors are structured: `code`, `module`, `severity`, `message`, `retryable`, `de
 Codes are stable and documented; unknown codes are logged verbatim rather than dropped.
 Standard codes include `server_unreachable`, `tls_failure`, `auth_failed`,
 `client_certificate_required`, `device_mismatch`, `device_not_enrolled`, `device_revoked`,
+`device_pending_approval`,
 `signature_invalid`, `replay_detected`, `enroll_token_invalid`, `enroll_csr_invalid`,
 `incompatible_agent`, `schema_invalid`, `unauthorized`, `forbidden`, `busy`, `rate_limited`,
 `metadata_expired`,

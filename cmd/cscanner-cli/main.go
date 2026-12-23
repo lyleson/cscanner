@@ -83,6 +83,7 @@ Commands:
   rollout cancel [-reason TEXT] <id>
   device group <device-id> <group>
   device ungroup <device-id>
+  device approve <device-id>
   device revoke [-reason TEXT] <device-id>
   job collect [-profile NAME] [-not-before RFC3339] [-not-after RFC3339] [-deadline RFC3339] <device-id>
   job cancel [-reason TEXT] <job-id>

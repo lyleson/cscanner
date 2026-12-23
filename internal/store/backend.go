@@ -19,6 +19,7 @@ type Backend interface {
 	Identity(deviceID string) (Identity, bool)
 	RenewIdentity(deviceID string, identity Identity, at time.Time) error
 	Revoke(deviceID, reason string, at time.Time) (time.Time, error)
+	ApproveDevice(deviceID string, at time.Time) error
 	SetDeviceGroup(deviceID, group string) (string, error)
 	Apply(req *v1.SyncRequest, received time.Time, assess Assessor) ([]string, []v1.RejectedItem, error)
 	Devices() []DeviceSummary

@@ -648,6 +648,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 41 | PostgreSQL audit trail: with `-database-url` the trail is the `audit_records` table (store migration 2, append-only trigger refusing `UPDATE`/`DELETE`), read with the same filters/limits and backed up by `pg_dump`; the JSON store keeps `<data-dir>/audit/audit.jsonl` | done (PostgreSQL contract test runs in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
 | 42 | PostgreSQL vulnerability intelligence: with `-database-url` the document is the `vuln_intel` singleton row (store migration 3); reads reload the committed row and feed/config mutations reload, merge and write back under an advisory lock; the JSON store keeps `<data-dir>/vuln-intel.json` | done (PostgreSQL contract test runs in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
 | 43 | Certificate revocation list: `GET /api/v1/pki/crl` serves a DER X.509 CRL signed by the Agent CA with revoked certificate serials and times (valid seven days, public, no device ids); `enroll.Authority.CRL` refuses an invalid serial; `501 not_implemented` without enrollment; OCSP remains unimplemented | done |
+| 44 | Enrollment approval and review queue: an enrollment token with `require_approval` records a pending device whose sync and renewal are refused with `403 device_pending_approval` until an admin approves it through audited `POST /api/v1/admin/device-approve`; revoking the identity rejects it; device view shows approval state; CLI `device approve` | done (PostgreSQL contract test runs in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -909,6 +910,27 @@ server start no longer drops and recreates the trigger. Covered by
 `TestPostgresVulnIntelPersistsFeedsAndAdvisories` and the trigger-oid check in
 `TestPostgresAuditTrailAppendsReadsAndIsAppendOnly` (PostgreSQL tests skip without
 `CSCANNER_TEST_DATABASE_URL`).
+
+Increment 44 added the enrollment approval/review queue (`THREAT_MODEL.md` TB6). An
+enrollment token may set `require_approval: true`; the device still enrolls and receives its
+identity, but the stored identity carries `pending_approval` and both `authenticate` (sync)
+and renewal refuse it with `403 device_pending_approval` until an admin approves it. Approval
+is `POST /api/v1/admin/device-approve` with `{"device_id": "…"}`, requires the `admin` role
+(a `viewer` gets `403 forbidden`), is recorded in the audit trail as `device.approve` before
+the change, and clears `pending_approval` with `approved_at` in one store write (JSON document
+and PostgreSQL); approving an already approved device keeps its original time. Rejecting a
+pending device is its existing revocation (`POST /api/v1/admin/revoke`), which also puts the
+certificate on the CRL, and a revoked identity cannot be approved. The pending refusal is not
+a revocation: the agent keeps its identity and retries with normal backoff, so no agent wire
+change is needed. The fleet view exposes `identity.pending_approval` and `approved_at`. Also
+fixes after increment 43: a failed PostgreSQL intelligence reload now sets `Snapshot.ReadError`
+and `Health` reports stale/unavailable, and `audit.OpenPostgres` creates the append-only
+trigger only when missing instead of dropping it on every start. Covered by
+`TestEnrollmentApprovalQueue`, `TestApproveDeviceClearsPendingApproval`,
+`TestPostgresEnrollmentApproval` (PostgreSQL contract test; skipped without
+`CSCANNER_TEST_DATABASE_URL`), `TestSnapshotReadErrorMarksHealthStale`, the reopen/read-failure
+checks in `TestPostgresVulnIntelPersistsFeedsAndAdvisories` and the trigger-oid check in
+`TestPostgresAuditTrailAppendsReadsAndIsAppendOnly`.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

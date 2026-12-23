@@ -508,6 +508,23 @@ type DeviceGroupResponse struct {
 	Group    string `json:"group"`
 }
 
+// PathDeviceApprove is the operator endpoint that approves an enrollment whose
+// token required approval, so the device may sync. It takes an admin account,
+// never an agent certificate.
+const PathDeviceApprove = "/api/v1/admin/device-approve"
+
+// DeviceApproveRequest is the body of POST /api/v1/admin/device-approve.
+type DeviceApproveRequest struct {
+	DeviceID string `json:"device_id"`
+}
+
+// DeviceApproveResponse confirms that a device is approved to sync.
+type DeviceApproveResponse struct {
+	Protocol   int       `json:"protocol"`
+	DeviceID   string    `json:"device_id"`
+	ApprovedAt time.Time `json:"approved_at"`
+}
+
 // UpdateDirective is the release an operator approved for the agent's channel.
 // It is a pointer, not a trust decision: the agent still requires a verified TUF
 // target and refuses anything that is not exactly this release at this hash

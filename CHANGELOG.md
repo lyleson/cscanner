@@ -98,6 +98,18 @@ exists for `0.1.0-alpha.1`.
 - Updated `AGENT_SPEC.md` (§4.3), `THREAT_MODEL.md` (TB6), `COMPATIBILITY.md` (§4.2),
   `ARCHITECTURE.md`, `DEVELOPMENT.md` and `README.md`.
 
+### Enrollment approval and review queue (increment 44, after 0.3.0-alpha.1)
+
+- An enrollment token may set `require_approval`. Its device is enrolled and its identity
+  recorded, but sync and renewal are refused with `403 device_pending_approval` until an admin
+  approves it through `POST /api/v1/admin/device-approve` (audited as `device.approve`). A
+  viewer is refused with `403 forbidden`; revoking the pending identity rejects it, and a
+  revoked device cannot be approved. The device view shows `pending_approval` and `approved_at`.
+- Added `cscanner-cli device approve <device-id>`.
+- Updated `AGENT_SPEC.md` (§4.2, §4.3, §6.5, §12), `THREAT_MODEL.md` (TB6), `SECURITY.md`
+  (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
+  `DEVELOPMENT.md`.
+
 ### PostgreSQL reads and audit trigger hardening (after 0.3.0-alpha.1)
 
 - A failed PostgreSQL reload in the vulnerability intelligence store no longer silently serves

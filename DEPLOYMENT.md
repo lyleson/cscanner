@@ -287,9 +287,12 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
   -server-ca /etc/cscanner/tls/server-ca.crt -enroll-token <one-time-token>
 ```
 
-- `enroll-tokens.json` is `{"tokens":[{"token":"…","label":"host-01","expires_at":"…","group":"win-servers"}]}`.
+- `enroll-tokens.json` is `{"tokens":[{"token":"…","label":"host-01","expires_at":"…","group":"win-servers","require_approval":true}]}`.
   `group` is optional; when present the device starts in that group, so a rollout wave can
-  target it by name. A spent token is recorded (as a hash) in the server's state document and
+  target it by name. `require_approval` is optional: the device enrolls but its sync and
+  renewal are refused with `403 device_pending_approval` until an admin approves it with
+  `POST /api/v1/admin/device-approve` (`cscanner-cli … device approve <uuid>`). Revoking the
+  pending identity rejects it. A spent token is recorded (as a hash) in the server's state document and
   cannot be reused.
 - `users.json` is `{"users":[{"username":"alice","role":"admin","password_hash":"pbkdf2-sha256$…"}]}`.
   Create and extend it with `-add-operator <user> [-role admin|viewer] -users-file <path>`, which

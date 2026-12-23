@@ -277,6 +277,8 @@ ON CONFLICT (token_hash) DO NOTHING`, e.TokenHash, e.DeviceID, at.UTC())
 		if dev.Identity != nil {
 			identity.Epoch = dev.Identity.Epoch + 1
 		}
+		identity.PendingApproval = e.RequireApproval
+		identity.ApprovedAt = nil
 		dev.Identity = &identity
 		return storeDevice(ctx, tx, dev)
 	})
@@ -326,6 +328,29 @@ func (p *Postgres) RenewIdentity(deviceID string, identity Identity, at time.Tim
 			next.IssuedAt = at.UTC()
 		}
 		dev.Identity = &next
+		return storeDevice(ctx, tx, dev)
+	})
+}
+
+// ApproveDevice admits a device whose enrollment token required approval.
+func (p *Postgres) ApproveDevice(deviceID string, at time.Time) error {
+	return p.inTx(func(ctx context.Context, tx *sql.Tx) error {
+		dev, ok, err := lockDevice(ctx, tx, deviceID)
+		if err != nil {
+			return err
+		}
+		if !ok || dev.Identity == nil {
+			return fmt.Errorf("%w: %s", ErrUnknownDevice, deviceID)
+		}
+		if dev.Identity.Revoked() {
+			return fmt.Errorf("%w: %s", ErrDeviceRevoked, deviceID)
+		}
+		if !dev.Identity.PendingApproval {
+			return nil
+		}
+		stamp := at.UTC()
+		dev.Identity.PendingApproval = false
+		dev.Identity.ApprovedAt = &stamp
 		return storeDevice(ctx, tx, dev)
 	})
 }

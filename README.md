@@ -135,8 +135,11 @@ Implemented today:
   enrollment epoch; the renewed key replaces the old one, and a revoked identity is never
   renewed. The Agent CA also publishes a signed X.509 CRL at `GET /api/v1/pki/crl` with the
   serials and times of revoked device certificates (DER, valid seven days, no credential and
-  no device ids); the server's per-request refusal remains the enforcement. The agent remembers a `device_revoked` answer in `<state-dir>/revoked` across
-  restarts and reports it in diagnostics.
+  no device ids); the server's per-request refusal remains the enforcement.   The agent remembers a `device_revoked` answer in `<state-dir>/revoked` across
+  restarts and reports it in diagnostics. An enrollment token may set `require_approval`:
+  its device is enrolled but stays pending (its sync and renewal are refused with
+  `403 device_pending_approval`) until an admin approves it through
+  `POST /api/v1/admin/device-approve`, audited as `device.approve`.
 - `GET /healthz`, `GET /api/v1/devices` (JSON) and `GET /` (read-only HTML console).
   Filter the device table by platform, incomplete assessment, open findings, missing
   patches or pending reboot. Overview totals stay fleet-wide. Missing reports and
@@ -160,7 +163,8 @@ Implemented today:
   renders the decisions and each plan's waves — targets, scheduled start, maintenance window,
   progress and failures — read-only; approving and planning stay on the API.
 - Operator CLI: `cmd/cscanner-cli` is a client over the same admin API, so approving a
-  release, planning or halting a rollout, setting a device group, revoking a device and
+  release, planning or halting a rollout, setting a device group, approving a pending
+  enrollment, revoking a device and
   assigning a `collect` job no longer need hand-written `curl` calls. `audit` reads the trail
   with the same `since`, `actor`, `action`, `outcome` and `limit` filters, newest first, and
   prints the retention facts with the records. It adds no privilege of

@@ -51,7 +51,11 @@ const (
 	CodeCSRInvalid         = "enroll_csr_invalid"
 	CodeDeviceNotEnrolled  = "device_not_enrolled"
 	CodeDeviceRevoked      = "device_revoked"
-	CodeUnauthorized       = "unauthorized"
+	// CodeDevicePendingApproval answers an enrolled device whose token required
+	// operator approval and no admin has approved it yet. The identity exists
+	// but may not sync or renew; the agent retries with normal backoff.
+	CodeDevicePendingApproval = "device_pending_approval"
+	CodeUnauthorized          = "unauthorized"
 	// CodeForbidden answers an authenticated operator whose role does not allow
 	// the action (AGENT_SPEC.md §6.4). It is distinct from unauthorized so a
 	// script can tell "wrong credential" from "not permitted".

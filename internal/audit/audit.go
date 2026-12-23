@@ -40,6 +40,9 @@ const (
 	ActionAuthLocked = "auth.locked"
 	// ActionDeviceRevoke is a device identity being revoked.
 	ActionDeviceRevoke = "device.revoke"
+	// ActionDeviceApprove admits a device whose enrollment token required
+	// operator approval, so it may sync (THREAT_MODEL.md TB6).
+	ActionDeviceApprove = "device.approve"
 	// ActionJobAssign is work being assigned to a device.
 	ActionJobAssign = "job.assign"
 	// ActionJobCancel ends a pending job before its window closes.

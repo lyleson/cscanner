@@ -37,20 +37,25 @@ const minTokenLength = 16
 
 // Token is one single-use enrollment token. Server state keeps only its hash.
 // A token may name a group: the device it enrolls starts in that group, which a
-// rollout wave can target by name, and the agent cannot choose it.
+// rollout wave can target by name, and the agent cannot choose it. A token may
+// also require operator approval: the enrolled device is recorded but cannot
+// sync or renew until an admin approves it (THREAT_MODEL.md TB6).
 type Token struct {
-	Token     string    `json:"token"`
-	Label     string    `json:"label,omitempty"`
-	Group     string    `json:"group,omitempty"`
-	ExpiresAt time.Time `json:"expires_at"`
+	Token           string    `json:"token"`
+	Label           string    `json:"label,omitempty"`
+	Group           string    `json:"group,omitempty"`
+	RequireApproval bool      `json:"require_approval,omitempty"`
+	ExpiresAt       time.Time `json:"expires_at"`
 }
 
 // TokenSet is the operator's enrollment token file:
 //
-//	{"tokens": [{"token": "…", "label": "site-a", "expires_at": "2026-12-31T00:00:00Z", "group": "ring-1"}]}
+//	{"tokens": [{"token": "…", "label": "site-a", "expires_at": "2026-12-31T00:00:00Z", "group": "ring-1", "require_approval": true}]}
 //
-// The optional group scopes the token: the enrolled device starts in it. It is a
-// secret file, so it is loaded from disk rather than served by the API.
+// The optional group scopes the token: the enrolled device starts in it. With
+// require_approval the device is held for an admin to approve before its first
+// sync. It is a secret file, so it is loaded from disk rather than served by
+// the API.
 type TokenSet struct {
 	Tokens []Token `json:"tokens"`
 }

@@ -48,6 +48,9 @@ func (s *Server) authenticate(r *http.Request, claimed string, body []byte) (cod
 	case identity.Revoked():
 		return protocol.CodeDeviceRevoked,
 			"this device's identity was revoked by an operator; re-enrollment needs a new token and operator action"
+	case identity.PendingApproval:
+		return protocol.CodeDevicePendingApproval,
+			"this device's enrollment is waiting for operator approval before it may sync"
 	}
 	return s.verifyEnvelope(r, identity, body)
 }
@@ -120,10 +123,11 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	err = s.data.EnrollDevice(store.Enrollment{
-		DeviceID:  deviceID,
-		TokenHash: enroll.Hash(req.Token),
-		Agent:     req.Agent,
-		Group:     token.Group,
+		DeviceID:        deviceID,
+		TokenHash:       enroll.Hash(req.Token),
+		Agent:           req.Agent,
+		Group:           token.Group,
+		RequireApproval: token.RequireApproval,
 		Identity: store.Identity{
 			Fingerprint: issued.Fingerprint,
 			Serial:      issued.Serial,
@@ -150,6 +154,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		"arch", req.Agent.Arch,
 		"agent_version", req.Agent.Version,
 		"group", token.Group,
+		"pending_approval", token.RequireApproval,
 		"certificate_fingerprint", issued.Fingerprint,
 		"certificate_expires_at", issued.ExpiresAt,
 	)
@@ -164,6 +169,80 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		// The policy key is pinned here, once, so a later server compromise
 		// cannot hand the agent a policy signed by a key it invented.
 		PolicyKey: s.policyKey,
+	})
+}
+
+// handleApproveDevice admits a device whose enrollment token required operator
+// approval (THREAT_MODEL.md TB6). It requires an admin account and is audited
+// before the change.
+func (s *Server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
+	if s.enroll == nil {
+		writeError(w, http.StatusNotImplemented, protocol.CodeNotImplemented,
+			"enrollment is not configured on this server")
+		return
+	}
+	operator, ok := s.requireAdmin(w, r, audit.ActionDeviceApprove, "")
+	if !ok {
+		return
+	}
+	var req v1.DeviceApproveRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, err.Error())
+		return
+	}
+	deviceID := strings.TrimSpace(req.DeviceID)
+	if deviceID == "" {
+		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, "device_id is required")
+		return
+	}
+	if !s.auditOrRefuse(w, r, audit.Event{
+		Actor:   operator.Username,
+		Role:    string(operator.Role),
+		Action:  audit.ActionDeviceApprove,
+		Target:  deviceID,
+		Outcome: audit.OutcomeAllowed,
+		Detail:  "device enrollment approved",
+	}) {
+		return
+	}
+	now := time.Now().UTC()
+	err := s.data.ApproveDevice(deviceID, now)
+	switch {
+	case errors.Is(err, store.ErrUnknownDevice):
+		s.appendAudit(w, r, audit.Event{
+			Actor: operator.Username, Role: string(operator.Role),
+			Action: audit.ActionDeviceApprove, Target: deviceID,
+			Outcome: audit.OutcomeFailed, Detail: "unknown device",
+		})
+		writeError(w, http.StatusNotFound, protocol.CodeUnknownDevice, "no device has that id")
+		return
+	case errors.Is(err, store.ErrDeviceRevoked):
+		s.appendAudit(w, r, audit.Event{
+			Actor: operator.Username, Role: string(operator.Role),
+			Action: audit.ActionDeviceApprove, Target: deviceID,
+			Outcome: audit.OutcomeFailed, Detail: "the device identity is revoked",
+		})
+		writeError(w, http.StatusConflict, protocol.CodeDeviceRevoked,
+			"this device's identity is revoked and cannot be approved")
+		return
+	case err != nil:
+		s.log.Error("approving device enrollment", "device_id", deviceID, "error", err)
+		s.appendAudit(w, r, audit.Event{
+			Actor: operator.Username, Role: string(operator.Role),
+			Action: audit.ActionDeviceApprove, Target: deviceID,
+			Outcome: audit.OutcomeFailed, Detail: "the store refused the approval",
+		})
+		writeError(w, http.StatusInternalServerError, protocol.CodeInternalError,
+			"the approval could not be recorded; retry")
+		return
+	}
+	s.log.Info("device enrollment approved",
+		"device_id", deviceID,
+		"request_id", w.Header().Get("X-Request-Id"))
+	writeJSON(w, http.StatusOK, v1.DeviceApproveResponse{
+		Protocol:   protocol.Current,
+		DeviceID:   deviceID,
+		ApprovedAt: now,
 	})
 }
 
