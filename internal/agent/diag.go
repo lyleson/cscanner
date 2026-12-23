@@ -83,10 +83,14 @@ type QueueDiag struct {
 	Degraded         bool       `json:"degraded"`
 	OldestAt         *time.Time `json:"oldest_at,omitempty"`
 	OldestAgeSeconds int64      `json:"oldest_age_seconds,omitempty"`
-	SoftItems        int        `json:"soft_items"`
-	HardItems        int        `json:"hard_items"`
-	SoftBytes        int64      `json:"soft_bytes"`
-	HardBytes        int64      `json:"hard_bytes"`
+	// Cumulative removal counts kept in queue.json since it was created.
+	EvictedLogs      int   `json:"evicted_logs"`
+	EvictedInventory int   `json:"evicted_inventory"`
+	RetentionRemoved int   `json:"retention_removed"`
+	SoftItems        int   `json:"soft_items"`
+	HardItems        int   `json:"hard_items"`
+	SoftBytes        int64 `json:"soft_bytes"`
+	HardBytes        int64 `json:"hard_bytes"`
 }
 
 // LastSyncDiag is the last sync attempt, success or failure.
@@ -401,6 +405,9 @@ func readQueueDiagnostics(stateDir string, policy QueuePolicy) (QueueDiag, error
 		return out, fmt.Errorf("%s has schema version %d, this agent supports %d", queueFileName, doc.SchemaVersion, queueSchemaVersion)
 	}
 	out.Depth = len(doc.Items)
+	out.EvictedLogs = doc.EvictedLogs
+	out.EvictedInventory = doc.EvictedInventory
+	out.RetentionRemoved = doc.RetentionRemoved
 	oldest := false
 	hasLogOrInventory := false
 	for _, it := range doc.Items {

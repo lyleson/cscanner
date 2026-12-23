@@ -655,6 +655,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 48 | Per-device account scope: an optional `devices` list on an operator account limits its device view, console and device actions to those device ids, and combines with `groups` as an intersection; fleet-wide actions and views stay refused for any scoped account; invalid or duplicate device ids are refused at load | done |
 | 49 | TUF root key rotation: a newer root must satisfy both the trusted root role's threshold and the new root role's own threshold (dual-signed rotation per `UPGRADE.md` §5); a root signed by only one side is refused with `verify` and leaves the trusted root unchanged; later rotations chain on the new root role | done |
 | 50 | Agent clock-skew detection: each sync and heartbeat `server_time` is compared with the local clock; an offset at the five-minute envelope window is reported once per episode as a warning log entry queued for the server, a `clock_skew` event in the protected local log, and a diagnostics issue from `last-sync.json`; a local clock that moves backwards is reported the same way while the queue counter keeps production order | done |
+| 51 | Queue removal counters: cumulative counts of logs evicted under soft pressure, inventory snapshots shed over the hard limit and non-protected items removed by retention are kept in `queue.json` across restarts and reported by `-diag`; the agent has no inbound network port, so its health surface is the admin-only local IPC endpoint (documented in `AGENT_SPEC.md` §7.2, §10) | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -1023,6 +1024,18 @@ and a return within the window resets the episode. `observeLocalClock` reports a
 clock that moved backwards during the process the same way. `Diagnose` raises a health issue
 when the recorded offset reaches the window. Recorded timestamps are never rewritten.
 Covered by `TestClockSkewIsReportedOncePerEpisode` and `TestHeartbeatObservesClockSkew`.
+
+Increment 51 closed the documented gap "an evicted count is not kept yet" (`AGENT_SPEC.md`
+§7.2). The queue document now keeps three cumulative counters — informational logs evicted
+under soft pressure, inventory snapshots shed over the hard limit, and non-protected items
+removed by age retention — across restarts, and the compaction, retention and queue-evicted
+log records include the running totals. `-diag` reports them in the queue block
+(`evicted_logs`, `evicted_inventory`, `retention_removed`) next to the current depth,
+pressure and oldest age. The same documentation pass records what was already true about
+the second half of that sentence: the agent listens on no network port (SECURITY.md §3.2),
+so its health surface is the admin-only local IPC `ping` and `diagnostics` operations, and
+the server sees liveness through syncs and heartbeats. Covered by
+`TestQueueKeepsCumulativeRemovalCounts`.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

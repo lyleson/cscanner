@@ -66,6 +66,46 @@ func enqueue(t *testing.T, q *queue, stream, id string, at time.Time, payload an
 
 func batchIDs(b queueBatch) []string { return b.IDs }
 
+// Eviction and retention removal counts are cumulative and persist with the
+// queue document, so diagnostics report what the queue shed across restarts.
+func TestQueueKeepsCumulativeRemovalCounts(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	policy := QueuePolicy{SoftItems: 1, HardItems: 2, Retention: time.Hour}
+
+	q, _ := newTestQueue(t, dir, policy)
+	old := now.Add(-2 * time.Hour)
+	enqueue(t, q, streamLog, "log-old", old, testLog("log-old", "info", old))
+	if q.retentionRemoved != 1 || q.depth() != 0 {
+		t.Fatalf("after retention: removed = %d, depth = %d; want 1 removed and an empty queue", q.retentionRemoved, q.depth())
+	}
+	// Over the soft limit the informational log is evicted; over the hard limit
+	// the oldest inventory snapshot is shed.
+	enqueue(t, q, streamInventory, "inv-1", now, testInventory("inv-1", "hash-1", now))
+	enqueue(t, q, streamLog, "log-1", now, testLog("log-1", "info", now))
+	enqueue(t, q, streamInventory, "inv-2", now, testInventory("inv-2", "hash-2", now))
+	enqueue(t, q, streamInventory, "inv-3", now, testInventory("inv-3", "hash-3", now))
+	if q.evictedLogs != 1 || q.evictedInventory != 1 {
+		t.Fatalf("evicted logs = %d, inventory = %d; want 1 and 1", q.evictedLogs, q.evictedInventory)
+	}
+
+	// The counters survive a restart.
+	reopened, _ := newTestQueue(t, dir, policy)
+	if reopened.retentionRemoved != 1 || reopened.evictedLogs != 1 || reopened.evictedInventory != 1 {
+		t.Errorf("after restart: retention = %d, evicted logs = %d, inventory = %d; want 1, 1, 1",
+			reopened.retentionRemoved, reopened.evictedLogs, reopened.evictedInventory)
+	}
+
+	// Diagnostics reads the same counters without mutating the queue.
+	diag, err := readQueueDiagnostics(dir, policy)
+	if err != nil {
+		t.Fatalf("readQueueDiagnostics: %v", err)
+	}
+	if diag.RetentionRemoved != 1 || diag.EvictedLogs != 1 || diag.EvictedInventory != 1 {
+		t.Errorf("queue diagnostics = %+v, want removal counts 1, 1, 1", diag)
+	}
+}
+
 func TestQueueSurvivesRestartInProductionOrder(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now().UTC()

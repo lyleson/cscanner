@@ -111,6 +111,16 @@ exists for `0.1.0-alpha.1`.
   (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
   `DEVELOPMENT.md`.
 
+### Queue removal counters (increment 51, after 0.3.0-alpha.1)
+
+- The agent queue now keeps cumulative removal counts across restarts in `queue.json`:
+  informational logs evicted under soft pressure, inventory snapshots shed over the hard
+  limit, and non-protected items removed by age retention. `-diag` reports them in the queue
+  block (`evicted_logs`, `evicted_inventory`, `retention_removed`), and the compaction,
+  retention and eviction log records include the running totals.
+- `AGENT_SPEC.md` §7.2 and §10 now state that the agent listens on no network port and its
+  health surface is the admin-only local IPC endpoint.
+
 ### Agent clock-skew detection (increment 50, after 0.3.0-alpha.1)
 
 - The agent now compares its local clock with the `server_time` of every sync and

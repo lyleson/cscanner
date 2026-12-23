@@ -109,6 +109,11 @@ type queueDoc struct {
 	// under hard pressure.
 	LastInventoryHash string       `json:"last_inventory_hash,omitempty"`
 	Items             []queuedItem `json:"items"`
+	// Cumulative removal counters survive restarts, so diagnostics report how
+	// much the queue has shed, not only what is queued now (AGENT_SPEC.md §7.2).
+	EvictedLogs      int `json:"evicted_logs,omitempty"`
+	EvictedInventory int `json:"evicted_inventory,omitempty"`
+	RetentionRemoved int `json:"retention_removed,omitempty"`
 }
 
 // queue is the durable local queue. With an empty directory it is memory-only,
@@ -127,6 +132,11 @@ type queue struct {
 	lastInventoryHash string
 	pressure          v1.Pressure
 	degraded          bool
+
+	// Cumulative removal counters, persisted with the queue document.
+	evictedLogs      int
+	evictedInventory int
+	retentionRemoved int
 }
 
 // openQueue loads the queue from dir, creating it when it does not exist, and
@@ -167,6 +177,9 @@ func openQueue(dir string, log *slog.Logger, policy QueuePolicy) (*queue, error)
 	q.items = doc.Items
 	q.seq = doc.Sequence
 	q.lastInventoryHash = doc.LastInventoryHash
+	q.evictedLogs = doc.EvictedLogs
+	q.evictedInventory = doc.EvictedInventory
+	q.retentionRemoved = doc.RetentionRemoved
 	q.account()
 	for _, it := range q.items {
 		if it.Seq > q.seq {
@@ -445,8 +458,9 @@ func (q *queue) dropRetained(now time.Time) {
 	}
 	q.items = kept
 	q.account()
+	q.retentionRemoved += dropped
 	q.log.Info("local queue retention removed items",
-		"items", dropped, "retention", q.policy.Retention.String())
+		"items", dropped, "retention", q.policy.Retention.String(), "total", q.retentionRemoved)
 	if q.notify != nil {
 		q.notify("queue_retention", map[string]any{
 			"items": dropped, "retention": q.policy.Retention.String(),
@@ -490,12 +504,16 @@ func (q *queue) shedLowValue() {
 		return
 	}
 	q.account()
+	q.evictedLogs += evicted[streamLog]
+	q.evictedInventory += evicted[streamInventory]
 	q.log.Warn("local queue compacted under storage pressure",
 		"logs", evicted[streamLog], "inventory", evicted[streamInventory],
+		"evicted_logs_total", q.evictedLogs, "evicted_inventory_total", q.evictedInventory,
 		"depth", len(q.items), "bytes", q.bytes)
 	if q.notify != nil {
 		q.notify("queue_evicted", map[string]any{
 			"logs": evicted[streamLog], "inventory": evicted[streamInventory],
+			"evicted_logs_total": q.evictedLogs, "evicted_inventory_total": q.evictedInventory,
 			"depth": len(q.items), "bytes": q.bytes,
 		})
 	}
@@ -624,6 +642,9 @@ func (q *queue) persist() error {
 		Sequence:          q.seq,
 		LastInventoryHash: q.lastInventoryHash,
 		Items:             q.items,
+		EvictedLogs:       q.evictedLogs,
+		EvictedInventory:  q.evictedInventory,
+		RetentionRemoved:  q.retentionRemoved,
 	}
 	raw, err := json.Marshal(doc)
 	if err != nil {

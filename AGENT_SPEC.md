@@ -554,8 +554,12 @@ informational logs and an unchanged repeated inventory snapshot, and logs the tr
 error level. When only protected items remain the agent is `degraded`: nothing is dropped,
 the condition is logged, and `queue.depth`/`queue.pressure` carry it to the server on every
 sync, where the last reported state is stored with the device and exposed by the devices
-API. Pressure is also shown by the local diagnostics command (`-diag`, §10); an evicted
-count is not kept yet, and the agent has no health endpoint.
+API. Pressure is also shown by the local diagnostics command (`-diag`, §10). Cumulative
+removal counts are kept in `queue.json` across restarts: informational logs evicted under
+soft pressure, inventory snapshots shed over the hard limit, and non-protected items removed
+by age retention, each reported by diagnostics next to the current queue state. The agent
+listens on no network port, so its health surface is the admin-only local IPC endpoint
+(`ping` and `diagnostics`, §10); the server sees liveness through syncs and heartbeats.
 
 ### 7.3 Clock handling
 
@@ -807,8 +811,10 @@ unchanged; after an accepted rotation, later rotations are authorised by the new
 local state directory or the running agent's admin-only local IPC endpoint.
 `cscanner-agent -diag -state-dir <dir>`
 prints `Diagnostics` JSON with local health, module status for `core`, `inventory`, `patch`,
-`policy`, `update` and `diag`, queue depth/bytes/pressure/oldest age (read without mutating the
-queue), the last sync attempt (success or failure, recorded in `<state-dir>/last-sync.json`),
+`policy`, `update` and `diag`, queue depth/bytes/pressure/oldest age and the cumulative
+eviction and retention removal counts (read without mutating the queue), the last sync
+attempt (success or failure, recorded in `<state-dir>/last-sync.json`, including the last
+measured clock offset),
 identity enrollment state and certificate expiry, TUF metadata versions and staged/installed
 records, and installed versions. `-diag-connectivity` adds an operator-requested test of the
 server's `/healthz` endpoint over the agent's TLS trust and client certificate;
