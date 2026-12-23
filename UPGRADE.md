@@ -28,8 +28,9 @@ Compatibility rules referenced here are defined in [`COMPATIBILITY.md`](COMPATIB
    step 2. One version boundary is exercised by
    `TestUpgradeFromTheShippedFormat` against a frozen document in the shipped format.
 
-   The state document moved from schema 1 to 2 when release approvals were added and to 3 when
-   staged rollouts were added: an older document opens unchanged and is written back in the
+   The state document moved from schema 1 to 2 when release approvals were added, to 3 when
+   staged rollouts were added, to 5 when vulnerability findings were added and to 6 when
+   per-group policy revisions were added: an older document opens unchanged and is written back in the
    current shape on the next change, so no manual migration is needed; a downgrade to a build
    that reads only an older schema is not supported.
 4. **Stop** the service, replace the binary and start it again against the same `-data-dir`.

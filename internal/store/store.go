@@ -34,12 +34,12 @@ import (
 //
 // Version 2 added the release approvals (`releases`), version 3 the rollouts
 // (`rollouts`) and version 4 the device group each device belongs to and the
-// wave targets that name devices and groups, and version 5 the vulnerability
-// assessment and lifecycle-managed vulnerability findings. An older document
-// has none of the added fields, so it is read as-is, migrated in memory and
-// written back in the current shape on the next change; no existing field is
-// reinterpreted.
-const schemaVersion = 5
+// wave targets that name devices and groups, version 5 the vulnerability
+// assessment and lifecycle-managed vulnerability findings, and version 6 the
+// per-group policy revisions (`group_policies`). An older document has none of
+// the added fields, so it is read as-is, migrated in memory and written back in
+// the current shape on the next change; no existing field is reinterpreted.
+const schemaVersion = 6
 
 // minStateVersion is the oldest format this build can read. A document newer
 // than schemaVersion is refused rather than half-understood, because a server
@@ -81,9 +81,15 @@ type state struct {
 	// EnrollmentTokens is the ledger of consumed enrollment tokens keyed by
 	// their hash, so a single-use token stays single-use across restarts.
 	EnrollmentTokens map[string]TokenUse `json:"enrollment_tokens,omitempty"`
-	// Policy is the current published policy revision, served to every agent
-	// and never mutated in place (AGENT_SPEC.md §8).
+	// Policy is the current published policy revision, served to every device
+	// that is in no group or in a group without its own policy, and never
+	// mutated in place (AGENT_SPEC.md §8).
 	Policy *PolicyDoc `json:"policy,omitempty"`
+	// GroupPolicies are published policy revisions for one device group each,
+	// keyed by group name. A device in a group with an entry here is served that
+	// revision instead of Policy. Revisions are unique across Policy and
+	// GroupPolicies, so the policy fetch route can serve a revision by number.
+	GroupPolicies map[string]*PolicyDoc `json:"group_policies,omitempty"`
 	// Jobs is the work assigned to devices, keyed by job id.
 	Jobs map[string]*Job `json:"jobs,omitempty"`
 	// Releases is the release pointer an operator approved for each channel,
@@ -486,22 +492,53 @@ func (s *Store) Releases() []Release {
 	return out
 }
 
-// PublishPolicy records a new current policy revision. It is the only way a
-// policy becomes served, and it refuses to replace one with the same or a lower
-// revision.
-func (s *Store) PublishPolicy(p PolicyDoc, at time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
+// validatePolicy checks that a policy revision can be published.
+func validatePolicy(p PolicyDoc) error {
 	if p.Revision < 1 {
 		return fmt.Errorf("policy revision %d is not valid", p.Revision)
 	}
 	if len(p.Document) == 0 || p.Signature == "" {
 		return errors.New("a published policy needs its signed document and signature")
 	}
-	if s.state.Policy != nil && p.Revision <= s.state.Policy.Revision {
+	return nil
+}
+
+// clonePolicy copies a policy revision so a caller cannot mutate stored bytes.
+func clonePolicy(p *PolicyDoc) PolicyDoc {
+	out := *p
+	out.Document = append(json.RawMessage(nil), p.Document...)
+	return out
+}
+
+// maxPolicyRevisionLocked is the highest revision published in any stream. The
+// revision space is shared by the fleet-wide policy and every group policy, so
+// a revision number identifies exactly one policy document on fetch.
+func (s *Store) maxPolicyRevisionLocked() int64 {
+	var max int64
+	if s.state.Policy != nil {
+		max = s.state.Policy.Revision
+	}
+	for _, p := range s.state.GroupPolicies {
+		if p != nil && p.Revision > max {
+			max = p.Revision
+		}
+	}
+	return max
+}
+
+// PublishPolicy records a new fleet-wide policy revision. It is the only way a
+// policy becomes served, and it refuses to replace one with the same or a lower
+// revision than any published policy.
+func (s *Store) PublishPolicy(p PolicyDoc, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := validatePolicy(p); err != nil {
+		return err
+	}
+	if max := s.maxPolicyRevisionLocked(); p.Revision <= max {
 		return fmt.Errorf("%w: revision %d is not newer than the published %d",
-			ErrPolicyRollback, p.Revision, s.state.Policy.Revision)
+			ErrPolicyRollback, p.Revision, max)
 	}
 
 	p.PublishedAt = at.UTC()
@@ -517,16 +554,86 @@ func (s *Store) PublishPolicy(p PolicyDoc, at time.Time) error {
 	return nil
 }
 
-// Policy returns the current published policy revision.
+// PublishGroupPolicy records a new policy revision for one device group. A
+// device in that group is served this revision instead of the fleet-wide one;
+// devices in other groups keep theirs. The revision must be newer than every
+// published policy, and the group must be a valid group name.
+func (s *Store) PublishGroupPolicy(p PolicyDoc, group string, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !validName(group) {
+		return fmt.Errorf("%w: %q", ErrInvalidGroup, group)
+	}
+	if err := validatePolicy(p); err != nil {
+		return err
+	}
+	if max := s.maxPolicyRevisionLocked(); p.Revision <= max {
+		return fmt.Errorf("%w: revision %d is not newer than the published %d",
+			ErrPolicyRollback, p.Revision, max)
+	}
+
+	p.PublishedAt = at.UTC()
+	if s.state.GroupPolicies == nil {
+		s.state.GroupPolicies = map[string]*PolicyDoc{}
+	}
+	previous, had := s.state.GroupPolicies[group]
+	stored := p
+	s.state.GroupPolicies[group] = &stored
+	if s.dir == "" {
+		return nil
+	}
+	if err := s.persist(); err != nil {
+		if had {
+			s.state.GroupPolicies[group] = previous
+		} else {
+			delete(s.state.GroupPolicies, group)
+		}
+		return err
+	}
+	return nil
+}
+
+// Policy returns the current fleet-wide policy revision.
 func (s *Store) Policy() (PolicyDoc, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state.Policy == nil {
 		return PolicyDoc{}, false
 	}
-	p := *s.state.Policy
-	p.Document = append(json.RawMessage(nil), s.state.Policy.Document...)
-	return p, true
+	return clonePolicy(s.state.Policy), true
+}
+
+// PolicyFor returns the policy revision assigned to a device in the given group:
+// the group's own policy when one is published, otherwise the fleet-wide policy.
+func (s *Store) PolicyFor(group string) (PolicyDoc, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if group != "" {
+		if p, ok := s.state.GroupPolicies[group]; ok && p != nil {
+			return clonePolicy(p), true
+		}
+	}
+	if s.state.Policy == nil {
+		return PolicyDoc{}, false
+	}
+	return clonePolicy(s.state.Policy), true
+}
+
+// PolicyByRevision returns the published policy with this revision, fleet-wide
+// or for a group. Revisions are unique across streams, so at most one matches.
+func (s *Store) PolicyByRevision(revision int64) (PolicyDoc, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Policy != nil && s.state.Policy.Revision == revision {
+		return clonePolicy(s.state.Policy), true
+	}
+	for _, p := range s.state.GroupPolicies {
+		if p != nil && p.Revision == revision {
+			return clonePolicy(p), true
+		}
+	}
+	return PolicyDoc{}, false
 }
 
 // JobState is the lifecycle state of an assigned job.

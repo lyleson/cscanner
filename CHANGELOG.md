@@ -111,6 +111,22 @@ exists for `0.1.0-alpha.1`.
   (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
   `DEVELOPMENT.md`.
 
+### Group-targeted policy assignment (increment 53, after 0.3.0-alpha.1)
+
+- Added `-policy-group <group>=<file>` (repeatable; `policy_group` in the configuration file) to
+  publish a signed policy revision for one device group. A device in that group is offered the
+  group policy in its sync response; a device in no group, or in a group without a policy, keeps
+  the fleet-wide `-policy`. Group membership stays server-side, so an agent cannot pick its
+  policy.
+- Policy revisions now share one growing sequence across the fleet-wide policy and all group
+  policies, so a revision number names exactly one document. `GET /api/v1/policy/{revision}`
+  serves any current revision (fleet-wide or group) by number; the sync response decides which
+  revision a device must apply.
+- Server state document schema 6 adds `group_policies` (schema 1-5 documents migrate on open);
+  PostgreSQL migration 4 adds the `group_policies` table. No wire type or policy schema changes.
+- Updated `AGENT_SPEC.md` §8, `ARCHITECTURE.md`, `COMPATIBILITY.md` §4.5, `DEPLOYMENT.md`,
+  `README.md`, `DEVELOPMENT.md` (increment 53).
+
 ### Development TUF repository tool (increment 52, after 0.3.0-alpha.1)
 
 - Added `tools/tuf-dev`, which generates a throwaway local TUF repository (`root`,

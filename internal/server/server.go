@@ -496,7 +496,7 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		Rejected:   rejected,
 		Sync:       v1.SyncLimits{MaxBatchItems: v1.MaxItemsPerSync},
 	}
-	if p, ok := s.data.Policy(); ok {
+	if p, ok := s.policyForDevice(req.Agent.UUID); ok {
 		resp.Policy = &v1.PolicyRef{
 			Revision:      p.Revision,
 			SchemaVersion: p.SchemaVersion,

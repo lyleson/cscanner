@@ -69,7 +69,7 @@ database growth and retention accordingly.
    log_level = "info"
    ```
 
-   Supported keys: `listen`, `data_dir`, `database_url`, `catalogue`, `policy`,
+   Supported keys: `listen`, `data_dir`, `database_url`, `catalogue`, `policy`, `policy_group`,
    `enroll_token_file`, `users_file`, `tls_cert`, `tls_key`, `log_level`, `notify_url`,
    `notify_silent_after`, `vuln_feeds`, `vuln_sync_interval`, `vuln_max_age`,
    `vuln_no_startup_refresh`, `ready_min_free`, `allow_unauthenticated_nonloopback` and
@@ -303,6 +303,12 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
   ids: it then sees only those devices, may act on them (an admin) and is refused fleet-wide
   views and decisions with `403 forbidden`. When both lists are set, a device must be in a
   listed group and in the device list.
+- `-policy <file>` publishes the fleet-wide policy revision. `-policy-group <group>=<file>`
+  (repeatable; one `policy_group` value in the configuration file) publishes a revision for one
+  device group: devices in that group are offered it in their sync response, and every other
+  device keeps the fleet-wide policy. A revision must be newer than every published revision,
+  fleet-wide or group, and the group name follows the same rule as a rollout target. Group
+  membership is set at enrollment from the token or by an admin, never by the agent.
 - The issued certificate is required on the wire. The agent verifies the server against the
   system trust store plus `-server-ca`, presents its certificate, and signs each sync. Server
   and agent clocks must agree within five minutes or the envelope is refused.

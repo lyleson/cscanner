@@ -611,26 +611,36 @@ func (p *Postgres) Policy() (PolicyDoc, bool) {
 	return out, true
 }
 
+// maxPolicyRevisionTx reads the highest policy revision published in any
+// stream under the publication lock.
+func maxPolicyRevisionTx(ctx context.Context, tx *sql.Tx) (int64, error) {
+	var max int64
+	err := tx.QueryRowContext(ctx, `
+SELECT GREATEST(
+  COALESCE((SELECT MAX(revision) FROM policy), 0),
+  COALESCE((SELECT MAX(revision) FROM group_policies), 0)
+)`).Scan(&max)
+	if err != nil {
+		return 0, fmt.Errorf("reading the published policy revisions: %w", err)
+	}
+	return max, nil
+}
+
 // PublishPolicy records a new current policy revision and refuses a rollback.
 func (p *Postgres) PublishPolicy(doc PolicyDoc, at time.Time) error {
-	if doc.Revision < 1 {
-		return fmt.Errorf("policy revision %d is not valid", doc.Revision)
-	}
-	if len(doc.Document) == 0 || doc.Signature == "" {
-		return errors.New("a published policy needs its signed document and signature")
+	if err := validatePolicy(doc); err != nil {
+		return err
 	}
 	doc.PublishedAt = at.UTC()
 	return p.inTx(func(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, policyLockID); err != nil {
 			return fmt.Errorf("locking policy publication: %w", err)
 		}
-		var current int64
-		err := tx.QueryRowContext(ctx, `SELECT revision FROM policy WHERE singleton`).Scan(&current)
-		switch {
-		case isNoRows(err):
-		case err != nil:
-			return fmt.Errorf("reading the published policy: %w", err)
-		case doc.Revision <= current:
+		current, err := maxPolicyRevisionTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if doc.Revision <= current {
 			return fmt.Errorf("%w: revision %d is not newer than the published %d",
 				ErrPolicyRollback, doc.Revision, current)
 		}
@@ -649,6 +659,132 @@ ON CONFLICT (singleton) DO UPDATE SET
 		}
 		return nil
 	})
+}
+
+// PublishGroupPolicy records a new policy revision for one device group and
+// refuses a rollback against any published policy.
+func (p *Postgres) PublishGroupPolicy(doc PolicyDoc, group string, at time.Time) error {
+	if !validName(group) {
+		return fmt.Errorf("%w: %q", ErrInvalidGroup, group)
+	}
+	if err := validatePolicy(doc); err != nil {
+		return err
+	}
+	doc.PublishedAt = at.UTC()
+	return p.inTx(func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, policyLockID); err != nil {
+			return fmt.Errorf("locking policy publication: %w", err)
+		}
+		current, err := maxPolicyRevisionTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if doc.Revision <= current {
+			return fmt.Errorf("%w: revision %d is not newer than the published %d",
+				ErrPolicyRollback, doc.Revision, current)
+		}
+		_, err = tx.ExecContext(ctx, `
+INSERT INTO group_policies (group_name, revision, schema_version, document, signature, published_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (group_name) DO UPDATE SET
+  revision = EXCLUDED.revision,
+  schema_version = EXCLUDED.schema_version,
+  document = EXCLUDED.document,
+  signature = EXCLUDED.signature,
+  published_at = EXCLUDED.published_at`,
+			group, doc.Revision, doc.SchemaVersion, []byte(doc.Document), doc.Signature, doc.PublishedAt)
+		if err != nil {
+			return fmt.Errorf("writing the published policy: %w", err)
+		}
+		return nil
+	})
+}
+
+// policyRow reads one policy row into a PolicyDoc.
+func policyRow(scan func(dest ...any) error) (PolicyDoc, error) {
+	var out PolicyDoc
+	var raw []byte
+	if err := scan(&out.Revision, &out.SchemaVersion, &raw, &out.Signature, &out.PublishedAt); err != nil {
+		return PolicyDoc{}, err
+	}
+	out.Document = append(json.RawMessage(nil), raw...)
+	return out, nil
+}
+
+// PolicyFor returns the policy assigned to a device in the given group: the
+// group's own policy when published, otherwise the fleet-wide policy.
+func (p *Postgres) PolicyFor(group string) (PolicyDoc, bool) {
+	var out PolicyDoc
+	var found bool
+	_ = p.inTx(func(ctx context.Context, tx *sql.Tx) error {
+		var err error
+		if group != "" {
+			out, err = policyRow(func(dest ...any) error {
+				return tx.QueryRowContext(ctx, `SELECT revision, schema_version, document, signature, published_at FROM group_policies WHERE group_name = $1`, group).
+					Scan(dest...)
+			})
+			if err == nil {
+				found = true
+				return nil
+			}
+			if !isNoRows(err) {
+				return err
+			}
+		}
+		out, err = policyRow(func(dest ...any) error {
+			return tx.QueryRowContext(ctx, `SELECT revision, schema_version, document, signature, published_at FROM policy WHERE singleton`).
+				Scan(dest...)
+		})
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found = true
+		return nil
+	})
+	if !found {
+		return PolicyDoc{}, false
+	}
+	return out, true
+}
+
+// PolicyByRevision returns the published policy with this revision, fleet-wide
+// or for a group.
+func (p *Postgres) PolicyByRevision(revision int64) (PolicyDoc, bool) {
+	var out PolicyDoc
+	var found bool
+	_ = p.inTx(func(ctx context.Context, tx *sql.Tx) error {
+		var err error
+		out, err = policyRow(func(dest ...any) error {
+			return tx.QueryRowContext(ctx, `SELECT revision, schema_version, document, signature, published_at FROM policy WHERE singleton AND revision = $1`, revision).
+				Scan(dest...)
+		})
+		if err == nil {
+			found = true
+			return nil
+		}
+		if !isNoRows(err) {
+			return err
+		}
+		out, err = policyRow(func(dest ...any) error {
+			return tx.QueryRowContext(ctx, `SELECT revision, schema_version, document, signature, published_at FROM group_policies WHERE revision = $1`, revision).
+				Scan(dest...)
+		})
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found = true
+		return nil
+	})
+	if !found {
+		return PolicyDoc{}, false
+	}
+	return out, true
 }
 
 // CreateJob records work for an enrolled device.

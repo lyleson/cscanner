@@ -203,8 +203,9 @@ Implemented today:
   with the reason logged, and a pressure policy prunes low-value logs at the soft limit and
   sheds unsynced inventory only past the hard limit — findings and patch reports are never
   dropped — reporting `queue.pressure` to the server.
-- Policy and jobs: the server publishes a signed policy revision (`-policy <file>`, with a
-  revision that must increase), the sync response names it, and the agent fetches it, verifies
+- Policy and jobs: the server publishes a signed policy revision (`-policy <file>` fleet-wide,
+  or `-policy-group <group>=<file>` for one device group; a revision must increase over every
+  published revision), the sync response names the revision assigned to that device, and the agent fetches it, verifies
   it against the key pinned at enrollment, then applies it — or keeps the previous revision and
   reports the refusal. Operators assign `collect` work with `POST /api/v1/admin/jobs`; the agent
   runs each job at most once, returns the result through the same durable queue, and completed
@@ -350,10 +351,12 @@ required together. An entry in the token file may name a `group`
 in that group. The agent passes `-enroll-token` once; it stores the issued identity at
 `0600` in `-state-dir` and reuses it from then on.
 
-Policy is optional and requires enrollment: pass `-policy <file>` to publish a revision. Its
-`revision` must be greater than the last published one, it is signed with the Ed25519 key under
-`<data-dir>/policy`, and it is served at `GET /api/v1/policy/{revision}` over the same
-authenticated transport as sync. The agent pinned that key at enrollment, verifies every
+Policy is optional and requires enrollment: pass `-policy <file>` to publish a revision, or
+`-policy-group <group>=<file>` (repeatable) to publish one for devices in that group. Its
+`revision` must be greater than every published revision, fleet-wide or group, it is signed with the Ed25519 key under
+`<data-dir>/policy`, and current revisions are served at `GET /api/v1/policy/{revision}` over the same
+authenticated transport as sync. The sync response names the revision the device's group is
+assigned; devices in no group, or in a group without a policy, get the fleet-wide policy. The agent pinned that key at enrollment, verifies every
 revision, and refuses one it cannot verify or that moves backwards. The accepted fields are
 listed in [`AGENT_SPEC.md`](AGENT_SPEC.md) §8; unknown fields are refused. Assigning a job with
 `POST /api/v1/admin/jobs` also requires enrollment, because it addresses a device identity.

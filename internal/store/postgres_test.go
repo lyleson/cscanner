@@ -315,6 +315,48 @@ func TestPostgresEnrollmentTokenIsSingleUseUnderConcurrency(t *testing.T) {
 	}
 }
 
+// Per-group policy revisions persist, override the fleet policy only for their
+// group, and share the revision space with it.
+func TestPostgresGroupPolicies(t *testing.T) {
+	s := openTestPostgres(t)
+	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
+	fleet := `{"schema_version":1,"revision":3}`
+	group := `{"schema_version":1,"revision":4}`
+	if err := s.PublishPolicy(PolicyDoc{Revision: 3, SchemaVersion: 1, Document: []byte(fleet), Signature: "sig-3"}, now); err != nil {
+		t.Fatalf("PublishPolicy: %v", err)
+	}
+	if err := s.PublishGroupPolicy(PolicyDoc{Revision: 4, SchemaVersion: 1, Document: []byte(group), Signature: "sig-ring"}, "ring-a", now); err != nil {
+		t.Fatalf("PublishGroupPolicy: %v", err)
+	}
+	if err := s.PublishGroupPolicy(PolicyDoc{Revision: 4, SchemaVersion: 1, Document: []byte(group), Signature: "sig-dup"}, "ring-b", now); !errors.Is(err, ErrPolicyRollback) {
+		t.Errorf("group revision 4 over 4 = %v, want ErrPolicyRollback", err)
+	}
+	if err := s.PublishPolicy(PolicyDoc{Revision: 4, SchemaVersion: 1, Document: []byte(fleet), Signature: "sig-4"}, now); !errors.Is(err, ErrPolicyRollback) {
+		t.Errorf("fleet revision 4 over group 4 = %v, want ErrPolicyRollback", err)
+	}
+	if err := s.PublishGroupPolicy(PolicyDoc{Revision: 5, SchemaVersion: 1, Document: []byte(group), Signature: "sig-bad"}, "not a group", now); !errors.Is(err, ErrInvalidGroup) {
+		t.Errorf("invalid group = %v, want ErrInvalidGroup", err)
+	}
+	if p, ok := s.PolicyFor("ring-a"); !ok || p.Revision != 4 || p.Signature != "sig-ring" || string(p.Document) != group {
+		t.Errorf("PolicyFor(ring-a) = %+v, ok %v; want revision 4", p, ok)
+	}
+	if p, ok := s.PolicyFor("ring-b"); !ok || p.Revision != 3 || p.Signature != "sig-3" {
+		t.Errorf("PolicyFor(ring-b) = %+v, ok %v; want fleet revision 3", p, ok)
+	}
+	if p, ok := s.PolicyFor(""); !ok || p.Revision != 3 {
+		t.Errorf("PolicyFor(\"\") = %+v, ok %v; want fleet revision 3", p, ok)
+	}
+	if p, ok := s.PolicyByRevision(4); !ok || p.Signature != "sig-ring" {
+		t.Errorf("PolicyByRevision(4) = %+v, ok %v; want the group revision", p, ok)
+	}
+	if p, ok := s.PolicyByRevision(3); !ok || p.Signature != "sig-3" {
+		t.Errorf("PolicyByRevision(3) = %+v, ok %v; want the fleet revision", p, ok)
+	}
+	if _, ok := s.PolicyByRevision(2); ok {
+		t.Error("PolicyByRevision(2) returned an unpublished revision")
+	}
+}
+
 // A database written by a newer build is refused instead of half-understood,
 // the same rule the JSON document's schema_version follows.
 func TestPostgresRefusesANewerSchema(t *testing.T) {

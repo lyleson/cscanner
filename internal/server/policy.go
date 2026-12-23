@@ -14,10 +14,26 @@ import (
 	"cscanner/internal/store"
 )
 
-// handlePolicy serves the current policy revision and the signature that binds
-// it (AGENT_SPEC.md §8). Only the current revision is retained, so asking for an
-// older one is a 404 rather than a stale document: the agent then fetches the
-// revision its sync response named.
+// policyForDevice returns the policy revision assigned to a device: the policy
+// of the device's group when one is published, otherwise the fleet-wide policy.
+// The group is server-side metadata, so an agent cannot choose its policy.
+func (s *Server) policyForDevice(deviceID string) (store.PolicyDoc, bool) {
+	group := ""
+	for _, d := range s.data.Devices() {
+		if d.UUID == deviceID {
+			group = d.Group
+			break
+		}
+	}
+	return s.data.PolicyFor(group)
+}
+
+// handlePolicy serves a current policy revision and the signature that binds it
+// (AGENT_SPEC.md §8). The revision may be the fleet-wide policy or the policy
+// of any device group; the sync response names which one a device must apply.
+// Only current revisions are retained, so asking for an older one is a 404
+// rather than a stale document: the agent then fetches the revision its sync
+// response named.
 //
 // The fetch is authenticated exactly like a sync: over mutual TLS with the
 // issued certificate and a signed envelope over method, path, time, nonce and
@@ -35,8 +51,8 @@ func (s *Server) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, "revision must be a positive integer")
 		return
 	}
-	p, ok := s.data.Policy()
-	if !ok || p.Revision != revision {
+	p, ok := s.data.PolicyByRevision(revision)
+	if !ok {
 		writeError(w, http.StatusNotFound, protocol.CodePolicyNotFound,
 			"this server does not hold that policy revision")
 		return

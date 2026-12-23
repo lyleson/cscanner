@@ -63,7 +63,7 @@ func run() error {
 		migrateOnly    = flag.Bool("migrate", false, "apply pending PostgreSQL schema migrations, print the schema version and exit (requires -database-url)")
 		catPath        = flag.String("catalogue", "", "path to the patch catalogue JSON (ARCHITECTURE.md §6.1); examples/catalogue.json shows the format and empty means devices report a catalogue_gap")
 		catOut         = flag.String("catalogue-out", "", "with the catalogue subcommand, write the normalized catalogue JSON here; empty only validates and prints the summary")
-		policyPath     = flag.String("policy", "", "path to a policy document JSON (AGENT_SPEC.md §8); it is signed and served, and its revision must increase on every change")
+		policyPath     = flag.String("policy", "", "path to a policy document JSON (AGENT_SPEC.md §8); it is signed and served to every device without a group policy, and its revision must increase on every change")
 		trustedProxies = flag.String("trusted-proxies", "", "comma-separated IP addresses or CIDR ranges of reverse proxies whose X-Forwarded-For chain is trusted for the operator per-source lockout and audit remote address; empty trusts none")
 		enrollFile     = flag.String("enroll-token-file", "", "path to a JSON file of single-use enrollment tokens; enables enrollment, mutual TLS and signed requests, and requires -users-file")
 		usersFile      = flag.String("users-file", "", "path to a JSON file of operator accounts; closes the console and authorises device revocation and job assignment, and requires -enroll-token-file")
@@ -90,6 +90,8 @@ func run() error {
 	)
 	var vendorFeeds stringList
 	flag.Var(&vendorFeeds, "vuln-vendor-feed", "repeatable name=url vendor advisory feed (JSON advisories with fixed versions)")
+	var policyGroups stringList
+	flag.Var(&policyGroups, "policy-group", "repeatable group=path policy document served to devices in that group instead of -policy; revision must be newer than every published policy")
 	if err := flag.CommandLine.Parse(args); err != nil {
 		return err
 	}
@@ -306,34 +308,29 @@ func run() error {
 		return fmt.Errorf("encoding the policy public key: %w", err)
 	}
 	if *policyPath != "" {
-		raw, err := os.ReadFile(*policyPath)
+		doc, err := signPolicyFile(signingKey, *policyPath)
 		if err != nil {
-			return fmt.Errorf("reading policy %s: %w", *policyPath, err)
+			return err
 		}
-		// The signature covers the canonical form, so the file's whitespace is
-		// not part of the contract and a transport that re-encodes the document
-		// cannot invalidate it.
-		canonical, err := policy.Canonical(raw)
-		if err != nil {
-			return fmt.Errorf("loading policy %s: %w", *policyPath, err)
-		}
-		doc, err := policy.Parse(canonical)
-		if err != nil {
-			return fmt.Errorf("loading policy %s: %w", *policyPath, err)
-		}
-		signature, err := signingKey.Sign(canonical)
-		if err != nil {
-			return fmt.Errorf("signing policy %s: %w", *policyPath, err)
-		}
-		if err := data.PublishPolicy(store.PolicyDoc{
-			Revision:      doc.Revision,
-			SchemaVersion: doc.SchemaVersion,
-			Document:      canonical,
-			Signature:     signature,
-		}, time.Now().UTC()); err != nil {
+		if err := data.PublishPolicy(doc, time.Now().UTC()); err != nil {
 			return fmt.Errorf("publishing policy %s: %w", *policyPath, err)
 		}
 		log.Info("policy published", "revision", doc.Revision, "schema_version", doc.SchemaVersion)
+	}
+	for i, spec := range policyGroups {
+		group, path, ok := strings.Cut(spec, "=")
+		group, path = strings.TrimSpace(group), strings.TrimSpace(path)
+		if !ok || group == "" || path == "" {
+			return fmt.Errorf("-policy-group[%d]: want group=path", i)
+		}
+		doc, err := signPolicyFile(signingKey, path)
+		if err != nil {
+			return err
+		}
+		if err := data.PublishGroupPolicy(doc, group, time.Now().UTC()); err != nil {
+			return fmt.Errorf("publishing policy %s for group %s: %w", path, group, err)
+		}
+		log.Info("policy published", "revision", doc.Revision, "schema_version", doc.SchemaVersion, "group", group)
 	}
 
 	cfg := server.Config{
@@ -433,6 +430,34 @@ func run() error {
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)
 	}
+}
+
+// signPolicyFile reads, validates and signs one policy document. The signature
+// covers the canonical form, so the file's whitespace is not part of the
+// contract and a transport that re-encodes the document cannot invalidate it.
+func signPolicyFile(key *policy.SigningKey, path string) (store.PolicyDoc, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return store.PolicyDoc{}, fmt.Errorf("reading policy %s: %w", path, err)
+	}
+	canonical, err := policy.Canonical(raw)
+	if err != nil {
+		return store.PolicyDoc{}, fmt.Errorf("loading policy %s: %w", path, err)
+	}
+	doc, err := policy.Parse(canonical)
+	if err != nil {
+		return store.PolicyDoc{}, fmt.Errorf("loading policy %s: %w", path, err)
+	}
+	signature, err := key.Sign(canonical)
+	if err != nil {
+		return store.PolicyDoc{}, fmt.Errorf("signing policy %s: %w", path, err)
+	}
+	return store.PolicyDoc{
+		Revision:      doc.Revision,
+		SchemaVersion: doc.SchemaVersion,
+		Document:      canonical,
+		Signature:     signature,
+	}, nil
 }
 
 // stringList collects repeatable flag values.

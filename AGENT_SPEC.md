@@ -597,14 +597,20 @@ time value is not used to change local clocks.
   names them rather than accepting a setting no code enforces. Adding one is a schema version
   bump delivered only to agents that implement it.
 
-**As implemented in this build:** the server publishes policy from `-policy <file>`, signs the
-canonical (compact) form of the file with an Ed25519 key persisted under `<data-dir>/policy`
-(0600), and serves only the current revision at `GET /api/v1/policy/{revision}`. A revision must be greater than the
-published one, so neither side can be made to move backwards. The public key is returned once,
-at enrollment (`policy_key`); the agent pins it, verifies the canonical form before parsing it,
-and rejects a revision it cannot verify, whose schema it does not support or that moves backwards
-— reporting the refusal as a queued error log while the previous revision stays active. Policy is
-assigned to every enrolled device; there are no groups yet. The v1 schema is closed: it accepts
+**As implemented in this build:** the server publishes policy from `-policy <file>` (the
+fleet-wide policy) or `-policy-group <group>=<file>` (repeatable, one policy per device group),
+signs the canonical (compact) form of the file with an Ed25519 key persisted under
+`<data-dir>/policy` (0600), and serves current revisions at `GET /api/v1/policy/{revision}`.
+A revision must be greater than every published revision, in either stream, so neither side can
+be made to move backwards and a revision number names exactly one document. The public key is
+returned once, at enrollment (`policy_key`); the agent pins it, verifies the canonical form
+before parsing it, and rejects a revision it cannot verify, whose schema it does not support or
+that moves backwards — reporting the refusal as a queued error log while the previous revision
+stays active. A device in a group with a published group policy is offered that revision in its
+sync response; a device in no group, or in a group without one, is offered the fleet-wide
+policy. The group is server-side metadata (set at enrollment from the token or by an admin), so
+an agent cannot move itself to another policy. Policy fetch serves any current revision (fleet
+or group) by number; the sync response decides which revision a device must apply. The v1 schema is closed: it accepts
 only `schema_version`, `revision`, `issued_at`, `sync_interval_seconds` (60–86400),
 `update_channel` (`stable`/`beta`/`lts`), `retention_hours` (1–8760, or `-1` to disable) and
 `modules` (`inventory`, `patch`). Unknown fields and unknown schema versions are refused rather

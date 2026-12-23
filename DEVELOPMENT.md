@@ -663,6 +663,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 48 | Per-device account scope: an optional `devices` list on an operator account limits its device view, console and device actions to those device ids, and combines with `groups` as an intersection; fleet-wide actions and views stay refused for any scoped account; invalid or duplicate device ids are refused at load | done |
 | 49 | TUF root key rotation: a newer root must satisfy both the trusted root role's threshold and the new root role's own threshold (dual-signed rotation per `UPGRADE.md` §5); a root signed by only one side is refused with `verify` and leaves the trusted root unchanged; later rotations chain on the new root role | done |
 | 50 | Agent clock-skew detection: each sync and heartbeat `server_time` is compared with the local clock; an offset at the five-minute envelope window is reported once per episode as a warning log entry queued for the server, a `clock_skew` event in the protected local log, and a diagnostics issue from `last-sync.json`; a local clock that moves backwards is reported the same way while the queue counter keeps production order | done |
+| 53 | Group-targeted policy assignment: `-policy-group <group>=<file>` (repeatable; `policy_group` in the configuration file) publishes a signed policy revision for one device group, served to devices in that group instead of the fleet-wide `-policy`; a device in no group or in a group without a policy keeps the fleet-wide revision; revisions are unique and increasing across all streams, `GET /api/v1/policy/{revision}` serves any current revision by number, and the state document schema becomes 6 with PostgreSQL migration 4 | done |
 | 52 | Development TUF repository tool: `tools/tuf-dev` generates a throwaway local repository (`root`, `timestamp`, `snapshot`, `targets` and `targets/agent/<os>-<arch>`) with fresh non-production keys for a named package, version, platform, protocol, product and optional channel; verified by the real update client in tests | done |
 | 51 | Queue removal counters: cumulative counts of logs evicted under soft pressure, inventory snapshots shed over the hard limit and non-protected items removed by retention are kept in `queue.json` across restarts and reported by `-diag`; the agent has no inbound network port, so its health surface is the admin-only local IPC endpoint (documented in `AGENT_SPEC.md` §7.2, §10) | done |
 
@@ -1045,6 +1046,20 @@ the second half of that sentence: the agent listens on no network port (SECURITY
 so its health surface is the admin-only local IPC `ping` and `diagnostics` operations, and
 the server sees liveness through syncs and heartbeats. Covered by
 `TestQueueKeepsCumulativeRemovalCounts`.
+
+Increment 53 closed the documented "there are no groups yet" limitation of policy
+(`AGENT_SPEC.md` §8). `-policy-group <group>=<file>` publishes a signed revision for one device
+group; the sync response offers that revision to devices in the group and keeps the fleet-wide
+`-policy` for every other device. Membership is server-side metadata, so an agent cannot pick
+its policy. The revision space is shared by the fleet-wide policy and all group policies, so a
+revision number names exactly one document and `GET /api/v1/policy/{revision}` serves any
+current revision; neither stream can be rolled back. The JSON state document moves to schema 6
+(`group_policies`; schema 1-5 documents are read as-is and migrated on open) and PostgreSQL
+migration 4 adds the `group_policies` table. Covered by `TestGroupPolicyOverridesTheFleetPolicyAndPersists`
+and `TestGroupPoliciesAreIndependent` (JSON store), `TestGroupPolicyIsAssignedByTheDevicesGroup`
+(server: sync assignment, byte-for-byte fetch of both revisions, return to the fleet policy
+when a device leaves the group), and `TestPostgresGroupPolicies` (PostgreSQL contract test,
+skipped locally without `CSCANNER_TEST_DATABASE_URL`).
 
 Increment 52 added `tools/tuf-dev`, the development TUF repository generator that
 `DEVELOPMENT.md` §3 named but did not exist. It takes an agent binary, a version, the

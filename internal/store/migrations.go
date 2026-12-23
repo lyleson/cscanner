@@ -116,6 +116,21 @@ CREATE TABLE vuln_intel (
 );
 `,
 	},
+	{
+		version: 4,
+		name:    "per-group policy revisions",
+		sql: `
+CREATE TABLE group_policies (
+  group_name text PRIMARY KEY,
+  revision bigint NOT NULL,
+  schema_version integer NOT NULL,
+  document bytea NOT NULL,
+  signature text NOT NULL,
+  published_at timestamptz NOT NULL
+);
+CREATE UNIQUE INDEX group_policies_revision_idx ON group_policies (revision);
+`,
+	},
 }
 
 // databaseSchemaVersion is the newest migration this build knows.

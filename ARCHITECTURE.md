@@ -243,12 +243,15 @@ the other.
   reported upgrade scope selected by `-patch-scope` (security by default, all on request).
   Each collector reports its update stack's verdict unchanged, marks a failed or locked query
   incomplete with a bounded reason code, and never installs anything.
-- `policy` (`AGENT_SPEC.md` §8): a `-policy <file>` document is validated, signed with the
-  server's persisted Ed25519 policy key and published under a revision that must increase.
-  Sync responses name the revision, `GET /api/v1/policy/{revision}` serves the signed canonical
-  form, and the enrollment response pins the policy public key. The agent verifies signature,
-  schema, revision ordering and field constraints before applying it; any failure keeps the
-  previous revision active and is reported through the queue.
+- `policy` (`AGENT_SPEC.md` §8): a `-policy <file>` document (fleet-wide) or a
+  `-policy-group <group>=<file>` document (one per device group) is validated, signed with the
+  server's persisted Ed25519 policy key and published under a revision that must increase over
+  every published revision. Sync responses name the revision assigned to that device (its
+  group's policy when one is published, otherwise the fleet-wide policy),
+  `GET /api/v1/policy/{revision}` serves the signed canonical form of any current revision, and
+  the enrollment response pins the policy public key. The agent verifies signature, schema,
+  revision ordering and field constraints before applying it; any failure keeps the previous
+  revision active and is reported through the queue.
 - `jobs` (`AGENT_SPEC.md` §8.1): an operator-token endpoint assigns one `collect` job with a
   window to one device. Sync dispatches pending work inside its window, the agent runs it at
   most once and queues a result, and the store closes the job only for a result from the device
@@ -273,10 +276,10 @@ the other.
   operator rather than only in the agent's own log.
 - Server handlers use `store.Backend`. Two implementations exist. `store.Store` is the
   single-node JSON document: one atomically replaced document per server with a
-  `schema_version` guard (currently 5). A missing document initializes a new store. An
+  `schema_version` guard (currently 6). A missing document initializes a new store. An
   existing zero-byte document stops startup to protect enrollment and revocation history.
   Restore a verified backup before restarting. `store.Postgres` is the shared database:
-  devices, enrollment tokens, policy, jobs, releases and rollouts are rows in their own
+  devices, enrollment tokens, policy (fleet-wide and per-group), jobs, releases and rollouts are rows in their own
   tables, and each decision commits in one transaction with row locks (and advisory locks
   where a channel or token must serialize). Agent-reported payloads (inventory, patch state,
   findings, logs, seen-item ledger) stay JSONB inside the device row, where they are always

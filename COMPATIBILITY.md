@@ -20,7 +20,7 @@ any release that alters a version relationship.
 | Patch state schema version | `patch[]` item fields (`installed`, `complete`, …) | `1` (additive fields only; §4.1) |
 | Patch catalogue version | Server `patch_entry` / `os_release_baseline` data | `1` |
 | Vulnerability intelligence store schema | Server `<data-dir>/vuln-intel.json` `schema_version` | `1` |
-| Server state document schema | `state.json` `schema_version` | `5` (migrated from 1-4 on open; §4.4) |
+| Server state document schema | `state.json` `schema_version` | `6` (migrated from 1-5 on open; §4.4, §4.5) |
 
 Server, Windows agent and Linux agent versions are independent. Protocol, policy schema,
 inventory schema and update metadata versions are the *contract* between them. The laboratory
@@ -29,8 +29,8 @@ the shared PostgreSQL store, server deployment configuration and commands and TU
 constraints (increments 29-31), agent diagnostics with the redacted support bundle and
 admin-only local diagnostics IPC, authenticated support bundle upload, and certificate
 renewal with persisted revocation handling (increments 32-35). The agent protocol remains
-v1, server state schema remains 5 (migrating earlier documents on open), and every wire
-change is additive. MSI package version maps to `0.3.0.1` and RPM version maps to
+v1, server state schema remains 5 at that release (6 since increment 53, migrating earlier
+documents on open), and every wire change is additive. MSI package version maps to `0.3.0.1` and RPM version maps to
 `0.3.0~alpha.1` for their package managers (DEVELOPMENT.md §4); the product version strings
 stay `0.3.0-alpha.1`. The earlier `0.2.0-alpha.1` and `0.1.0-alpha.1` tags and artifacts
 remain unchanged.
@@ -196,7 +196,7 @@ agent reads exactly as it reads a channel with no approved release. A plan witho
 `window_seconds` behaves as before and has no end, so a stored schema 4 plan needs no
 migration. The device group and the wave targets are stored in the
 state document, which was schema 4 when groups landed; a schema 3 document has neither and is
-read as-is, so the upgrade needs no manual migration. The current schema is 5 (§4.4).
+read as-is, so the upgrade needs no manual migration. The current schema is 6 (§4.4, §4.5).
 
 ### 4.4 Vulnerability intelligence (server-side, additive)
 
@@ -215,6 +215,19 @@ Feed data is untrusted input: parsers reject oversized bodies, enforce HTTPS exc
 and validate the whole vendor batch before merging. An unavailable, failed or stale feed never
 resolves a finding or marks an endpoint clean; `COMPATIBILITY.md` support windows are
 unchanged because no agent protocol version moves.
+
+### 4.5 Per-group policy assignment (server-side, additive)
+
+Increment 53 lets an operator publish a policy revision for one device group
+(`-policy-group <group>=<file>`, repeatable) in addition to the fleet-wide `-policy`. No agent
+wire type or policy schema changes.
+
+| Addition | Compatibility rule |
+| --- | --- |
+| `GET /api/v1/policy/{revision}` may now return a current group policy as well as the fleet-wide one | Same request and response shape; a device asks only for the revision its sync response named. Revisions are unique across the fleet-wide policy and all group policies. |
+| Sync response `policy` reference | A device in a group with a published policy receives that group's revision; any other device receives the fleet-wide policy, exactly as before. An older agent follows the named revision and is unaffected. |
+| Server state document schema 6 | Adds `group_policies` (group name → policy revision). A schema 1-5 document has none and is read and migrated on open; no existing field changes meaning. |
+| PostgreSQL migration 4 | Adds the `group_policies` table keyed by group name with a unique revision index. Applied automatically on server start. |
 
 ## 5. Deprecation and migration policy
 

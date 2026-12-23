@@ -41,6 +41,7 @@ var serverConfigKeys = map[string]configKey{
 	"database_url":                      {"database-url", configString},
 	"catalogue":                         {"catalogue", configString},
 	"policy":                            {"policy", configString},
+	"policy_group":                      {"policy-group", configString},
 	"enroll_token_file":                 {"enroll-token-file", configString},
 	"users_file":                        {"users-file", configString},
 	"tls_cert":                          {"tls-cert", configString},
