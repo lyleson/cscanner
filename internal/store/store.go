@@ -796,6 +796,58 @@ func (s *Store) Apply(req *v1.SyncRequest, received time.Time, assess Assessor) 
 	return accepted, rejected, nil
 }
 
+// Heartbeat records a lightweight liveness report for a device that already
+// exists. It updates the last-seen time, reported agent fields and queue state
+// but counts no sync and applies no items; an unknown device is refused rather
+// than created from a heartbeat alone.
+func (s *Store) Heartbeat(req *v1.HeartbeatRequest, received time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	uuid := req.Agent.UUID
+	dev, ok := s.state.Devices[uuid]
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrUnknownDevice, uuid)
+	}
+	var previous *Device
+	if s.dir != "" {
+		var err error
+		if previous, err = cloneDevice(dev); err != nil {
+			return err
+		}
+	}
+	applyHeartbeat(dev, req, received)
+	if s.dir == "" {
+		return nil
+	}
+	if err := s.persist(); err != nil {
+		if previous != nil {
+			s.state.Devices[uuid] = previous
+		}
+		return err
+	}
+	return nil
+}
+
+// applyHeartbeat merges one heartbeat into dev. Both store implementations use
+// it so the JSON document and PostgreSQL record the same fields.
+func applyHeartbeat(dev *Device, req *v1.HeartbeatRequest, received time.Time) {
+	dev.Platform = req.Agent.Platform
+	dev.Arch = req.Agent.Arch
+	dev.AgentVersion = req.Agent.Version
+	dev.Channel = req.Agent.Channel
+	dev.ProtocolVersion = req.Protocol
+	dev.PolicyRevision = req.Agent.PolicyRevision
+	if req.Queue.Pressure != "" || req.Queue.Depth > 0 {
+		queue := req.Queue
+		dev.Queue = &queue
+	}
+	if dev.FirstSeen.IsZero() {
+		dev.FirstSeen = received
+	}
+	dev.LastSeen = received
+}
+
 // applyBatch merges one validated sync batch into dev. getJob reads the job a
 // result names and putJob records a completed job; both store implementations
 // use this function so their rules cannot drift apart.

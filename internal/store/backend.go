@@ -22,6 +22,10 @@ type Backend interface {
 	ApproveDevice(deviceID string, at time.Time) error
 	SetDeviceGroup(deviceID, group string) (string, error)
 	Apply(req *v1.SyncRequest, received time.Time, assess Assessor) ([]string, []v1.RejectedItem, error)
+	// Heartbeat records liveness and the reported queue for a device that has
+	// already synced. It returns ErrUnknownDevice for an unknown device rather
+	// than creating one from a heartbeat alone.
+	Heartbeat(req *v1.HeartbeatRequest, received time.Time) error
 	Devices() []DeviceSummary
 	Totals() Totals
 	ApplyVulnAssessment(deviceID string, in VulnAssessmentInput, at time.Time) error

@@ -5,9 +5,8 @@
 // types, so a change here changes the contract for every supported agent.
 // Breaking changes require a new subpackage (v2) and a new URL prefix.
 //
-// Types for endpoints that are not implemented yet (heartbeat) are
-// intentionally absent; they are added with their handlers so the wire
-// contract never drifts from running code.
+// Every endpoint in the §6 surface has its request and response types here,
+// added with its handler so the wire contract never drifts from running code.
 package v1
 
 import (
@@ -678,6 +677,38 @@ type RolloutResponse struct {
 type RolloutListResponse struct {
 	Protocol int           `json:"protocol"`
 	Rollouts []RolloutView `json:"rollouts"`
+}
+
+// PathHeartbeat is the lightweight liveness endpoint (AGENT_SPEC.md §6). It
+// reports liveness, health and queue depth without a batch, and is signed like
+// sync when enrollment is enabled.
+const PathHeartbeat = "/api/v1/heartbeat"
+
+// HeartbeatRequest is the body of POST /api/v1/heartbeat. It carries the same
+// AgentInfo and QueueState as a sync but no items; the server updates the
+// device's last-seen time and reported queue without applying a batch.
+type HeartbeatRequest struct {
+	Protocol int        `json:"protocol"`
+	Agent    AgentInfo  `json:"agent"`
+	SentAt   time.Time  `json:"sent_at"`
+	Queue    QueueState `json:"queue"`
+}
+
+// Validate checks the structural fields the server needs before recording.
+func (r HeartbeatRequest) Validate() error {
+	if strings.TrimSpace(r.Agent.UUID) == "" {
+		return errors.New("agent.uuid is required")
+	}
+	return nil
+}
+
+// HeartbeatResponse is the body returned by POST /api/v1/heartbeat. It is
+// deliberately small: no policy, jobs or update pointer are carried, because
+// those arrive with the sync response.
+type HeartbeatResponse struct {
+	Protocol   int        `json:"protocol"`
+	ServerTime time.Time  `json:"server_time"`
+	Sync       SyncLimits `json:"sync"`
 }
 
 // SyncLimits tells the agent how to pace the next sync.

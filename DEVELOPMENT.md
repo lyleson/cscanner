@@ -651,6 +651,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 44 | Enrollment approval and review queue: an enrollment token with `require_approval` records a pending device whose sync and renewal are refused with `403 device_pending_approval` until an admin approves it through audited `POST /api/v1/admin/device-approve`; revoking the identity rejects it; device view shows approval state; CLI `device approve` | done (PostgreSQL contract test runs in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
 | 45 | Group-scoped operator accounts: an optional `groups` list on an operator account limits its device view and console (and their totals) to devices in those groups, limits every device action to those groups, allows moving devices only within its groups, and refuses fleet-wide actions and views with audited `403 forbidden`; accounts with no groups stay unrestricted; the device read model exposes `group` | done |
 | 46 | Update channel endpoint: `GET /api/v1/update/channel` returns the approved release pointer for the calling device's recorded channel to an enrolled agent over mutual TLS (refusing revoked or pending identities) and omits it when nothing is approved, not yet effective, or withheld by a rollout; local mode reads `?channel=` | done |
+| 47 | Heartbeat endpoint: `POST /api/v1/heartbeat` records liveness and the reported queue for a device that already exists, without applying a batch or counting a sync; with enrollment it requires mutual TLS and a signed envelope over its own path and refuses unknown, revoked or pending identities; the agent sends one at the midpoint of a sync interval of two minutes or longer | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -965,6 +966,20 @@ withholds the release from the device; no device state is changed. Covered by
 `TestUpdateChannelServesTheApprovedPointer` and
 `TestUpdateChannelRequiresTheEnrolledIdentity` (no certificate, enrolled device, revoked
 device, query channel ignored).
+
+Increment 47 implemented the agent-facing `POST /api/v1/heartbeat` that `AGENT_SPEC.md`
+§6 listed and the protocol types comment named as the last missing endpoint. The request
+carries the sync `agent` and `queue` blocks with no items, and the answer is only `protocol`,
+`server_time` and the sync limits. It is a mutating agent request, so with enrollment it uses
+the same mutual TLS and signed envelope as sync over its own path; an unknown, revoked or
+pending identity is refused with the sync codes. A heartbeat for a device that has never
+synced answers `404 unknown_device` instead of creating one, and a valid heartbeat updates
+last-seen, the reported agent fields and queue without applying items or incrementing the
+sync count. The store gained `Heartbeat` (shared `applyHeartbeat` for the JSON document and
+PostgreSQL). The agent gained `Heartbeat` and sends one at the midpoint of a sync interval of
+two minutes or longer, after a successful sync; a failure is logged and the sync loop
+continues. Covered by `TestHeartbeatLocalModeUpdatesLivenessOnly`,
+`TestHeartbeatRequiresTheEnrolledIdentity` and `TestHeartbeatSendsLightweightRequest`.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

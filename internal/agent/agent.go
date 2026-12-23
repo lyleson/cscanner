@@ -446,13 +446,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 
 		a.log.Debug("next sync scheduled", "after", next.String())
-		timer := time.NewTimer(next)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !a.waitForNextSync(ctx, next) {
 			a.log.Info("agent stopping")
 			return nil
-		case <-timer.C:
 		}
 	}
 }

@@ -111,6 +111,21 @@ exists for `0.1.0-alpha.1`.
   (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
   `DEVELOPMENT.md`.
 
+### Heartbeat endpoint (increment 47, after 0.3.0-alpha.1)
+
+- Added `POST /api/v1/heartbeat`, the lightweight liveness report already listed in
+  `AGENT_SPEC.md` §6: it carries the sync `agent` and `queue` blocks with no items and answers
+  only `protocol`, `server_time` and the sync limits. With enrollment it requires mutual TLS
+  and a signed envelope over its own path and refuses unenrolled, revoked or pending
+  identities with the sync codes. It updates last-seen, reported agent fields and queue
+  without applying a batch or counting a sync, and a device that has never synced is refused
+  with `404 unknown_device` instead of being created by a heartbeat.
+- The agent sends a heartbeat at the midpoint of a sync interval of two minutes or longer,
+  after a successful sync; a failed heartbeat is logged and does not stop the sync loop. An
+  older server answers 404 and nothing breaks.
+- Updated `AGENT_SPEC.md` (§6), `COMPATIBILITY.md`, `DEVELOPMENT.md` and the protocol types
+  comment (every §6 endpoint now has its wire types).
+
 ### Update channel endpoint (increment 46, after 0.3.0-alpha.1)
 
 - Added `GET /api/v1/update/channel`, the read-only agent-facing form of the approved

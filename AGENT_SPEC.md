@@ -244,6 +244,19 @@ pointer and grants nothing: the agent still requires exactly this release at thi
 verified TUF metadata. An older server answers 404, and the pointer still arrives in the
 sync response, so an agent that never calls this endpoint is unaffected.
 
+`POST /api/v1/heartbeat` is the lightweight liveness report: `{"protocol":1,"agent":{…},
+"sent_at":"…","queue":{…}}` with the same `agent` and `queue` blocks as sync and no items,
+and the answer is `{"protocol":1,"server_time":"…","sync":{…}}` with no policy, jobs or
+update pointer, which still arrive with the sync response. It updates the device's last-seen
+time, reported agent fields and queue state, does not apply any item and does not increment
+the sync count. It is a mutating agent request, so with enrollment it uses the same mutual
+TLS and signed envelope as sync over its own path, and the sync codes refuse an unenrolled,
+revoked or pending identity; an unknown device is refused with `404 unknown_device` rather
+than created by a heartbeat. In local mode no credential is required. The agent sends one at
+the midpoint of a sync interval of two minutes or longer, after a successful sync; a failed
+heartbeat is logged and does not stop the sync loop. An older server answers 404 and the next
+sync reports the same state, so an agent that never sends a heartbeat is unaffected.
+
 `POST /api/v1/diag/bundle` accepts a JSON body
 `{"protocol":1,"agent":{...},"bundle_base64":"..."}` where `agent.uuid` is the enrolled
 device id and `bundle_base64` is a redacted support bundle ZIP whose first member is

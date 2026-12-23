@@ -449,6 +449,21 @@ func (p *Postgres) Apply(req *v1.SyncRequest, received time.Time, assess Assesso
 	return accepted, rejected, nil
 }
 
+// Heartbeat records a lightweight liveness report for an existing device.
+func (p *Postgres) Heartbeat(req *v1.HeartbeatRequest, received time.Time) error {
+	return p.inTx(func(ctx context.Context, tx *sql.Tx) error {
+		dev, ok, err := lockDevice(ctx, tx, req.Agent.UUID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("%w: %s", ErrUnknownDevice, req.Agent.UUID)
+		}
+		applyHeartbeat(dev, req, received)
+		return storeDevice(ctx, tx, dev)
+	})
+}
+
 func storeJob(ctx context.Context, tx *sql.Tx, job *Job) error {
 	raw, err := json.Marshal(job)
 	if err != nil {

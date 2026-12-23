@@ -280,6 +280,7 @@ func New(cfg Config) (*Server, error) {
 	mux.Handle("POST "+v1.PathRevoke, s.operatorRoute(s.handleRevoke))
 	mux.Handle("POST "+v1.PathDeviceApprove, s.operatorRoute(s.handleApproveDevice))
 	mux.HandleFunc("POST "+v1.PathSync, s.handleSync)
+	mux.HandleFunc("POST "+v1.PathHeartbeat, s.handleHeartbeat)
 	mux.HandleFunc("GET "+v1.PathPolicyPrefix+"{revision}", s.handlePolicy)
 	mux.Handle("POST "+v1.PathJobs, s.operatorRoute(s.handleAssignJob))
 	mux.Handle("POST "+v1.PathJobPrefix+"{id}/cancel", s.operatorRoute(s.handleCancelJob))
