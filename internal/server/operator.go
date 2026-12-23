@@ -215,9 +215,9 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request, action, ta
 	return accounts.Account{}, false
 }
 
-// requireFleetAdmin is requireAdmin plus the rule that a group-scoped account
-// cannot take a fleet-wide action: its scope bounds what it may change, and a
-// release decision, rollout or feed refresh reaches every group.
+// requireFleetAdmin is requireAdmin plus the rule that a scoped account cannot
+// take a fleet-wide action: its scope bounds what it may change, and a release
+// decision, rollout or feed refresh reaches devices outside it.
 func (s *Server) requireFleetAdmin(w http.ResponseWriter, r *http.Request, action, target string) (accounts.Account, bool) {
 	acct, ok := s.requireAdmin(w, r, action, target)
 	if !ok {
@@ -230,17 +230,17 @@ func (s *Server) requireFleetAdmin(w http.ResponseWriter, r *http.Request, actio
 			Action:  action,
 			Target:  target,
 			Outcome: audit.OutcomeRefused,
-			Detail:  "the account is scoped to device groups and cannot take a fleet-wide action",
+			Detail:  "the account is scoped to its devices and cannot take a fleet-wide action",
 		})
 		writeError(w, http.StatusForbidden, protocol.CodeForbidden,
-			"this account is scoped to device groups and cannot take a fleet-wide action")
+			"this account is scoped to its devices and cannot take a fleet-wide action")
 		return accounts.Account{}, false
 	}
 	return acct, true
 }
 
-// allowFleetRead refuses a group-scoped account a fleet-wide view that can name
-// devices outside its groups. The refusal is recorded, like every other
+// allowFleetRead refuses a scoped account a fleet-wide view that can name
+// devices outside its scope. The refusal is recorded, like every other
 // authorization decision. It reports true when the request may proceed.
 func (s *Server) allowFleetRead(w http.ResponseWriter, r *http.Request, acct accounts.Account, what string) bool {
 	if !acct.Scoped() {
@@ -252,23 +252,24 @@ func (s *Server) allowFleetRead(w http.ResponseWriter, r *http.Request, acct acc
 		Action:  audit.ActionAccessRefused,
 		Target:  r.URL.Path,
 		Outcome: audit.OutcomeRefused,
-		Detail:  "the " + what + " is fleet-wide and the account is scoped to device groups",
+		Detail:  "the " + what + " is fleet-wide and the account is scoped",
 	})
 	writeError(w, http.StatusForbidden, protocol.CodeForbidden,
-		"this account is scoped to device groups and cannot read that fleet-wide view")
+		"this account is scoped to its devices and cannot read that fleet-wide view")
 	return false
 }
 
 // deviceAdminScope reports whether a scoped account may act on a device. An
 // unrestricted account always may (the handler still answers an unknown id with
-// 404). For a scoped account the device must exist and be in one of the
-// account's groups; otherwise the action is refused with 403 and recorded.
+// 404). For a scoped account the device must exist and be inside its scope —
+// its groups, its device list, or both; otherwise the action is refused with
+// 403 and recorded.
 func (s *Server) deviceAdminScope(w http.ResponseWriter, r *http.Request, acct accounts.Account, action, target, deviceID string) bool {
 	if !acct.Scoped() {
 		return true
 	}
 	for _, d := range s.data.Devices() {
-		if d.UUID == deviceID && acct.AllowsGroup(d.Group) {
+		if d.UUID == deviceID && acct.AllowsDevice(d.UUID, d.Group) {
 			return true
 		}
 	}
@@ -278,10 +279,10 @@ func (s *Server) deviceAdminScope(w http.ResponseWriter, r *http.Request, acct a
 		Action:  action,
 		Target:  target,
 		Outcome: audit.OutcomeRefused,
-		Detail:  "the device is outside the account's groups",
+		Detail:  "the device is outside the account's scope",
 	})
 	writeError(w, http.StatusForbidden, protocol.CodeForbidden,
-		"this device is outside this account's device groups")
+		"this device is outside this account's scope")
 	return false
 }
 

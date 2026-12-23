@@ -215,6 +215,69 @@ func TestAccountGroupsScopeTheAccount(t *testing.T) {
 	}
 }
 
+func TestAccountDevicesScopeTheAccount(t *testing.T) {
+	hash := mustHash(t)
+	set := New()
+	if err := set.Add(Account{
+		Username: "dana", Role: RoleAdmin, PasswordHash: hash,
+		Devices: []string{" device-b ", "device-a"},
+	}); err != nil {
+		t.Fatalf("Add with devices: %v", err)
+	}
+	got, ok := set.Lookup("dana")
+	if !ok || !got.Scoped() {
+		t.Fatalf("Lookup(dana) = %+v, %v; want a scoped account", got, ok)
+	}
+	if len(got.Devices) != 2 || got.Devices[0] != "device-a" || got.Devices[1] != "device-b" {
+		t.Errorf("devices = %v, want sorted device-a, device-b", got.Devices)
+	}
+	// A device list scopes by id only: the group is not checked when no groups
+	// are listed, and an ungrouped listed device is still inside it.
+	for _, tc := range []struct {
+		id, group string
+		want      bool
+	}{
+		{"device-a", "ring-a", true},
+		{"device-b", "", true},
+		{"device-c", "ring-a", false},
+		{"", "", false},
+	} {
+		if got.AllowsDevice(tc.id, tc.group) != tc.want {
+			t.Errorf("AllowsDevice(%q, %q) = %v, want %v", tc.id, tc.group, got.AllowsDevice(tc.id, tc.group), tc.want)
+		}
+	}
+
+	// Groups and devices are both restrictions: both lists must allow the device.
+	both := Account{Username: "bo", Role: RoleAdmin, Groups: []string{"ring-a"}, Devices: []string{"device-a", "device-b"}}
+	for _, tc := range []struct {
+		id, group string
+		want      bool
+	}{
+		{"device-a", "ring-a", true},
+		{"device-b", "ring-b", false},
+		{"device-c", "ring-a", false},
+	} {
+		if both.AllowsDevice(tc.id, tc.group) != tc.want {
+			t.Errorf("both AllowsDevice(%q, %q) = %v, want %v", tc.id, tc.group, both.AllowsDevice(tc.id, tc.group), tc.want)
+		}
+	}
+
+	unrestricted := Account{Username: "alice", Role: RoleAdmin}
+	if !unrestricted.AllowsDevice("anything", "anywhere") {
+		t.Error("an account with no groups and no devices must allow every device")
+	}
+
+	if err := set.Add(Account{Username: "bad", Role: RoleAdmin, PasswordHash: hash, Devices: []string{"not a device"}}); err == nil {
+		t.Error("Add accepted an invalid device id")
+	}
+	if err := set.Add(Account{Username: "dup", Role: RoleAdmin, PasswordHash: hash, Devices: []string{"device-a", "device-a"}}); err == nil {
+		t.Error("Add accepted a duplicate device id")
+	}
+	if err := set.Add(Account{Username: "empty", Role: RoleAdmin, PasswordHash: hash, Devices: []string{""}}); err == nil {
+		t.Error("Add accepted an empty device id")
+	}
+}
+
 const testHashPassword = "the-test-operator-password"
 
 func mustHash(t *testing.T) string {

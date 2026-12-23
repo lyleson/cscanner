@@ -93,8 +93,8 @@ type consoleView struct {
 	IntelHealth    vulnintel.HealthView
 	VulnRows       []vulnFindingRow
 	VulnIncomplete int
-	// Scoped reports that the account is limited to particular device groups,
-	// so the page shows only its devices and hides the fleet-wide sections.
+	// Scoped reports that the account is limited to particular device groups or
+	// devices, so the page shows only its devices and hides the fleet-wide sections.
 	Scoped bool
 }
 
@@ -572,7 +572,7 @@ const consoleHTML = `<!doctype html>
   <a href="/?fleet=windows#devices"{{if eq .FleetFilter "windows"}} aria-current="page"{{end}}>Windows</a>
   <a href="/?fleet=linux#devices"{{if eq .FleetFilter "linux"}} aria-current="page"{{end}}>Linux</a>
 </nav>
-{{if .Scoped}}<p>This account is scoped to its device groups. Showing {{len .Devices}} of {{.Totals.Devices}} devices.</p>{{else}}<p>Showing {{len .Devices}} of {{.Totals.Devices}} devices. Overview totals cover the entire fleet.</p>{{end}}
+{{if .Scoped}}<p>This account is scoped to its device groups or listed devices. Showing {{len .Devices}} of {{.Totals.Devices}} devices.</p>{{else}}<p>Showing {{len .Devices}} of {{.Totals.Devices}} devices. Overview totals cover the entire fleet.</p>{{end}}
 {{if .Devices}}
 <div class="scroll">
 <table class="stack">

@@ -60,7 +60,7 @@ func TestGroupScopedAccountsSeeOnlyTheirDevices(t *testing.T) {
 	if !strings.Contains(string(page), "device-ring-a") || strings.Contains(string(page), "device-ring-b") {
 		t.Errorf("the scoped console does not show only its own device")
 	}
-	if !strings.Contains(string(page), "This account is scoped to its device groups") {
+	if !strings.Contains(string(page), "This account is scoped to its device groups or listed devices") {
 		t.Errorf("the scoped console does not say the view is scoped")
 	}
 	if !strings.Contains(string(page), "group <span") {
@@ -171,7 +171,7 @@ func TestGroupScopedAdminIsLimitedToItsGroups(t *testing.T) {
 		target string
 		detail string
 	}{
-		{audit.ActionDeviceGroup, "device-ring-b", "outside the account's groups"},
+		{audit.ActionDeviceGroup, "device-ring-b", "outside the account's scope"},
 		{audit.ActionDeviceGroup, "device-ring-a", "new group is outside"},
 		{audit.ActionReleaseApprove, "stable/0.3.0", "fleet-wide action"},
 		{audit.ActionRolloutStart, "stable", "fleet-wide action"},
@@ -191,6 +191,84 @@ func TestGroupScopedAdminIsLimitedToItsGroups(t *testing.T) {
 			t.Errorf("no refused %s record for %s with detail %q: %+v",
 				want.action, testScopedAdminUser, want.detail, records)
 		}
+	}
+}
+
+// A device-scoped account sees and acts on only the listed devices: its device
+// view and console are filtered, acting on another device or on the fleet is
+// refused with 403 and recorded, and the action on its own device succeeds.
+func TestDeviceScopedAccountsSeeOnlyTheirDevices(t *testing.T) {
+	srv, _, path := newOperatorServerWith(t)
+	syncAgent(t, srv, "device-dev-a", "stable", "0.2.0", nil)
+	syncAgent(t, srv, "device-dev-b", "stable", "0.2.0", nil)
+
+	// The device-scoped viewer reads only its listed device.
+	resp, payload := getWith(t, srv, "/api/v1/devices", deviceViewerAuth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("device viewer devices status = %d; body: %s", resp.StatusCode, payload)
+	}
+	var view struct {
+		Totals  struct{ Devices int } `json:"totals"`
+		Devices []struct {
+			UUID string `json:"uuid"`
+		} `json:"devices"`
+	}
+	if err := json.Unmarshal(payload, &view); err != nil {
+		t.Fatalf("decoding devices: %v", err)
+	}
+	if view.Totals.Devices != 1 || len(view.Devices) != 1 || view.Devices[0].UUID != "device-dev-a" {
+		t.Fatalf("device viewer devices = %+v, want only device-dev-a and totals over it", view)
+	}
+
+	resp, page := getWith(t, srv, "/", deviceViewerAuth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("device viewer console status = %d; body: %s", resp.StatusCode, page)
+	}
+	if !strings.Contains(string(page), "device-dev-a") || strings.Contains(string(page), "device-dev-b") {
+		t.Error("the device viewer console does not show only its listed device")
+	}
+	if !strings.Contains(string(page), "listed devices") {
+		t.Error("the scoped console does not say the view is scoped")
+	}
+
+	// Fleet-wide reads that can name other devices are refused and recorded.
+	for _, p := range []string{v1.PathAudit, v1.PathReleases} {
+		resp, body := getWith(t, srv, p, deviceViewerAuth())
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("device viewer %s status = %d, want 403; body: %s", p, resp.StatusCode, body)
+			continue
+		}
+		assertErrorCode(t, body, protocol.CodeForbidden)
+	}
+
+	// The device-scoped admin may change its own device but not another one or
+	// a fleet-wide decision; refusals are recorded under the attempted action.
+	resp, payload = post(t, srv, v1.PathDeviceGroup,
+		`{"device_id":"device-dev-b","group":"ring-b"}`, deviceAdminAuth())
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("device admin other-device status = %d, want 403; body: %s", resp.StatusCode, payload)
+	}
+	assertErrorCode(t, payload, protocol.CodeForbidden)
+	resp, payload = post(t, srv, v1.PathDeviceGroup,
+		`{"device_id":"device-dev-a","group":"ring-a"}`, deviceAdminAuth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("device admin own-device status = %d, want 200; body: %s", resp.StatusCode, payload)
+	}
+	resp, payload = post(t, srv, v1.PathReleases,
+		`{"channel":"stable","release":"0.3.0","sha256":"`+testApprovalSHA+`"}`, deviceAdminAuth())
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("device admin release status = %d, want 403; body: %s", resp.StatusCode, payload)
+	}
+
+	records := readTrail(t, path)
+	if _, ok := findRecord(records, testDeviceViewerUser, audit.ActionAccessRefused, audit.OutcomeRefused); !ok {
+		t.Errorf("no access.refused record for %s: %+v", testDeviceViewerUser, records)
+	}
+	if _, ok := findRecord(records, testDeviceAdminUser, audit.ActionDeviceGroup, audit.OutcomeRefused); !ok {
+		t.Errorf("no refused device.group record for %s: %+v", testDeviceAdminUser, records)
+	}
+	if _, ok := findRecord(records, testDeviceAdminUser, audit.ActionReleaseApprove, audit.OutcomeRefused); !ok {
+		t.Errorf("no refused release.approve record for %s: %+v", testDeviceAdminUser, records)
 	}
 }
 

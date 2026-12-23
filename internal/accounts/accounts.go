@@ -49,23 +49,27 @@ const (
 
 // Account is one operator identity. PasswordHash is the encoded hash produced by
 // HashPassword, never the password itself. Groups, when non-empty, scopes the
-// account to the devices whose recorded group is one of these (SECURITY.md
-// §3.4); an account with no groups is unrestricted.
+// account to the devices whose recorded group is one of these, and Devices,
+// when non-empty, scopes it to those device ids (SECURITY.md §3.4). An account
+// with neither is unrestricted; with both, a device must satisfy both lists.
 type Account struct {
 	Username     string   `json:"username"`
 	Role         Role     `json:"role"`
 	PasswordHash string   `json:"password_hash"`
 	Groups       []string `json:"groups,omitempty"`
+	Devices      []string `json:"devices,omitempty"`
 }
 
-// Scoped reports whether the account is limited to particular device groups.
-func (a Account) Scoped() bool { return len(a.Groups) > 0 }
+// Scoped reports whether the account is limited to particular devices, by
+// device group, by device id, or by both.
+func (a Account) Scoped() bool { return len(a.Groups) > 0 || len(a.Devices) > 0 }
 
-// AllowsGroup reports whether a device in this group is within the account's
-// scope. An unrestricted account allows every device, grouped or not; a scoped
-// account allows only the groups it names, so an ungrouped device is outside it.
+// AllowsGroup reports whether a device group is allowed by the account's group
+// scope. An account with no groups allows every group (a device list, if any,
+// is checked separately); an account with groups allows only the groups it
+// names, so an ungrouped device is outside it.
 func (a Account) AllowsGroup(group string) bool {
-	if !a.Scoped() {
+	if len(a.Groups) == 0 {
 		return true
 	}
 	for _, g := range a.Groups {
@@ -74,6 +78,43 @@ func (a Account) AllowsGroup(group string) bool {
 		}
 	}
 	return false
+}
+
+// AllowsDevice reports whether one device is within the account's scope. An
+// account with neither groups nor devices allows every device. A group list and
+// a device list are both restrictions: with groups the device's recorded group
+// must be listed, with devices the device id must be listed, and with both the
+// device must satisfy both.
+func (a Account) AllowsDevice(id, group string) bool {
+	if !a.AllowsGroup(group) {
+		return false
+	}
+	if len(a.Devices) == 0 {
+		return true
+	}
+	for _, d := range a.Devices {
+		if d == id {
+			return true
+		}
+	}
+	return false
+}
+
+// validDeviceID accepts a server-issued device id as an account scope entry: a
+// short identifier with no spaces or path separators.
+func validDeviceID(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for _, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '-', c == '_', c == '.', c == ':':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // validGroup accepts the same group names a device group uses: a short
@@ -186,7 +227,24 @@ func (s *Set) Add(a Account) error {
 		}
 		sort.Strings(groups)
 	}
-	s.byName[name] = Account{Username: name, Role: a.Role, PasswordHash: hash, Groups: groups}
+	var devices []string
+	if len(a.Devices) > 0 {
+		seen := make(map[string]bool, len(a.Devices))
+		devices = make([]string, 0, len(a.Devices))
+		for _, d := range a.Devices {
+			d = strings.TrimSpace(d)
+			if !validDeviceID(d) {
+				return fmt.Errorf("account %q: device %q is not a valid device id", name, d)
+			}
+			if seen[d] {
+				return fmt.Errorf("account %q: device %q is listed twice", name, d)
+			}
+			seen[d] = true
+			devices = append(devices, d)
+		}
+		sort.Strings(devices)
+	}
+	s.byName[name] = Account{Username: name, Role: a.Role, PasswordHash: hash, Groups: groups, Devices: devices}
 	return nil
 }
 

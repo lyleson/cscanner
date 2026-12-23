@@ -298,9 +298,11 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
   Create and extend it with `-add-operator <user> [-role admin|viewer] -users-file <path>`, which
   hashes the password, writes the file `0600` and keeps it out of a shell history. At least one
   `admin` is required; a `viewer` can read the fleet and nothing else. An account may carry an
-  optional `"groups":["ring-a"]` list (edited in the file, followed by a restart) to scope it
-  to devices in those groups: it then sees only those devices, may act on them (an admin) and
-  is refused fleet-wide views and decisions with `403 forbidden`.
+  optional `"groups":["ring-a"]` list and an optional `"devices":["<uuid>"]` list (edited in
+  the file, followed by a restart) to scope it to devices in those groups and to those device
+  ids: it then sees only those devices, may act on them (an admin) and is refused fleet-wide
+  views and decisions with `403 forbidden`. When both lists are set, a device must be in a
+  listed group and in the device list.
 - The issued certificate is required on the wire. The agent verifies the server against the
   system trust store plus `-server-ca`, presents its certificate, and signs each sync. Server
   and agent clocks must agree within five minutes or the envelope is refused.

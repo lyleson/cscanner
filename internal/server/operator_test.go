@@ -28,6 +28,11 @@ const (
 	testScopedAdminPassword  = "sam-operator-password-001"
 	testScopedViewerUser     = "val"
 	testScopedViewerPassword = "val-operator-password-001"
+
+	testDeviceAdminUser      = "dana"
+	testDeviceAdminPassword  = "dana-operator-password-01"
+	testDeviceViewerUser     = "dina"
+	testDeviceViewerPassword = "dina-operator-password-01"
 )
 
 // sharedTestAccounts hashes the two test passwords once for the whole test
@@ -35,21 +40,24 @@ const (
 var sharedTestAccounts = sync.OnceValue(func() *accounts.Set {
 	set := accounts.New()
 	for _, a := range []struct {
-		name   string
-		role   accounts.Role
-		pass   string
-		groups []string
+		name    string
+		role    accounts.Role
+		pass    string
+		groups  []string
+		devices []string
 	}{
-		{testAdminUser, accounts.RoleAdmin, testAdminPassword, nil},
-		{testViewerUser, accounts.RoleViewer, testViewerPassword, nil},
-		{testScopedAdminUser, accounts.RoleAdmin, testScopedAdminPassword, []string{"ring-a"}},
-		{testScopedViewerUser, accounts.RoleViewer, testScopedViewerPassword, []string{"ring-a"}},
+		{testAdminUser, accounts.RoleAdmin, testAdminPassword, nil, nil},
+		{testViewerUser, accounts.RoleViewer, testViewerPassword, nil, nil},
+		{testScopedAdminUser, accounts.RoleAdmin, testScopedAdminPassword, []string{"ring-a"}, nil},
+		{testScopedViewerUser, accounts.RoleViewer, testScopedViewerPassword, []string{"ring-a"}, nil},
+		{testDeviceAdminUser, accounts.RoleAdmin, testDeviceAdminPassword, nil, []string{"device-dev-a"}},
+		{testDeviceViewerUser, accounts.RoleViewer, testDeviceViewerPassword, nil, []string{"device-dev-a"}},
 	} {
 		hash, err := accounts.HashPassword(a.pass)
 		if err != nil {
 			panic("hashing the test operator password: " + err.Error())
 		}
-		if err := set.Add(accounts.Account{Username: a.name, Role: a.role, PasswordHash: hash, Groups: a.groups}); err != nil {
+		if err := set.Add(accounts.Account{Username: a.name, Role: a.role, PasswordHash: hash, Groups: a.groups, Devices: a.devices}); err != nil {
 			panic("building the test operator accounts: " + err.Error())
 		}
 	}
@@ -82,6 +90,14 @@ func scopedAdminAuth() map[string]string {
 
 func scopedViewerAuth() map[string]string {
 	return map[string]string{"Authorization": basicAuth(testScopedViewerUser, testScopedViewerPassword)}
+}
+
+func deviceAdminAuth() map[string]string {
+	return map[string]string{"Authorization": basicAuth(testDeviceAdminUser, testDeviceAdminPassword)}
+}
+
+func deviceViewerAuth() map[string]string {
+	return map[string]string{"Authorization": basicAuth(testDeviceViewerUser, testDeviceViewerPassword)}
 }
 
 // newOperatorServer is a local server with the console closed by accounts and no

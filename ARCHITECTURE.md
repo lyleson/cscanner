@@ -291,10 +291,11 @@ the other.
   created by migration 3, is updated under an advisory lock so several servers cannot lose
   each other's feed results), while the data directory still holds the CA, policy signing key
   and TLS material.
-- Operator accounts carry an `admin` or `viewer` role and an optional `groups` list: an account
-  with groups sees only devices in those groups and may act only on them, and fleet-wide
-  actions and views are refused for it (SECURITY.md §3.4). Not implemented: authorization
-  finer than account-wide group scoping (for example per-device ACLs). Operator lockout sources
+- Operator accounts carry an `admin` or `viewer` role and optional `groups` and `devices`
+  lists: an account with either list sees only devices that satisfy its scope and may act
+  only on them, a device must satisfy both lists when both are set, and fleet-wide actions
+  and views are refused for it (SECURITY.md §3.4). Authorization is by role and device scope
+  only; there is no per-action or per-finding permission model. Operator lockout sources
   and audit remote addresses use the connection peer unless that peer is a configured trusted
   reverse proxy (`-trusted-proxies`), in which case the rightmost untrusted `X-Forwarded-For`
   hop is used. The agent's

@@ -403,7 +403,7 @@ func (s *Server) deviceViews(acct accounts.Account) []deviceView {
 	devices := s.data.Devices()
 	out := make([]deviceView, 0, len(devices))
 	for _, d := range devices {
-		if !acct.AllowsGroup(d.Group) {
+		if !acct.AllowsDevice(d.UUID, d.Group) {
 			continue
 		}
 		out = append(out, deviceView{

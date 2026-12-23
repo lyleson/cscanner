@@ -111,6 +111,17 @@ exists for `0.1.0-alpha.1`.
   (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
   `DEVELOPMENT.md`.
 
+### Per-device account scope (increment 48, after 0.3.0-alpha.1)
+
+- An operator account may carry an optional `devices` list of device ids. A device-scoped
+  account sees only those devices in the device view and console (with totals over them) and
+  may act only on them; a device outside its scope and every fleet-wide action or view are
+  refused with `403 forbidden` and recorded. A `groups` list and a `devices` list are both
+  restrictions: with both set, a device must satisfy both. An invalid or duplicate device id
+  is refused at file load. An account with neither list stays unrestricted.
+- Updated `SECURITY.md` (§3.4), `ARCHITECTURE.md` (§4), `DEPLOYMENT.md`, `DEVELOPMENT.md` and
+  the console scoped notice.
+
 ### Heartbeat endpoint (increment 47, after 0.3.0-alpha.1)
 
 - Added `POST /api/v1/heartbeat`, the lightweight liveness report already listed in

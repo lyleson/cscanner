@@ -652,6 +652,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 45 | Group-scoped operator accounts: an optional `groups` list on an operator account limits its device view and console (and their totals) to devices in those groups, limits every device action to those groups, allows moving devices only within its groups, and refuses fleet-wide actions and views with audited `403 forbidden`; accounts with no groups stay unrestricted; the device read model exposes `group` | done |
 | 46 | Update channel endpoint: `GET /api/v1/update/channel` returns the approved release pointer for the calling device's recorded channel to an enrolled agent over mutual TLS (refusing revoked or pending identities) and omits it when nothing is approved, not yet effective, or withheld by a rollout; local mode reads `?channel=` | done |
 | 47 | Heartbeat endpoint: `POST /api/v1/heartbeat` records liveness and the reported queue for a device that already exists, without applying a batch or counting a sync; with enrollment it requires mutual TLS and a signed envelope over its own path and refuses unknown, revoked or pending identities; the agent sends one at the midpoint of a sync interval of two minutes or longer | done |
+| 48 | Per-device account scope: an optional `devices` list on an operator account limits its device view, console and device actions to those device ids, and combines with `groups` as an intersection; fleet-wide actions and views stay refused for any scoped account; invalid or duplicate device ids are refused at load | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -980,6 +981,20 @@ PostgreSQL). The agent gained `Heartbeat` and sends one at the midpoint of a syn
 two minutes or longer, after a successful sync; a failure is logged and the sync loop
 continues. Covered by `TestHeartbeatLocalModeUpdatesLivenessOnly`,
 `TestHeartbeatRequiresTheEnrolledIdentity` and `TestHeartbeatSendsLightweightRequest`.
+
+Increment 48 added per-device account scope, closing the documented gap "per-device ACLs"
+(`SECURITY.md` §3.4, `ARCHITECTURE.md` §4). An account in `users.json` may carry an optional
+`devices` list of server-issued device ids; an invalid or duplicate id is refused at load
+and the list is trimmed and sorted. `Account.AllowsDevice(id, group)` is the one check every
+scoped path uses: an account with neither list allows every device, a group list restricts
+by recorded group, a device list restricts by id, and with both the device must satisfy both
+(the intersection). The device view, the console and its totals, and every device-scoped
+action (revoke, approve, group, job assign/cancel, finding triage) now use it; a
+fleet-wide action or view is still refused for any scoped account, and refusals are
+audited. A device-only-scoped account may set a group on its own listed device, because no
+group restriction applies to it; a group-scoped account keeps its own-group rule. The
+console scoped notice now reads "device groups or listed devices". Covered by
+`TestAccountDevicesScopeTheAccount` and `TestDeviceScopedAccountsSeeOnlyTheirDevices`.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 
