@@ -5,8 +5,8 @@
 // types, so a change here changes the contract for every supported agent.
 // Breaking changes require a new subpackage (v2) and a new URL prefix.
 //
-// Types for endpoints that are not implemented yet (heartbeat, update channel)
-// are intentionally absent; they are added with their handlers so the wire
+// Types for endpoints that are not implemented yet (heartbeat) are
+// intentionally absent; they are added with their handlers so the wire
 // contract never drifts from running code.
 package v1
 
