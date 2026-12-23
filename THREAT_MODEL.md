@@ -193,7 +193,8 @@ design); server-side revocation from the stored identity on every request remain
 primary enforcement. A token may also set `require_approval`: its device is enrolled and its
 identity recorded, but sync and renewal are refused with `403 device_pending_approval` until
 an admin approves it through `POST /api/v1/admin/device-approve` (audited as
-`device.approve`), and a pending device is rejected by revoking its identity. Not implemented
+`device.approve`); the device view and console show the pending state, and a pending device
+is rejected by revoking its identity. Not implemented
 from this table: OCSP (the CRL is the distribution mechanism).
 
 ## 4. Supply chain (A7)

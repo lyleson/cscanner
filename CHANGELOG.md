@@ -105,7 +105,8 @@ exists for `0.1.0-alpha.1`.
   approves it through `POST /api/v1/admin/device-approve` (audited as `device.approve`). A
   viewer is refused with `403 forbidden`; revoking the pending identity rejects it, and a
   revoked device cannot be approved. The device view shows `pending_approval` and `approved_at`.
-- Added `cscanner-cli device approve <device-id>`.
+- Added `cscanner-cli device approve <device-id>`. The device view exposes
+  `identity.pending_approval` and `approved_at`, and the console marks a pending device.
 - Updated `AGENT_SPEC.md` (§4.2, §4.3, §6.5, §12), `THREAT_MODEL.md` (TB6), `SECURITY.md`
   (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
   `DEVELOPMENT.md`.

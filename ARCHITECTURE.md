@@ -166,8 +166,8 @@ the other.
   verified in constant time. A `viewer` reads the fleet, an `admin` may also approve a pending
   enrollment, revoke a device and assign work, and a role refusal is `403 forbidden`.
   An enrollment token with `require_approval` leaves its device pending until an admin
-  approves it; the identity view shows `pending_approval`, and sync and renewal refuse a
-  pending device with `device_pending_approval`. `/healthz` stays open for a load
+  approves it; the identity view shows `pending_approval`, the console marks the device
+  pending approval, and sync and renewal refuse it with `device_pending_approval`. `/healthz` stays open for a load
   balancer. The read surfaces are GET-only, so there is no session cookie and no CSRF surface.
   Verification is bounded for the whole process: one PBKDF2 runs at a time, a request that
   cannot start one within two seconds is answered `503 busy` with `Retry-After` instead of
