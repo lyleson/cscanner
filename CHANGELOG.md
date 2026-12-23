@@ -111,6 +111,17 @@ exists for `0.1.0-alpha.1`.
   (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
   `DEVELOPMENT.md`.
 
+### Agent clock-skew detection (increment 50, after 0.3.0-alpha.1)
+
+- The agent now compares its local clock with the `server_time` of every sync and
+  heartbeat response. An offset at the five-minute envelope window is reported once per
+  episode: as a `warn` log entry queued for the server, as a `clock_skew` event in the
+  protected local log, and as a diagnostics health issue from `last-sync.json`
+  (`clock_skew_seconds`). A local clock that moves backwards is reported the same way while
+  the queue's sequence counter keeps production order. Recorded timestamps are never
+  rewritten.
+- Updated `AGENT_SPEC.md` (§7.3), `THREAT_MODEL.md` (§5) and `DEVELOPMENT.md`.
+
 ### TUF root key rotation (increment 49, after 0.3.0-alpha.1)
 
 - A rotated TUF root now must satisfy both the currently trusted root role's threshold and

@@ -564,6 +564,18 @@ If the system clock moves backwards, the agent keeps production order by counter
 a `clock_skew` notice. Server time is used to correct scheduling, not to rewrite recorded
 timestamps.
 
+**As implemented in this build:** the queue's sequence counter orders production, so a
+clock that moves backwards never reorders queued items, and the agent reports the backward
+move as a `clock_skew` notice. Every sync and heartbeat response carries `server_time`; the
+agent compares it with its local clock and records the offset in `last-sync.json`
+(`clock_skew_seconds`, and a diagnostics health issue when it reaches the window). When the
+offset reaches the five-minute envelope window, the agent logs a warning, appends a
+`clock_skew` event to its protected local log, and queues one `warn` log entry for the
+server so the management side sees the endpoint's clock problem on the next sync. The
+notice is sent once per episode: a standing offset is not reported again every sync, and a
+return within the window resets it. Recorded timestamps are never rewritten, and a server
+time value is not used to change local clocks.
+
 ## 8. Policy
 
 - Policy documents are versioned (`revision`), schema-versioned, immutable once published,

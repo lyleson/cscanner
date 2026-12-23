@@ -654,6 +654,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 47 | Heartbeat endpoint: `POST /api/v1/heartbeat` records liveness and the reported queue for a device that already exists, without applying a batch or counting a sync; with enrollment it requires mutual TLS and a signed envelope over its own path and refuses unknown, revoked or pending identities; the agent sends one at the midpoint of a sync interval of two minutes or longer | done |
 | 48 | Per-device account scope: an optional `devices` list on an operator account limits its device view, console and device actions to those device ids, and combines with `groups` as an intersection; fleet-wide actions and views stay refused for any scoped account; invalid or duplicate device ids are refused at load | done |
 | 49 | TUF root key rotation: a newer root must satisfy both the trusted root role's threshold and the new root role's own threshold (dual-signed rotation per `UPGRADE.md` §5); a root signed by only one side is refused with `verify` and leaves the trusted root unchanged; later rotations chain on the new root role | done |
+| 50 | Agent clock-skew detection: each sync and heartbeat `server_time` is compared with the local clock; an offset at the five-minute envelope window is reported once per episode as a warning log entry queued for the server, a `clock_skew` event in the protected local log, and a diagnostics issue from `last-sync.json`; a local clock that moves backwards is reported the same way while the queue counter keeps production order | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -1009,6 +1010,19 @@ thresholds are exercised. Covered by `TestRootKeyRotationNeedsOldAndNewThreshold
 (dual-signed rotation accepted, a second rotation chains, old-key-only and new-key-only
 roots refused with the trusted root left at version 1); the existing
 `TestRootRotationIsVerifiedAndPersisted` still covers persistence and rollback refusal.
+
+Increment 50 implemented the clock-skew notice `AGENT_SPEC.md` §7.3 described. The queue's
+sequence counter already kept production order when the clock moved backwards, but the
+agent never compared its clock with `server_time`, which every sync and heartbeat response
+carries. `observeServerTime` now records the offset in `last-sync.json`
+(`clock_skew_seconds`) and, once the offset reaches the five-minute envelope window, logs a
+warning, appends a `clock_skew` event to the protected local log, and queues one `warn` log
+entry (module `core`) for the server, so the management side sees the problem on the next
+sync. Each episode is reported once: a standing offset does not queue a notice every sync,
+and a return within the window resets the episode. `observeLocalClock` reports a local wall
+clock that moved backwards during the process the same way. `Diagnose` raises a health issue
+when the recorded offset reaches the window. Recorded timestamps are never rewritten.
+Covered by `TestClockSkewIsReportedOncePerEpisode` and `TestHeartbeatObservesClockSkew`.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

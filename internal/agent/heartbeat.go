@@ -75,6 +75,7 @@ func (a *Agent) Heartbeat(ctx context.Context) error {
 	if out.Protocol != v1.Version {
 		return fmt.Errorf("server responded with protocol %d, expected %d", out.Protocol, v1.Version)
 	}
+	a.observeServerTime(out.ServerTime)
 	return nil
 }
 

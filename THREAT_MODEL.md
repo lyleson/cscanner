@@ -214,7 +214,7 @@ from this table: OCSP (the CRL is the distribution mechanism).
 | Threat | Mitigation |
 | --- | --- |
 | Long disconnection loses findings | Bounded durable queue, protection of security data, pressure state instead of silent deletion |
-| Clock manipulation to fit maintenance window | Server time, skew detection, recorded offsets |
+| Clock manipulation to fit maintenance window | Server time in each sync and heartbeat response, a `clock_skew` notice to the local log, the server log and diagnostics when the local clock differs by the five-minute envelope window, and a monotonic queue counter that keeps production order when the clock moves backwards |
 | Stampede on server recovery | Jittered backoff, per-agent rate limits, `next_after_seconds` |
 | Storage exhaustion on endpoint | Soft/hard limits, eviction order prioritising low-value data, `degraded` health |
 | Server DB loss | Backup/restore procedure in `DEPLOYMENT.md`, migrations, audit retention |

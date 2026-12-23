@@ -98,6 +98,10 @@ type LastSyncDiag struct {
 	Accepted   int       `json:"accepted"`
 	Rejected   int       `json:"rejected"`
 	QueueDepth int       `json:"queue_depth"`
+	// ClockSkewSeconds is the last measured offset between the server's clock
+	// and the local clock (positive: local clock behind). Zero means either no
+	// difference was seen or no response carried server time yet.
+	ClockSkewSeconds int64 `json:"clock_skew_seconds,omitempty"`
 }
 
 // lastSyncRecord is the persisted form of LastSyncDiag.
@@ -294,6 +298,10 @@ func Diagnose(ctx context.Context, cfg Config, opts DiagOptions) (*Diagnostics, 
 				msg += ": " + last.Error
 			}
 			addIssue(msg, false)
+		}
+		skew := time.Duration(last.ClockSkewSeconds) * time.Second
+		if skew <= -clockSkewThreshold || skew >= clockSkewThreshold {
+			addIssue(fmt.Sprintf("the local clock differs from the server's by %s", skew), false)
 		}
 		interval := cfg.Interval
 		if interval <= 0 {

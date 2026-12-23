@@ -172,6 +172,14 @@ type Agent struct {
 	localLog *localLog
 	// syncOK is the last observed sync health, so a transition is logged once.
 	syncOK *bool
+	// clockSkew is the last measured offset between the server's clock and the
+	// local clock (positive: local clock behind), reported once per episode when
+	// it reaches the envelope window (AGENT_SPEC.md §7.3). clockSkewReported
+	// remembers that the current episode was reported. lastLocalClock detects a
+	// local clock that moved backwards during this process.
+	clockSkew         time.Duration
+	clockSkewReported bool
+	lastLocalClock    time.Time
 }
 
 // IncompatibleError reports that the server refused this agent's protocol
@@ -469,6 +477,7 @@ func (a *Agent) SyncOnce(ctx context.Context) (resp *v1.SyncResponse, err error)
 		} else if resp != nil {
 			rec.Accepted = len(resp.Accepted)
 			rec.Rejected = len(resp.Rejected)
+			rec.ClockSkewSeconds = int64(a.clockSkew.Round(time.Second) / time.Second)
 		}
 		recordLastSync(a.cfg.StateDir, rec)
 		if ctx.Err() != nil {
@@ -495,6 +504,7 @@ func (a *Agent) SyncOnce(ctx context.Context) (resp *v1.SyncResponse, err error)
 		a.auditLocal("sync_ok", fields)
 		a.setSyncHealth(true)
 	}()
+	a.observeLocalClock(time.Now().UTC())
 	a.recoverUpdate(ctx)
 	a.resumeRestart(ctx)
 	if err := a.ensureEnrolled(ctx); err != nil {
@@ -583,6 +593,9 @@ func (a *Agent) SyncOnce(ctx context.Context) (resp *v1.SyncResponse, err error)
 	if out.Protocol != v1.Version {
 		return nil, fmt.Errorf("server responded with protocol %d, expected %d", out.Protocol, v1.Version)
 	}
+	// Server time corrects scheduling and exposes clock skew; it never rewrites
+	// recorded timestamps (AGENT_SPEC.md §7.3).
+	a.observeServerTime(out.ServerTime)
 
 	// The response is the only evidence an item was stored: accepted items are
 	// dropped here, rejected ones stay queued for a later retry.
