@@ -91,18 +91,24 @@ func (s *Store) Path() string {
 	return s.path
 }
 
-// Snapshot returns a deep-enough copy for read-only use.
+// Snapshot returns a deep-enough copy for read-only use. When the PostgreSQL
+// store cannot be reloaded, the snapshot keeps the cached data and sets
+// ReadError so callers and health do not treat it as current.
 func (s *Store) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var readErr string
 	if s.pg != nil {
-		_ = s.loadPostgresLocked()
+		if err := s.loadPostgresLocked(); err != nil {
+			readErr = err.Error()
+		}
 	}
 	out := Snapshot{
 		UpdatedAt:  s.db.UpdatedAt,
 		Feeds:      make(map[string]FeedStatus, len(s.db.Feeds)),
 		CVEs:       make(map[string]CVE, len(s.db.CVEs)),
 		Advisories: make(map[string]Advisory, len(s.db.Advisories)),
+		ReadError:  readErr,
 	}
 	for k, v := range s.db.Feeds {
 		out.Feeds[k] = v
@@ -276,19 +282,24 @@ func (s *Store) Configure(configs []FeedConfig, now time.Time) error {
 func (s *Store) Health(now time.Time, maxAge time.Duration) HealthView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var readErr error
 	if s.pg != nil {
-		_ = s.loadPostgresLocked()
+		readErr = s.loadPostgresLocked()
 	}
-	return healthOf(s.db, now, maxAge, true)
+	return healthOf(s.db, now, maxAge, true, readErr)
 }
 
 // HealthOf computes health from a snapshot.
 func (sn Snapshot) HealthOf(now time.Time, maxAge time.Duration) HealthView {
 	db := database{UpdatedAt: sn.UpdatedAt, Feeds: sn.Feeds, CVEs: sn.CVEs, Advisories: sn.Advisories}
-	return healthOf(db, now, maxAge, true)
+	var readErr error
+	if sn.ReadError != "" {
+		readErr = errors.New(sn.ReadError)
+	}
+	return healthOf(db, now, maxAge, true, readErr)
 }
 
-func healthOf(db database, now time.Time, maxAge time.Duration, requireFresh bool) HealthView {
+func healthOf(db database, now time.Time, maxAge time.Duration, requireFresh bool, readErr error) HealthView {
 	view := HealthView{
 		UpdatedAt:  db.UpdatedAt,
 		StaleAfter: maxAge.String(),
@@ -326,10 +337,22 @@ func healthOf(db database, now time.Time, maxAge time.Duration, requireFresh boo
 		available = false
 		view.Reasons = append(view.Reasons, "no vulnerability intelligence data is loaded")
 	}
+	if readErr != nil {
+		// A failed read must never look like current intelligence: keep any
+		// cached counts for display but refuse availability and mark stale.
+		available = false
+		view.Reasons = append([]string{"vulnerability intelligence could not be read from PostgreSQL: " + readErr.Error()}, view.Reasons...)
+	}
 	view.Available = available
 	switch {
 	case available:
 		view.Status = "available"
+	case readErr != nil:
+		if len(db.CVEs) > 0 || len(db.Advisories) > 0 || len(db.Feeds) > 0 {
+			view.Status = HealthStale
+		} else {
+			view.Status = "unavailable"
+		}
 	case len(db.CVEs) > 0 || len(db.Advisories) > 0:
 		view.Status = "incomplete"
 	default:

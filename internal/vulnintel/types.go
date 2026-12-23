@@ -147,6 +147,10 @@ type Snapshot struct {
 	Feeds      map[string]FeedStatus
 	CVEs       map[string]CVE
 	Advisories map[string]Advisory
+	// ReadError is set when the PostgreSQL store held cached data but could not
+	// be reloaded. The snapshot then carries the last known data, not the
+	// current database state, and health reports it as stale.
+	ReadError string
 }
 
 // FeedHealthView is the API and console view of one feed.

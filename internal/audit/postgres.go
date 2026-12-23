@@ -13,7 +13,8 @@ package audit
 // The table is also created by the store's second schema migration, so
 // `cscanner-server migrate` prepares it; OpenPostgres applies the same
 // idempotent statements under the store's migration lock so the trail package
-// works on its own too.
+// works on its own too. The trigger is created only when it is missing, so a
+// restart never drops and recreates it.
 
 import (
 	"context"
@@ -52,9 +53,19 @@ BEGIN
   RAISE EXCEPTION 'audit_records is append-only';
 END;
 $$ LANGUAGE plpgsql;
-DROP TRIGGER IF EXISTS audit_records_append_only ON audit_records;
-CREATE TRIGGER audit_records_append_only BEFORE UPDATE OR DELETE ON audit_records
-FOR EACH ROW EXECUTE FUNCTION audit_records_append_only();
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgname = 'audit_records_append_only'
+      AND tgrelid = 'audit_records'::regclass
+      AND NOT tgisinternal
+  ) THEN
+    CREATE TRIGGER audit_records_append_only BEFORE UPDATE OR DELETE ON audit_records
+    FOR EACH ROW EXECUTE FUNCTION audit_records_append_only();
+  END IF;
+END
+$$;
 `
 
 // Postgres is the shared PostgreSQL audit trail.

@@ -99,4 +99,18 @@ func TestPostgresVulnIntelPersistsFeedsAndAdvisories(t *testing.T) {
 	if health := second.Health(now.Add(time.Minute), 24*time.Hour); !health.Available {
 		t.Errorf("health after reopen = %+v, want available", health)
 	}
+
+	// A failed read must report the error and mark cached data stale instead of
+	// silently serving the cached copy as current.
+	if err := second.Close(); err != nil {
+		t.Fatalf("closing reopen store: %v", err)
+	}
+	failed := second.Snapshot()
+	if failed.ReadError == "" {
+		t.Errorf("Snapshot after close has no ReadError: %+v", failed)
+	}
+	stale := second.Health(now.Add(time.Minute), 24*time.Hour)
+	if stale.Available || stale.Status != HealthStale || len(stale.Reasons) == 0 {
+		t.Errorf("Health after close = %+v, want unavailable stale with a reason", stale)
+	}
 }

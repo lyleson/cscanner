@@ -107,7 +107,12 @@ func TestPostgresAuditTrailAppendsReadsAndIsAppendOnly(t *testing.T) {
 		t.Errorf("Span = %v, %v; want %v, true", oldest, ok, base)
 	}
 
-	// Reopening the trail in the same schema must see the same records.
+	// Reopening the trail in the same schema must see the same records and
+	// must not drop and recreate the append-only trigger.
+	var triggerOIDBefore int64
+	if err := trail.db.QueryRow(`SELECT oid FROM pg_trigger WHERE tgname = 'audit_records_append_only'`).Scan(&triggerOIDBefore); err != nil {
+		t.Fatalf("reading append-only trigger oid: %v", err)
+	}
 	second, err := OpenPostgres(dsn)
 	if err != nil {
 		t.Fatalf("reopening trail: %v", err)
@@ -119,6 +124,13 @@ func TestPostgresAuditTrailAppendsReadsAndIsAppendOnly(t *testing.T) {
 	}
 	if len(again.Events) != len(events) {
 		t.Errorf("trail after reopen has %d records, want %d", len(again.Events), len(events))
+	}
+	var triggerOIDAfter int64
+	if err := second.db.QueryRow(`SELECT oid FROM pg_trigger WHERE tgname = 'audit_records_append_only'`).Scan(&triggerOIDAfter); err != nil {
+		t.Fatalf("reading append-only trigger oid after reopen: %v", err)
+	}
+	if triggerOIDAfter != triggerOIDBefore {
+		t.Errorf("append-only trigger oid changed from %d to %d across reopen; it was dropped and recreated", triggerOIDBefore, triggerOIDAfter)
 	}
 
 	if _, err := trail.db.Exec(`UPDATE audit_records SET actor = 'mallory'`); err == nil {

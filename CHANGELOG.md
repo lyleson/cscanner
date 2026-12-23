@@ -98,6 +98,16 @@ exists for `0.1.0-alpha.1`.
 - Updated `AGENT_SPEC.md` (§4.3), `THREAT_MODEL.md` (TB6), `COMPATIBILITY.md` (§4.2),
   `ARCHITECTURE.md`, `DEVELOPMENT.md` and `README.md`.
 
+### PostgreSQL reads and audit trigger hardening (after 0.3.0-alpha.1)
+
+- A failed PostgreSQL reload in the vulnerability intelligence store no longer silently serves
+  cached data as current: `Snapshot` carries the read error (`ReadError`) and `Health` reports
+  unavailable with status `stale` (or `unavailable` when nothing is cached) and the read
+  reason, so assessments stay incomplete instead of clean.
+- `audit.OpenPostgres` creates the append-only trigger only when it is missing, so a server
+  restart no longer drops and recreates it.
+- Updated `DEVELOPMENT.md`.
+
 ## Laboratory release 0.3.0-alpha.1 (published as GitHub prereleases, 2026-12-22)
 
 Release `0.3.0-alpha.1` is the laboratory release after `0.2.0-alpha.1`. It ships the three

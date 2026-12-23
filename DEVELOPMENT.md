@@ -898,6 +898,18 @@ request stays the primary enforcement, and OCSP is not provided. Covered by
 by the CA, lists the revoked serial and time, leaves an active certificate out, needs no
 account) and `TestCRLRequiresEnrollment`.
 
+PostgreSQL read hardening after increment 43: when `vulnintel.Store` cannot reload the
+`vuln_intel` row, `Snapshot` keeps the cached copy but sets `ReadError`, and `Health` (and
+`Snapshot.HealthOf`, which assessments use) reports `available: false`, status `stale` when
+cached data exists (otherwise `unavailable`) and the read error as a reason, so a database
+outage never looks like current intelligence or a clean assessment. `audit.OpenPostgres`
+now creates `audit_records_append_only` only when `pg_trigger` shows it missing, so a
+server start no longer drops and recreates the trigger. Covered by
+`TestSnapshotReadErrorMarksHealthStale`, the reopen/read-failure checks in
+`TestPostgresVulnIntelPersistsFeedsAndAdvisories` and the trigger-oid check in
+`TestPostgresAuditTrailAppendsReadsAndIsAppendOnly` (PostgreSQL tests skip without
+`CSCANNER_TEST_DATABASE_URL`).
+
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 
 Fixed before implementation. Every criterion is covered by automated tests in
