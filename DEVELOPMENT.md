@@ -653,6 +653,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 46 | Update channel endpoint: `GET /api/v1/update/channel` returns the approved release pointer for the calling device's recorded channel to an enrolled agent over mutual TLS (refusing revoked or pending identities) and omits it when nothing is approved, not yet effective, or withheld by a rollout; local mode reads `?channel=` | done |
 | 47 | Heartbeat endpoint: `POST /api/v1/heartbeat` records liveness and the reported queue for a device that already exists, without applying a batch or counting a sync; with enrollment it requires mutual TLS and a signed envelope over its own path and refuses unknown, revoked or pending identities; the agent sends one at the midpoint of a sync interval of two minutes or longer | done |
 | 48 | Per-device account scope: an optional `devices` list on an operator account limits its device view, console and device actions to those device ids, and combines with `groups` as an intersection; fleet-wide actions and views stay refused for any scoped account; invalid or duplicate device ids are refused at load | done |
+| 49 | TUF root key rotation: a newer root must satisfy both the trusted root role's threshold and the new root role's own threshold (dual-signed rotation per `UPGRADE.md` §5); a root signed by only one side is refused with `verify` and leaves the trusted root unchanged; later rotations chain on the new root role | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -995,6 +996,19 @@ audited. A device-only-scoped account may set a group on its own listed device, 
 group restriction applies to it; a group-scoped account keeps its own-group rule. The
 console scoped notice now reads "device groups or listed devices". Covered by
 `TestAccountDevicesScopeTheAccount` and `TestDeviceScopedAccountsSeeOnlyTheirDevices`.
+
+Increment 49 made TUF root key rotation match the documented procedure (`AGENT_SPEC.md`
+§9, `UPGRADE.md` §5). `refreshRoot` already required a newer root to satisfy the currently
+trusted root role's threshold; it now also requires the signature threshold of the new
+root's own root role, so the old root authorises the change and the new root keys
+countersign it. A root signed only by the old key or only by the new key is refused with
+`verify` before anything is persisted, and a refused root leaves the trusted root
+unchanged. After an accepted rotation, later rotations are authorised by the new root role.
+The test repository fixture gained `rotateRoot` and multi-signer root metadata so the dual
+thresholds are exercised. Covered by `TestRootKeyRotationNeedsOldAndNewThresholds`
+(dual-signed rotation accepted, a second rotation chains, old-key-only and new-key-only
+roots refused with the trusted root left at version 1); the existing
+`TestRootRotationIsVerifiedAndPersisted` still covers persistence and rollback refusal.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

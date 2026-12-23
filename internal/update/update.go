@@ -645,6 +645,9 @@ func (c *Client) compatible(custom targetCustom) error {
 
 // refreshRoot follows root rotations from the repository, verifying every new
 // root with the currently trusted root's root role before trusting its keys.
+// A rotated root must also satisfy the new root role's own threshold, as TUF
+// requires: the old root authorises the change and the new root keys
+// countersign it, so a single root key alone cannot replace the trust anchor.
 func (c *Client) refreshRoot(ctx context.Context, rootRaw []byte) ([]byte, rootMeta, error) {
 	root, err := parseRoot(rootRaw)
 	if err != nil {
@@ -670,6 +673,10 @@ func (c *Client) refreshRoot(ctx context.Context, rootRaw []byte) ([]byte, rootM
 		}
 		if err := verifyEnvelope(env, root.Keys, root.Roles[roleRoot], "root"); err != nil {
 			return nil, rootMeta{}, &Error{Code: CodeVerify, Detail: "root rotation: " + err.Error(), Err: err}
+		}
+		if err := verifyEnvelope(env, next.Keys, next.Roles[roleRoot], "root"); err != nil {
+			return nil, rootMeta{}, &Error{Code: CodeVerify,
+				Detail: "root rotation: the new root role does not authorise this root: " + err.Error(), Err: err}
 		}
 		if err := c.fresh("root", next.Expires); err != nil {
 			return nil, rootMeta{}, err

@@ -111,6 +111,15 @@ exists for `0.1.0-alpha.1`.
   (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
   `DEVELOPMENT.md`.
 
+### TUF root key rotation (increment 49, after 0.3.0-alpha.1)
+
+- A rotated TUF root now must satisfy both the currently trusted root role's threshold and
+  the new root role's own threshold before it is trusted, as TUF and `UPGRADE.md` §5
+  prescribe. A root signed by only the old key or only the new key is refused with `verify`
+  and leaves the trusted root unchanged; after an accepted rotation, later rotations are
+  authorised by the new root role.
+- Updated `AGENT_SPEC.md` (§9), `SECURITY.md` (§3.1), `DEVELOPMENT.md`.
+
 ### Per-device account scope (increment 48, after 0.3.0-alpha.1)
 
 - An operator account may carry an optional `devices` list of device ids. A device-scoped

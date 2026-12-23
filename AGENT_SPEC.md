@@ -772,11 +772,14 @@ installs the service definitions and
 starts the agent with `-service` (the systemd unit with its `Restart=` policy, the SCM service
 with its recovery actions; `DEVELOPMENT.md` §10), detached package signatures and OS package
 installers,
-maintenance windows and `not_before` carried by policy or jobs (a rollout wave's window is
-enforced by the server withholding the directive, not by the agent on its own),
-and rotation of the root role's own signing key: a newer root is accepted only while it is
-signed by a key the trusted root authorises, so a repository that rotates the root signing
-key needs the new root provisioned out of band or the intermediate roots served in order.
+and maintenance windows and `not_before` carried by policy or jobs (a rollout wave's window
+is enforced by the server withholding the directive, not by the agent on its own).
+
+Root key rotation is implemented: a newer root is accepted only when it satisfies both the
+currently trusted root role's threshold and the new root role's own threshold, so the old
+root authorises the change and the new root keys countersign it (`UPGRADE.md` §5). A root
+signed by only one side is refused with `verify`, and a refused root leaves the trusted one
+unchanged; after an accepted rotation, later rotations are authorised by the new root role.
 
 ## 10. Diagnostics
 

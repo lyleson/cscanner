@@ -65,8 +65,10 @@ These are permanent requirements from the project's architectural mandates.
   them can substitute a release.
 - Production signing keys live on an offline/isolated signing workstation or HSM, separate
   from application credentials and infrastructure credentials.
-- Root metadata is threshold-signed; root key rotation is planned and rehearsed
-  (see [`UPGRADE.md`](UPGRADE.md) §5).
+- Root metadata is threshold-signed, and a rotated root must satisfy both the currently
+  trusted root role's threshold and the new root role's threshold before it is trusted, so
+  one root key alone cannot replace the trust anchor; the rotation procedure is in
+  [`UPGRADE.md`](UPGRADE.md) §5.
 
 ### 3.2 Agent autonomy and least authority
 

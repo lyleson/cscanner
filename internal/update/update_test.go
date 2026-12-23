@@ -18,6 +18,12 @@ import (
 	"time"
 )
 
+// rootSigner is one key that signs root metadata.
+type rootSigner struct {
+	key ed25519.PrivateKey
+	id  string
+}
+
 // repo is a throwaway TUF repository: one root key, one key for the other
 // roles, and a single agent target. Tests change its fields and republish.
 type repo struct {
@@ -28,6 +34,9 @@ type repo struct {
 	rootID     string
 	targetsID  string
 	keys       map[string]tufKey
+	// rootSigners sign root metadata. A rotation lists the old and the new root
+	// keys, which is what a dual-signed root needs.
+	rootSigners []rootSigner
 	// downloads counts target fetches, so a test can prove a check did not
 	// download the same binary again.
 	downloads atomic.Int64
@@ -91,6 +100,7 @@ func newRepo(t *testing.T) *repo {
 		targetArch:     runtime.GOARCH,
 		targetProtocol: 1,
 	}
+	r.rootSigners = []rootSigner{{key: rootPriv, id: r.rootID}}
 	r.publish()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/root.json", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(r.rootRaw) })
@@ -152,7 +162,27 @@ func (r *repo) publish() {
 			roleTargets:   {KeyIDs: []string{r.targetsID}, Threshold: 1},
 		},
 	}
-	r.rootRaw = signMeta(r.t, r.rootKey, r.rootID, root)
+	r.rootRaw = signMetaMulti(r.t, r.rootSigners, root)
+}
+
+// rotateRoot replaces the root role's key. The new root is signed by the old
+// key and the new key; a test can trim rootSigners before publishing to send a
+// root that does not satisfy both thresholds.
+func (r *repo) rotateRoot() {
+	r.t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	targetsKey := r.keys[r.targetsID]
+	newKey := tufKey{KeyType: "ed25519", Scheme: "ed25519"}
+	newKey.KeyVal.Public = hex.EncodeToString(pub)
+	newID := keyID(newKey)
+	old := rootSigner{key: r.rootKey, id: r.rootID}
+	r.keys = map[string]tufKey{newID: newKey, r.targetsID: targetsKey}
+	r.rootKey, r.rootID = priv, newID
+	r.rootSigners = []rootSigner{old, {key: priv, id: newID}}
+	r.rootVersion++
 }
 
 func pin(raw []byte, version int64) metaFile {
@@ -166,6 +196,13 @@ func sha256Hex(raw []byte) string {
 
 func signMeta(t *testing.T, priv ed25519.PrivateKey, id string, signed any) []byte {
 	t.Helper()
+	return signMetaMulti(t, []rootSigner{{key: priv, id: id}}, signed)
+}
+
+// signMetaMulti signs the canonical signed object with every signer, as a root
+// rotation must carry signatures from both the old and the new root role.
+func signMetaMulti(t *testing.T, signers []rootSigner, signed any) []byte {
+	t.Helper()
 	raw, err := json.Marshal(signed)
 	if err != nil {
 		t.Fatal(err)
@@ -174,12 +211,12 @@ func signMeta(t *testing.T, priv ed25519.PrivateKey, id string, signed any) []by
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := envelope{
-		Signed: raw,
-		Signatures: []signature{{
-			KeyID: id,
-			Sig:   hex.EncodeToString(ed25519.Sign(priv, canonical)),
-		}},
+	env := envelope{Signed: raw}
+	for _, s := range signers {
+		env.Signatures = append(env.Signatures, signature{
+			KeyID: s.id,
+			Sig:   hex.EncodeToString(ed25519.Sign(s.key, canonical)),
+		})
 	}
 	out, err := json.Marshal(env)
 	if err != nil {
@@ -606,6 +643,70 @@ func TestCheckAcceptsAuthorisedRecoveryTarget(t *testing.T) {
 	}
 	if staged == nil || staged.Version != "0.2.0" {
 		t.Errorf("staged = %+v, want the recovery target", staged)
+	}
+}
+
+// A rotated root must satisfy both the old root role's threshold and the new
+// root role's threshold, as TUF requires and UPGRADE.md §5 prescribes, so one
+// root key alone cannot replace the trust anchor. A dual-signed rotation is
+// accepted, a later rotation chains on the new key, and a root signed by only
+// one side is refused.
+func TestRootKeyRotationNeedsOldAndNewThresholds(t *testing.T) {
+	t.Run("dual-signed rotation is accepted and chains", func(t *testing.T) {
+		r := newRepo(t)
+		c := clientFor(t, r, "0.1.0")
+		r.rotateRoot()
+		r.publish()
+		if _, err := c.Check(context.Background()); err != nil {
+			t.Fatalf("Check after a dual-signed root rotation: %v", err)
+		}
+		raw, err := os.ReadFile(c.rootPath())
+		if err != nil {
+			t.Fatalf("reading the trusted root: %v", err)
+		}
+		root, err := parseRoot(raw)
+		if err != nil {
+			t.Fatalf("the persisted root does not parse: %v", err)
+		}
+		if root.Version != 2 {
+			t.Fatalf("trusted root version = %d, want 2", root.Version)
+		}
+
+		// A second rotation is signed by the v2 key and the v3 key and is
+		// accepted, so the rotation procedure can be repeated.
+		r.rotateRoot()
+		r.publish()
+		if _, err := c.Check(context.Background()); err != nil {
+			t.Fatalf("Check after a second root rotation: %v", err)
+		}
+	})
+
+	for name, keep := range map[string]func([]rootSigner) []rootSigner{
+		"old key only": func(s []rootSigner) []rootSigner { return s[:1] },
+		"new key only": func(s []rootSigner) []rootSigner { return s[1:] },
+	} {
+		t.Run(name+" is refused", func(t *testing.T) {
+			r := newRepo(t)
+			c := clientFor(t, r, "0.1.0")
+			r.rotateRoot()
+			r.rootSigners = keep(r.rootSigners)
+			r.publish()
+			_, err := c.Check(context.Background())
+			codeIs(t, err, CodeVerify)
+
+			// The refused root did not replace the trusted one.
+			raw, readErr := os.ReadFile(c.rootPath())
+			if readErr != nil {
+				t.Fatalf("reading the trusted root: %v", readErr)
+			}
+			root, parseErr := parseRoot(raw)
+			if parseErr != nil {
+				t.Fatalf("the persisted root does not parse: %v", parseErr)
+			}
+			if root.Version != 1 {
+				t.Errorf("trusted root version = %d, want the refused rotation to leave 1", root.Version)
+			}
+		})
 	}
 }
 
