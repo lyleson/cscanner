@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/tls"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -49,6 +50,24 @@ func TestEnrollmentApprovalQueue(t *testing.T) {
 	ident, ok := data.Identity(device.ID)
 	if !ok || !ident.PendingApproval {
 		t.Fatalf("identity after enrollment = %+v, want pending approval", ident)
+	}
+
+	// The console marks the device as pending approval.
+	consoleReq, err := http.NewRequest(http.MethodGet, srv.URL+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range viewerAuth() {
+		consoleReq.Header.Set(k, v)
+	}
+	consoleResp, err := srv.Client().Do(consoleReq)
+	if err != nil {
+		t.Fatalf("GET /: %v", err)
+	}
+	consoleBody, _ := io.ReadAll(consoleResp.Body)
+	consoleResp.Body.Close()
+	if consoleResp.StatusCode != http.StatusOK || !strings.Contains(string(consoleBody), "pending approval") {
+		t.Errorf("console does not show the pending approval badge: status %d", consoleResp.StatusCode)
 	}
 
 	// Sync and renewal are refused while pending.

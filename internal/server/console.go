@@ -547,6 +547,7 @@ const consoleHTML = `<!doctype html>
         <span class="muted">{{.Platform}}/{{.Arch}}{{if .Channel}} &middot; {{.Channel}}{{end}} &middot; {{.Syncs}} syncs</span>
         {{if .Identity}}
           {{if .Identity.Revoked}}<br><span class="badge warn">revoked</span>
+          {{else if .Identity.PendingApproval}}<br><span class="badge warn">pending approval</span>
           {{else}}<br><span class="badge">enrolled</span> <span class="muted">cert <span class="nowrap">{{ts .Identity.ExpiresAt}}</span></span>{{end}}
         {{else if $.Enrollment}}<br><span class="badge warn">unenrolled</span>{{end}}
       </td>
