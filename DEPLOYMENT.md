@@ -401,7 +401,7 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
 - [ ] Data-directory backups encrypted and tested with `-restore` (§6).
 - [ ] Time synchronisation (NTP/chrony) on server and endpoints; skew is reported by agents.
 - [ ] Administrators use individual accounts with MFA at the proxy or identity layer if available.
-- [ ] Console sessions require re-authentication for high-impact actions (release approval, key rotation).
+- [x] Console sessions require re-authentication for high-impact actions (release approval, key rotation). There is no console session to re-authenticate: the console at `/` is read-only, and every administrative API or CLI request carries the operator's Basic credentials and is verified on that request, so release approval, rollout changes, revocation and triage already require the credential each time. Key rotation is an out-of-band operation with offline keys (`UPGRADE.md`). If a session cookie or a UI write action is ever added, require re-authentication for these actions.
 
 ## 6. Backup and restore
 
