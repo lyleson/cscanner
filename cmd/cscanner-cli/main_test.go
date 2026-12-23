@@ -226,6 +226,32 @@ func TestDeviceGroupAndUngroup(t *testing.T) {
 	}
 }
 
+func TestApproveDeviceSendsTheDeviceID(t *testing.T) {
+	t.Setenv(envPassword, "s3cret")
+	var got v1.DeviceApproveRequest
+	var path string
+	code, out, errOut := cli(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decoding the approval: %v", err)
+		}
+		fmt.Fprint(w, `{"protocol":1,"device_id":"dev-1","approved_at":"2026-06-02T10:00:00Z"}`)
+	}, "", "device", "approve", "dev-1")
+
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, errOut)
+	}
+	if path != v1.PathDeviceApprove {
+		t.Errorf("path = %q, want %q", path, v1.PathDeviceApprove)
+	}
+	if got.DeviceID != "dev-1" {
+		t.Errorf("body = %+v, want dev-1", got)
+	}
+	if !strings.Contains(out, "approved device dev-1") {
+		t.Errorf("output = %q", out)
+	}
+}
+
 func TestRevokeSendsTheDeviceAndReason(t *testing.T) {
 	t.Setenv(envPassword, "s3cret")
 	var got v1.RevokeRequest
