@@ -78,6 +78,7 @@ type consoleView struct {
 	Totals      store.Totals
 	Releases    []v1.ReleaseView
 	Rollouts    []v1.RolloutView
+	Policies    []store.PolicyAssignment
 	Devices     []deviceView
 	FleetFilter string
 	Incomplete  int
@@ -192,6 +193,7 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	if !acct.Scoped() {
 		view.Releases = s.releaseViews()
 		view.Rollouts = s.rolloutViews(now)
+		view.Policies = s.data.PolicyAssignments()
 	}
 	// Count coverage across the whole fleet before narrowing the device table.
 	for _, d := range devices {
@@ -406,7 +408,7 @@ const consoleHTML = `<!doctype html>
 </header>
 <nav aria-label="Console sections">
   <a href="#vulnerabilities">Vulnerabilities</a><a href="#devices">Devices</a>
-  {{if not .Scoped}}<a href="#releases">Releases</a><a href="#rollouts">Rollouts</a><a href="#audit">Audit trail</a>{{end}}
+  {{if not .Scoped}}<a href="#policy">Policy</a><a href="#releases">Releases</a><a href="#rollouts">Rollouts</a><a href="#audit">Audit trail</a>{{end}}
 </nav>
 
 <div class="cards">
@@ -473,6 +475,32 @@ const consoleHTML = `<!doctype html>
 </section>
 
 {{if not .Scoped}}
+<section id="policy">
+<h2>Policy</h2>
+{{if .Policies}}
+<div class="scroll">
+<table class="stack">
+  <thead>
+    <tr><th>Applies to</th><th>Revision</th><th>Schema</th><th>Published</th></tr>
+  </thead>
+  <tbody>
+  {{range .Policies}}
+    <tr>
+      <td data-label="Applies to">{{if .Group}}<span class="muted">group</span> <span class="mono">{{.Group}}</span>{{else}}<span>Fleet-wide</span>{{end}}</td>
+      <td class="num" data-label="Revision">{{.Revision}}</td>
+      <td class="num" data-label="Schema">{{.SchemaVersion}}</td>
+      <td data-label="Published">{{ago .PublishedAt}}<br><span class="muted nowrap">{{ts .PublishedAt}}</span></td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+<p class="muted">Sync responses name the revision a device must apply: its group's policy when one is published, otherwise the fleet-wide policy.</p>
+{{else}}
+<p class="empty">No policy published yet. Publish one with <code>-policy</code> or <code>-policy-group</code>; the sync response names the revision a device must apply.</p>
+{{end}}
+</section>
+
 <section id="releases">
 <h2>Releases</h2>
 {{if .Releases}}

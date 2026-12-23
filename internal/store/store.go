@@ -303,6 +303,15 @@ type PolicyDoc struct {
 	PublishedAt   time.Time       `json:"published_at"`
 }
 
+// PolicyAssignment is one published policy stream for read-only display: the
+// fleet-wide policy (empty Group) or one device group's policy.
+type PolicyAssignment struct {
+	Group         string    `json:"group,omitempty"`
+	Revision      int64     `json:"revision"`
+	SchemaVersion int       `json:"schema_version"`
+	PublishedAt   time.Time `json:"published_at"`
+}
+
 // ErrPolicyRollback is returned when a policy revision is not newer than the
 // one already published. A rollback is refused on the server as well as on the
 // agent: accepting it would let a restored data directory downgrade policy.
@@ -618,6 +627,38 @@ func (s *Store) PolicyFor(group string) (PolicyDoc, bool) {
 		return PolicyDoc{}, false
 	}
 	return clonePolicy(s.state.Policy), true
+}
+
+// PolicyAssignments lists the fleet-wide policy first, then every group policy
+// ordered by group name, for the console's read-only policy view.
+func (s *Store) PolicyAssignments() []PolicyAssignment {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]PolicyAssignment, 0, 1+len(s.state.GroupPolicies))
+	if s.state.Policy != nil {
+		out = append(out, PolicyAssignment{
+			Revision:      s.state.Policy.Revision,
+			SchemaVersion: s.state.Policy.SchemaVersion,
+			PublishedAt:   s.state.Policy.PublishedAt,
+		})
+	}
+	groups := make([]string, 0, len(s.state.GroupPolicies))
+	for g, p := range s.state.GroupPolicies {
+		if p != nil {
+			groups = append(groups, g)
+		}
+	}
+	sort.Strings(groups)
+	for _, g := range groups {
+		p := s.state.GroupPolicies[g]
+		out = append(out, PolicyAssignment{
+			Group:         g,
+			Revision:      p.Revision,
+			SchemaVersion: p.SchemaVersion,
+			PublishedAt:   p.PublishedAt,
+		})
+	}
+	return out
 }
 
 // PolicyByRevision returns the published policy with this revision, fleet-wide

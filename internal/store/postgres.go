@@ -750,6 +750,38 @@ func (p *Postgres) PolicyFor(group string) (PolicyDoc, bool) {
 	return out, true
 }
 
+// PolicyAssignments lists the fleet-wide policy first, then every group policy
+// ordered by group name.
+func (p *Postgres) PolicyAssignments() []PolicyAssignment {
+	out := []PolicyAssignment{}
+	_ = p.inTx(func(ctx context.Context, tx *sql.Tx) error {
+		var fleet PolicyAssignment
+		err := tx.QueryRowContext(ctx, `SELECT revision, schema_version, published_at FROM policy WHERE singleton`).
+			Scan(&fleet.Revision, &fleet.SchemaVersion, &fleet.PublishedAt)
+		switch {
+		case isNoRows(err):
+		case err != nil:
+			return err
+		default:
+			out = append(out, fleet)
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT group_name, revision, schema_version, published_at FROM group_policies ORDER BY group_name`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a PolicyAssignment
+			if err := rows.Scan(&a.Group, &a.Revision, &a.SchemaVersion, &a.PublishedAt); err != nil {
+				return err
+			}
+			out = append(out, a)
+		}
+		return rows.Err()
+	})
+	return out
+}
+
 // PolicyByRevision returns the published policy with this revision, fleet-wide
 // or for a group.
 func (p *Postgres) PolicyByRevision(revision int64) (PolicyDoc, bool) {

@@ -211,8 +211,9 @@ Implemented today:
   runs each job at most once, returns the result through the same durable queue, and completed
   jobs appear in `GET /api/v1/devices`. An admin cancels a pending job with
   `POST /api/v1/admin/jobs/{id}/cancel` (audited as `job.cancel`), and a job whose window closes
-  without a result expires automatically; neither is dispatched again. Both surfaces are
-  API-only for now: the console does not render them.
+  without a result expires automatically; neither is dispatched again. The console renders the
+  current policy assignments (fleet-wide and per-group, revision and publish time) read-only;
+  jobs are API-only for now and appear in `GET /api/v1/devices`.
 - Agent updates: with `-update-url` and `-tuf-root` the agent verifies the repository's
   `root`, `timestamp`, `snapshot` and `targets` metadata — signatures, expiry, rollback and
   downgrade protection, hash and length — and stages this platform's target. `-update-install`

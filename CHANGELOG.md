@@ -111,6 +111,15 @@ exists for `0.1.0-alpha.1`.
   (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
   `DEVELOPMENT.md`.
 
+### Console policy view (increment 55, after 0.3.0-alpha.1)
+
+- The read-only console now has a **Policy** section listing the published policy assignments
+  (fleet-wide and per device group) with revision, schema version and publish time. It is
+  hidden from scoped accounts with the other fleet-wide sections.
+- Added `store.Backend.PolicyAssignments`, implemented by the JSON store and PostgreSQL.
+- README and `AGENT_SPEC.md` §9 now state that the console renders policy assignments while
+  jobs remain API-only.
+
 ### Documentation: configuration auditing status (increment 54, after 0.3.0-alpha.1)
 
 - Corrected `AGENT_SPEC.md` (§1, §7) and `ARCHITECTURE.md` (§5) to state what this build

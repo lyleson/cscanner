@@ -663,6 +663,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 48 | Per-device account scope: an optional `devices` list on an operator account limits its device view, console and device actions to those device ids, and combines with `groups` as an intersection; fleet-wide actions and views stay refused for any scoped account; invalid or duplicate device ids are refused at load | done |
 | 49 | TUF root key rotation: a newer root must satisfy both the trusted root role's threshold and the new root role's own threshold (dual-signed rotation per `UPGRADE.md` §5); a root signed by only one side is refused with `verify` and leaves the trusted root unchanged; later rotations chain on the new root role | done |
 | 50 | Agent clock-skew detection: each sync and heartbeat `server_time` is compared with the local clock; an offset at the five-minute envelope window is reported once per episode as a warning log entry queued for the server, a `clock_skew` event in the protected local log, and a diagnostics issue from `last-sync.json`; a local clock that moves backwards is reported the same way while the queue counter keeps production order | done |
+| 55 | Console policy view: the read-only console lists the published policy assignments, fleet-wide and per device group, with revision, schema version and publish time (hidden from scoped accounts with the other fleet-wide sections); `store.Backend.PolicyAssignments` returns them in a stable order for both stores | done |
 | 54 | Spec alignment for configuration auditing: `AGENT_SPEC.md` §1, §7 and `ARCHITECTURE.md` §5 now state that the `config` module is not implemented in this build, that policy accepts only `inventory` and `patch`, and that vulnerability assessment runs on the server; the stale `internal/agent` package comment was corrected the same way | done |
 | 53 | Group-targeted policy assignment: `-policy-group <group>=<file>` (repeatable; `policy_group` in the configuration file) publishes a signed policy revision for one device group, served to devices in that group instead of the fleet-wide `-policy`; a device in no group or in a group without a policy keeps the fleet-wide revision; revisions are unique and increasing across all streams, `GET /api/v1/policy/{revision}` serves any current revision by number, and the state document schema becomes 6 with PostgreSQL migration 4 | done |
 | 52 | Development TUF repository tool: `tools/tuf-dev` generates a throwaway local repository (`root`, `timestamp`, `snapshot`, `targets` and `targets/agent/<os>-<arch>`) with fresh non-production keys for a named package, version, platform, protocol, product and optional channel; verified by the real update client in tests | done |
@@ -1047,6 +1048,15 @@ the second half of that sentence: the agent listens on no network port (SECURITY
 so its health surface is the admin-only local IPC `ping` and `diagnostics` operations, and
 the server sees liveness through syncs and heartbeats. Covered by
 `TestQueueKeepsCumulativeRemovalCounts`.
+
+Increment 55 added the console's read-only **Policy** section. `store.Backend.PolicyAssignments`
+returns the fleet-wide policy followed by each group policy ordered by group name, from the JSON
+document or the `policy` and `group_policies` tables, and the console renders the scope, revision,
+schema version and publish time. The section is hidden from scoped accounts, like the other
+fleet-wide sections, and the page can only read the assignments. README and AGENT_SPEC §9 now
+say the console renders policy assignments while jobs stay API-only. Covered by
+`TestGroupPolicyIsAssignedByTheDevicesGroup` (the rendered page) and
+`TestGroupPolicyOverridesTheFleetPolicyAndPersists` (assignment order and publish time).
 
 Increment 53 closed the documented "there are no groups yet" limitation of policy
 (`AGENT_SPEC.md` §8). `-policy-group <group>=<file>` publishes a signed revision for one device

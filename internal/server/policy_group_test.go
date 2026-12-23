@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,6 +115,22 @@ func TestGroupPolicyIsAssignedByTheDevicesGroup(t *testing.T) {
 	}
 	if _, status := fetch("3"); status != http.StatusNotFound {
 		t.Errorf("status for an unpublished revision = %d, want 404", status)
+	}
+
+	// The read-only console lists the fleet-wide policy and each group policy.
+	resp, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatalf("GET console: %v", err)
+	}
+	page, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("reading console: %v", err)
+	}
+	for _, want := range []string{`<h2>Policy</h2>`, `Fleet-wide`, `ring-a`, `>5<`, `>4<`} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("console does not show %q in the policy section", want)
+		}
 	}
 
 	// Moving the device out of the group returns it to the fleet policy.

@@ -83,6 +83,13 @@ func TestGroupPolicyOverridesTheFleetPolicyAndPersists(t *testing.T) {
 		if _, ok := s.PolicyByRevision(2); ok {
 			t.Error("PolicyByRevision(2) returned an unpublished revision")
 		}
+		list := s.PolicyAssignments()
+		if len(list) != 2 || list[0].Group != "" || list[0].Revision != 3 || list[1].Group != "ring-a" || list[1].Revision != 4 {
+			t.Errorf("PolicyAssignments = %+v, want fleet revision 3 then ring-a revision 4", list)
+		}
+		if !list[1].PublishedAt.Equal(at.Add(time.Minute)) {
+			t.Errorf("ring-a published_at = %s, want the publication time", list[1].PublishedAt)
+		}
 	}
 	check(s)
 

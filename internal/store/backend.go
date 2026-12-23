@@ -32,6 +32,7 @@ type Backend interface {
 	TriageVulnFinding(deviceID, identifier, action, actor, note string, at time.Time) (Finding, error)
 	Policy() (PolicyDoc, bool)
 	PolicyFor(group string) (PolicyDoc, bool)
+	PolicyAssignments() []PolicyAssignment
 	PolicyByRevision(revision int64) (PolicyDoc, bool)
 	PublishPolicy(p PolicyDoc, at time.Time) error
 	PublishGroupPolicy(p PolicyDoc, group string, at time.Time) error

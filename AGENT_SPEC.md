@@ -789,8 +789,9 @@ build: a build that cannot start at all is retried the same way and then left fa
 (`StartLimitBurst`) or stopped (the SCM's final `none` action) for the operator, because the retry
 starts the very bytes that do not run.
 
-The console at `/` renders release approval and rollouts read-only, from the same views the
-API returns: each channel's decision and each plan's waves with their targets, scheduled
+The console at `/` renders the current policy assignments (fleet-wide and per device group,
+with revision, schema version and publish time), release approval and rollouts read-only, from
+the same views the API returns: each channel's decision and each plan's waves with their targets, scheduled
 start, maintenance window closing time, state, progress and reported failures. Approving and
 planning stay on the API, so the page can read the rollout but cannot change it. Release
 approval and staged rollouts are
