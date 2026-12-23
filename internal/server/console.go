@@ -587,7 +587,7 @@ const consoleHTML = `<!doctype html>
     <tr>
       <td data-label="Device">
         <span class="mono">{{.UUID}}</span><br>
-        <span class="muted">{{.Platform}}/{{.Arch}}{{if .Channel}} &middot; {{.Channel}}{{end}} &middot; {{.Syncs}} syncs</span>
+        <span class="muted">{{.Platform}}/{{.Arch}}{{if .Channel}} &middot; {{.Channel}}{{end}}{{if .Group}} &middot; group <span class="mono">{{.Group}}</span>{{end}} &middot; {{.Syncs}} syncs</span>
         {{if .Identity}}
           {{if .Identity.Revoked}}<br><span class="badge warn">revoked</span>
           {{else if .Identity.PendingApproval}}<br><span class="badge warn">pending approval</span>

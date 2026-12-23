@@ -63,6 +63,9 @@ func TestGroupScopedAccountsSeeOnlyTheirDevices(t *testing.T) {
 	if !strings.Contains(string(page), "This account is scoped to its device groups") {
 		t.Errorf("the scoped console does not say the view is scoped")
 	}
+	if !strings.Contains(string(page), "group <span") {
+		t.Errorf("the console does not show the device group")
+	}
 	for _, hidden := range []string{`id="releases"`, `id="rollouts"`, `id="audit"`} {
 		if strings.Contains(string(page), hidden) {
 			t.Errorf("the scoped console still renders the fleet-wide section %s", hidden)

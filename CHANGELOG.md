@@ -130,7 +130,7 @@ exists for `0.1.0-alpha.1`.
   decisions, rollouts, feed refresh) and fleet-wide views (audit trail, releases, rollouts,
   intelligence health) are refused with `403 forbidden`; refusals are audited (`access.refused`
   for reads and the attempted action for changes). An account with no `groups` is unrestricted.
-- The device read model now exposes `group`.
+- The device read model now exposes `group`, and the console shows it in the device row.
 - Updated `SECURITY.md` (§3.4), `ARCHITECTURE.md`, `THREAT_MODEL.md` (TB1), `DEPLOYMENT.md`,
   `README.md` and `DEVELOPMENT.md`.
 
