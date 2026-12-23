@@ -324,6 +324,11 @@ cscanner-agent (one signed service, runs as SYSTEM / root)
 └── update      TUF client, staged install, health check, rollback
 ```
 
+**As implemented in this build:** the agent ships `core`, `comms`, `inventory`, `patch`,
+`policy`, `diag` and `update`; vulnerability assessment (`vuln`) runs in the management server
+from reported inventory and patch state (AGENT_SPEC.md §1), and `config` is not implemented yet
+(AGENT_SPEC.md §1, §8).
+
 **MANDATORY:** modules are compiled into one binary during the initial release. They are
 separately identifiable (namespaced packages, per-module configuration, per-module status
 and logs) so that a future signed-module mechanism can be introduced without redesign, but

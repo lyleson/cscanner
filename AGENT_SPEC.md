@@ -23,6 +23,12 @@ One signed, self-updating agent service per endpoint, supplying these functional
 | Diagnostics | `diag` | Included |
 | Update management | `update` | Included |
 
+**As implemented in this build:** `core`, `inventory`, `patch`, `policy`, `diag` and `update`
+are implemented and reported by `-diag` under `modules`; `vuln` assessment is performed by the
+management server from the reported inventory and patch state instead of on the endpoint; and
+`config` (configuration auditing) is not implemented yet — no collector, no policy field and no
+`modules` entry — so policy accepts only `inventory` and `patch` (§8).
+
 **MANDATORY:** modules are built into the single agent binary in the initial release. No
 independently downloadable executable plugin may be loaded. Module identifiers are stable
 so that per-module status, configuration, logs and audit can be reported today, and so a
@@ -496,7 +502,9 @@ surface and an agent certificate is never sufficient to call it.
 **MANDATORY.** The agent MUST:
 
 1. Continue inventory collection, permitted local assessments, patch assessment and
-   configuration auditing on the local schedule when the server is unreachable.
+   configuration auditing on the local schedule when the server is unreachable (in this build:
+   inventory and patch collection continue offline because they need no server content;
+   assessment is server-side, and configuration auditing is not implemented yet).
 2. Record findings, patch information and local logs to the durable local store.
 3. Queue results locally with the production timestamp and device identity preserved.
 4. Retry server communication automatically using exponential backoff with jitter, capped

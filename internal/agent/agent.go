@@ -10,8 +10,10 @@
 // fetch and signature verification against the key pinned at enrollment (§8),
 // job execution with results (§10), the TUF update client with staged install,
 // health check and rollback (§9), and the sync loop with its backoff.
-// Not implemented, and deliberately not faked: local assessment modules (§1) and
-// the rollout that schedules an approved release across waves.
+// Not implemented in the agent, and deliberately not faked: configuration
+// auditing (§1) and local vulnerability assessment, which the management server
+// performs from the reported inventory and patch state instead. The rollout
+// that schedules an approved release across waves is server-side.
 package agent
 
 import (

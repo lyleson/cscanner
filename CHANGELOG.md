@@ -111,6 +111,13 @@ exists for `0.1.0-alpha.1`.
   (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
   `DEVELOPMENT.md`.
 
+### Documentation: configuration auditing status (increment 54, after 0.3.0-alpha.1)
+
+- Corrected `AGENT_SPEC.md` (§1, §7) and `ARCHITECTURE.md` (§5) to state what this build
+  implements: the `config` module is not implemented yet, policy accepts only `inventory` and
+  `patch`, and vulnerability assessment runs on the management server. Corrected the stale
+  `internal/agent` package comment that called the rollout unimplemented.
+
 ### Group-targeted policy assignment (increment 53, after 0.3.0-alpha.1)
 
 - Added `-policy-group <group>=<file>` (repeatable; `policy_group` in the configuration file) to
