@@ -16,8 +16,12 @@ import (
 
 // handleRollouts lists every rollout, newest first, with its progress.
 func (s *Server) handleRollouts(w http.ResponseWriter, r *http.Request) {
-	if _, ok := operatorFrom(r.Context()); !ok {
+	acct, ok := operatorFrom(r.Context())
+	if !ok {
 		s.challengeOperator(w, r)
+		return
+	}
+	if !s.allowFleetRead(w, r, acct, "rollout list") {
 		return
 	}
 	writeJSON(w, http.StatusOK, v1.RolloutListResponse{
@@ -29,8 +33,12 @@ func (s *Server) handleRollouts(w http.ResponseWriter, r *http.Request) {
 // handleRollout shows one rollout with its waves' progress and the devices that
 // reported a failed update during them.
 func (s *Server) handleRollout(w http.ResponseWriter, r *http.Request) {
-	if _, ok := operatorFrom(r.Context()); !ok {
+	acct, ok := operatorFrom(r.Context())
+	if !ok {
 		s.challengeOperator(w, r)
+		return
+	}
+	if !s.allowFleetRead(w, r, acct, "rollout view") {
 		return
 	}
 	roll, ok := s.data.Rollout(strings.TrimSpace(r.PathValue("id")))
@@ -90,7 +98,7 @@ func (s *Server) handleCreateRollout(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, err.Error())
 		return
 	}
-	operator, ok := s.requireAdmin(w, r, audit.ActionRolloutStart, plan.Channel)
+	operator, ok := s.requireFleetAdmin(w, r, audit.ActionRolloutStart, plan.Channel)
 	if !ok {
 		return
 	}
@@ -158,7 +166,7 @@ func (s *Server) handleSetRolloutState(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, protocol.CodeUnknownRollout, "no rollout with that id")
 		return
 	}
-	operator, ok := s.requireAdmin(w, r, action, id)
+	operator, ok := s.requireFleetAdmin(w, r, action, id)
 	if !ok {
 		return
 	}

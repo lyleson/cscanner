@@ -48,11 +48,49 @@ const (
 )
 
 // Account is one operator identity. PasswordHash is the encoded hash produced by
-// HashPassword, never the password itself.
+// HashPassword, never the password itself. Groups, when non-empty, scopes the
+// account to the devices whose recorded group is one of these (SECURITY.md
+// §3.4); an account with no groups is unrestricted.
 type Account struct {
-	Username     string `json:"username"`
-	Role         Role   `json:"role"`
-	PasswordHash string `json:"password_hash"`
+	Username     string   `json:"username"`
+	Role         Role     `json:"role"`
+	PasswordHash string   `json:"password_hash"`
+	Groups       []string `json:"groups,omitempty"`
+}
+
+// Scoped reports whether the account is limited to particular device groups.
+func (a Account) Scoped() bool { return len(a.Groups) > 0 }
+
+// AllowsGroup reports whether a device in this group is within the account's
+// scope. An unrestricted account allows every device, grouped or not; a scoped
+// account allows only the groups it names, so an ungrouped device is outside it.
+func (a Account) AllowsGroup(group string) bool {
+	if !a.Scoped() {
+		return true
+	}
+	for _, g := range a.Groups {
+		if g == group {
+			return true
+		}
+	}
+	return false
+}
+
+// validGroup accepts the same group names a device group uses: a short
+// identifier with no spaces or path separators.
+func validGroup(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // ErrNoAccounts reports a file that parses but lists no accounts. The server
@@ -131,7 +169,24 @@ func (s *Set) Add(a Account) error {
 	if _, _, _, err := parseHash(hash); err != nil {
 		return fmt.Errorf("account %q: %w", name, err)
 	}
-	s.byName[name] = Account{Username: name, Role: a.Role, PasswordHash: hash}
+	var groups []string
+	if len(a.Groups) > 0 {
+		seen := make(map[string]bool, len(a.Groups))
+		groups = make([]string, 0, len(a.Groups))
+		for _, g := range a.Groups {
+			g = strings.TrimSpace(g)
+			if !validGroup(g) {
+				return fmt.Errorf("account %q: group %q is not a valid group name", name, g)
+			}
+			if seen[g] {
+				return fmt.Errorf("account %q: group %q is listed twice", name, g)
+			}
+			seen[g] = true
+			groups = append(groups, g)
+		}
+		sort.Strings(groups)
+	}
+	s.byName[name] = Account{Username: name, Role: a.Role, PasswordHash: hash, Groups: groups}
 	return nil
 }
 

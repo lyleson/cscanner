@@ -72,6 +72,9 @@ const (
 	ActionVulnIntelRefresh = "vuln_intel.refresh"
 	// ActionFindingTriage acknowledges, accepts or reopens a vulnerability finding.
 	ActionFindingTriage = "finding.triage"
+	// ActionAccessRefused is a group-scoped operator account refused a
+	// fleet-wide view or action outside its groups (SECURITY.md §3.4).
+	ActionAccessRefused = "access.refused"
 )
 
 // Outcomes. Allowed means the server authorised the action and carried it out;

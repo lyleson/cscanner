@@ -1319,6 +1319,7 @@ func (d *Device) pruneSeen(now time.Time) {
 // DeviceSummary is the read model used by the API and the console.
 type DeviceSummary struct {
 	UUID            string          `json:"uuid"`
+	Group           string          `json:"group,omitempty"`
 	Platform        string          `json:"platform"`
 	Arch            string          `json:"arch"`
 	AgentVersion    string          `json:"agent_version"`
@@ -1420,6 +1421,7 @@ func summarizeDevice(d *Device, jobs []*Job) DeviceSummary {
 	findings = append(findings, d.VulnFindings...)
 	sum := DeviceSummary{
 		UUID:            d.UUID,
+		Group:           d.Group,
 		Platform:        d.Platform,
 		Arch:            d.Arch,
 		AgentVersion:    d.AgentVersion,

@@ -396,11 +396,14 @@ type deviceView struct {
 	Verdict *patch.Verdict `json:"verdict,omitempty"`
 }
 
-func (s *Server) deviceViews() []deviceView {
+func (s *Server) deviceViews(acct accounts.Account) []deviceView {
 	now := time.Now().UTC()
 	devices := s.data.Devices()
 	out := make([]deviceView, 0, len(devices))
 	for _, d := range devices {
+		if !acct.AllowsGroup(d.Group) {
+			continue
+		}
 		out = append(out, deviceView{
 			DeviceSummary: d,
 			Verdict:       s.catalogue.Assess(d.Reported, now),

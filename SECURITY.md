@@ -132,8 +132,18 @@ These are permanent requirements from the project's architectural mandates.
   enrollment token may set `require_approval`: its device is enrolled but stays pending, and
   its sync and renewal are refused with `403 device_pending_approval` until an admin approves
   it (`POST /api/v1/admin/device-approve`, audited as `device.approve`); a viewer is refused
-  with `403 forbidden`, and revoking the identity rejects the pending device. What is
-  not implemented yet: authorization finer than the two roles. Behind an unconfigured reverse
+  with `403 forbidden`, and revoking the identity rejects the pending device. An account may
+  also carry an optional `groups` list, which scopes it to the devices whose recorded group is
+  one of those names: the device view and console show only those devices and their totals,
+  every device-scoped action (revoke, approve, assign job, cancel job, finding triage, setting
+  a group) requires the target device to be in scope, a group-scoped account may only place a
+  device in one of its own groups, and fleet-wide actions (release decisions, rollouts, feed
+  refresh) and fleet-wide views (audit trail, release decisions, rollouts, intelligence
+  health) are refused with `403 forbidden`. Scope refusals are recorded in the audit trail,
+  as `access.refused` for a fleet-wide read and under the attempted action for a device or
+  fleet-wide change; an account with no `groups` is unrestricted, as before. Authorization
+  finer than account-wide group scoping (for example per-device ACLs) is not implemented.
+  Behind an unconfigured reverse
   proxy every operator still appears to come from the proxy's address and shares one bucket;
   listing the proxy's address or range in `trusted_proxies` gives each forwarded client its
   own bucket (see `internal/server/proxy.go`).

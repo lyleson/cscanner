@@ -15,8 +15,12 @@ import (
 // server's configuration, so a viewer may see them; deciding is an
 // administrative action (handleDecideRelease).
 func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
-	if _, ok := operatorFrom(r.Context()); !ok {
+	acct, ok := operatorFrom(r.Context())
+	if !ok {
 		s.challengeOperator(w, r)
+		return
+	}
+	if !s.allowFleetRead(w, r, acct, "release decision list") {
 		return
 	}
 	writeJSON(w, http.StatusOK, v1.ReleaseListResponse{
@@ -68,7 +72,7 @@ func (s *Server) handleDecideRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := decision.Channel + "/" + decision.Version
-	operator, ok := s.requireAdmin(w, r, action, target)
+	operator, ok := s.requireFleetAdmin(w, r, action, target)
 	if !ok {
 		return
 	}

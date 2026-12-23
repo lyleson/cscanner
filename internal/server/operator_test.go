@@ -23,6 +23,11 @@ const (
 	testAdminPassword  = "alice-operator-password-01"
 	testViewerUser     = "vic"
 	testViewerPassword = "vic-operator-password-001"
+
+	testScopedAdminUser      = "sam"
+	testScopedAdminPassword  = "sam-operator-password-001"
+	testScopedViewerUser     = "val"
+	testScopedViewerPassword = "val-operator-password-001"
 )
 
 // sharedTestAccounts hashes the two test passwords once for the whole test
@@ -30,18 +35,21 @@ const (
 var sharedTestAccounts = sync.OnceValue(func() *accounts.Set {
 	set := accounts.New()
 	for _, a := range []struct {
-		name string
-		role accounts.Role
-		pass string
+		name   string
+		role   accounts.Role
+		pass   string
+		groups []string
 	}{
-		{testAdminUser, accounts.RoleAdmin, testAdminPassword},
-		{testViewerUser, accounts.RoleViewer, testViewerPassword},
+		{testAdminUser, accounts.RoleAdmin, testAdminPassword, nil},
+		{testViewerUser, accounts.RoleViewer, testViewerPassword, nil},
+		{testScopedAdminUser, accounts.RoleAdmin, testScopedAdminPassword, []string{"ring-a"}},
+		{testScopedViewerUser, accounts.RoleViewer, testScopedViewerPassword, []string{"ring-a"}},
 	} {
 		hash, err := accounts.HashPassword(a.pass)
 		if err != nil {
 			panic("hashing the test operator password: " + err.Error())
 		}
-		if err := set.Add(accounts.Account{Username: a.name, Role: a.role, PasswordHash: hash}); err != nil {
+		if err := set.Add(accounts.Account{Username: a.name, Role: a.role, PasswordHash: hash, Groups: a.groups}); err != nil {
 			panic("building the test operator accounts: " + err.Error())
 		}
 	}
@@ -66,6 +74,14 @@ func adminAuth() map[string]string {
 
 func viewerAuth() map[string]string {
 	return map[string]string{"Authorization": basicAuth(testViewerUser, testViewerPassword)}
+}
+
+func scopedAdminAuth() map[string]string {
+	return map[string]string{"Authorization": basicAuth(testScopedAdminUser, testScopedAdminPassword)}
+}
+
+func scopedViewerAuth() map[string]string {
+	return map[string]string{"Authorization": basicAuth(testScopedViewerUser, testScopedViewerPassword)}
 }
 
 // newOperatorServer is a local server with the console closed by accounts and no

@@ -195,6 +195,9 @@ func (s *Server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, "device_id is required")
 		return
 	}
+	if !s.deviceAdminScope(w, r, operator, audit.ActionDeviceApprove, deviceID, deviceID) {
+		return
+	}
 	if !s.auditOrRefuse(w, r, audit.Event{
 		Actor:   operator.Username,
 		Role:    string(operator.Role),
@@ -265,6 +268,20 @@ func (s *Server) handleSetDeviceGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	group := strings.TrimSpace(req.Group)
+	if !s.deviceAdminScope(w, r, operator, audit.ActionDeviceGroup, deviceID, deviceID) {
+		return
+	}
+	if operator.Scoped() && !operator.AllowsGroup(group) {
+		s.appendAudit(w, r, audit.Event{
+			Actor: operator.Username, Role: string(operator.Role),
+			Action: audit.ActionDeviceGroup, Target: deviceID,
+			Outcome: audit.OutcomeRefused,
+			Detail:  "the new group is outside the account's groups",
+		})
+		writeError(w, http.StatusForbidden, protocol.CodeForbidden,
+			"this account may only place devices in its own device groups")
+		return
+	}
 
 	detail := "group \"\""
 	if group != "" {
@@ -343,6 +360,9 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	deviceID := strings.TrimSpace(req.DeviceID)
 	if deviceID == "" {
 		writeError(w, http.StatusBadRequest, protocol.CodeSchemaInvalid, "device_id is required")
+		return
+	}
+	if !s.deviceAdminScope(w, r, operator, audit.ActionDeviceRevoke, deviceID, deviceID) {
 		return
 	}
 

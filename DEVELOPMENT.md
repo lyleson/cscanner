@@ -649,6 +649,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 42 | PostgreSQL vulnerability intelligence: with `-database-url` the document is the `vuln_intel` singleton row (store migration 3); reads reload the committed row and feed/config mutations reload, merge and write back under an advisory lock; the JSON store keeps `<data-dir>/vuln-intel.json` | done (PostgreSQL contract test runs in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
 | 43 | Certificate revocation list: `GET /api/v1/pki/crl` serves a DER X.509 CRL signed by the Agent CA with revoked certificate serials and times (valid seven days, public, no device ids); `enroll.Authority.CRL` refuses an invalid serial; `501 not_implemented` without enrollment; OCSP remains unimplemented | done |
 | 44 | Enrollment approval and review queue: an enrollment token with `require_approval` records a pending device whose sync and renewal are refused with `403 device_pending_approval` until an admin approves it through audited `POST /api/v1/admin/device-approve`; revoking the identity rejects it; device view shows approval state; CLI `device approve` | done (PostgreSQL contract test runs in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
+| 45 | Group-scoped operator accounts: an optional `groups` list on an operator account limits its device view and console (and their totals) to devices in those groups, limits every device action to those groups, allows moving devices only within its groups, and refuses fleet-wide actions and views with audited `403 forbidden`; accounts with no groups stay unrestricted; the device read model exposes `group` | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -931,6 +932,24 @@ trigger only when missing instead of dropping it on every start. Covered by
 `CSCANNER_TEST_DATABASE_URL`), `TestSnapshotReadErrorMarksHealthStale`, the reopen/read-failure
 checks in `TestPostgresVulnIntelPersistsFeedsAndAdvisories` and the trigger-oid check in
 `TestPostgresAuditTrailAppendsReadsAndIsAppendOnly`.
+
+Increment 45 added group-scoped operator accounts, closing the documented gap "authorization
+finer than the two roles" (`SECURITY.md` §3.4, `ARCHITECTURE.md` §4). An account in
+`users.json` may carry an optional `groups` list of device group names; names follow the same
+rule a device group uses and a duplicate is refused at load. An account with no groups is
+unrestricted, exactly as before. A scoped account's device view and console show only
+devices whose recorded group is in its list, with header totals over those devices; the
+console hides the Releases, Rollouts and Audit trail sections for it. Every device-scoped
+action (`device.revoke`, `device.approve`, `device.group`, `job.assign`, `job.cancel`,
+`finding.triage`) checks the target device's group first, and setting a group requires both
+the device and the new group to be in scope, so a scoped account cannot move a device out of
+its groups or ungroup it. Fleet-wide actions (release approval/rejection, rollout planning,
+halt/resume/cancel, intelligence refresh) and fleet-wide views (`GET /api/v1/admin/audit`,
+`/releases`, `/rollouts`, `/rollouts/{id}`, `/vuln-intel`) are refused with `403 forbidden`;
+refusals are recorded in the audit trail, as `access.refused` for a read and under the
+attempted action for a change. The device read model now includes `group`. Covered by
+`TestAccountGroupsScopeTheAccount`, `TestGroupScopedAccountsSeeOnlyTheirDevices`,
+`TestGroupScopedAdminIsLimitedToItsGroups` and `TestGroupScopedAdminRevokesOnlyItsDevices`.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

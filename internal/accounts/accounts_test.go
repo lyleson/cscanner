@@ -177,6 +177,44 @@ func TestAddRefusesDuplicatesAndUnknownRoles(t *testing.T) {
 	}
 }
 
+func TestAccountGroupsScopeTheAccount(t *testing.T) {
+	hash := mustHash(t)
+	set := New()
+	if err := set.Add(Account{
+		Username: "sam", Role: RoleAdmin, PasswordHash: hash,
+		Groups: []string{" ring-b ", "ring-a"},
+	}); err != nil {
+		t.Fatalf("Add with groups: %v", err)
+	}
+	got, ok := set.Lookup("sam")
+	if !ok || !got.Scoped() {
+		t.Fatalf("Lookup(sam) = %+v, %v; want a scoped account", got, ok)
+	}
+	if len(got.Groups) != 2 || got.Groups[0] != "ring-a" || got.Groups[1] != "ring-b" {
+		t.Errorf("groups = %v, want sorted ring-a, ring-b", got.Groups)
+	}
+	for group, want := range map[string]bool{"ring-a": true, "ring-b": true, "ring-c": false, "": false} {
+		if got.AllowsGroup(group) != want {
+			t.Errorf("AllowsGroup(%q) = %v, want %v", group, got.AllowsGroup(group), want)
+		}
+	}
+
+	unrestricted := Account{Username: "alice", Role: RoleAdmin}
+	if unrestricted.Scoped() || !unrestricted.AllowsGroup("") || !unrestricted.AllowsGroup("any") {
+		t.Errorf("an account with no groups must be unrestricted: %+v", unrestricted)
+	}
+
+	if err := set.Add(Account{Username: "bad", Role: RoleAdmin, PasswordHash: hash, Groups: []string{"not a group"}}); err == nil {
+		t.Error("Add accepted an invalid group name")
+	}
+	if err := set.Add(Account{Username: "dup", Role: RoleAdmin, PasswordHash: hash, Groups: []string{"ring-a", "ring-a"}}); err == nil {
+		t.Error("Add accepted a duplicate group")
+	}
+	if err := set.Add(Account{Username: "empty", Role: RoleAdmin, PasswordHash: hash, Groups: []string{""}}); err == nil {
+		t.Error("Add accepted an empty group name")
+	}
+}
+
 const testHashPassword = "the-test-operator-password"
 
 func mustHash(t *testing.T) string {

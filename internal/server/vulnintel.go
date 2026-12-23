@@ -158,8 +158,12 @@ type vulnIntelView struct {
 // handleVulnIntel serves feed health, freshness and dataset counts. It is a
 // read, so a viewer may use it.
 func (s *Server) handleVulnIntel(w http.ResponseWriter, r *http.Request) {
-	if _, ok := operatorFrom(r.Context()); !ok {
+	acct, ok := operatorFrom(r.Context())
+	if !ok {
 		s.challengeOperator(w, r)
+		return
+	}
+	if !s.allowFleetRead(w, r, acct, "vulnerability intelligence health") {
 		return
 	}
 	writeJSON(w, http.StatusOK, vulnIntelView{
@@ -172,7 +176,7 @@ func (s *Server) handleVulnIntel(w http.ResponseWriter, r *http.Request) {
 // handleVulnIntelRefresh forces a feed refresh and reassessment now. It is an
 // administrative action and is audited.
 func (s *Server) handleVulnIntelRefresh(w http.ResponseWriter, r *http.Request) {
-	operator, ok := s.requireAdmin(w, r, audit.ActionVulnIntelRefresh, "all feeds")
+	operator, ok := s.requireFleetAdmin(w, r, audit.ActionVulnIntelRefresh, "all feeds")
 	if !ok {
 		return
 	}
@@ -258,6 +262,9 @@ func (s *Server) handleTriageFinding(w http.ResponseWriter, r *http.Request) {
 	target := deviceID + "/" + identifier
 	operator, ok := s.requireAdmin(w, r, audit.ActionFindingTriage, target)
 	if !ok {
+		return
+	}
+	if !s.deviceAdminScope(w, r, operator, audit.ActionFindingTriage, target, deviceID) {
 		return
 	}
 	detail := action

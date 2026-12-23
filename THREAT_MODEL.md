@@ -95,7 +95,10 @@ referenced from [`ARCHITECTURE.md`](ARCHITECTURE.md), [`AGENT_SPEC.md`](AGENT_SP
 **Status.** The console and `GET /api/v1/devices` require a per-user operator account, and
 revoking a device or assigning work additionally requires the `admin` role: a browser is
 challenged for Basic credentials, a script passes `-u`, and the password is verified against a
-PBKDF2 hash in constant time (row 3, at the granularity of two roles). Refused credentials and
+PBKDF2 hash in constant time (row 3, at the granularity of two roles). An account may also
+carry a `groups` list, which bounds both what it can see (device view and console filtered to
+those groups) and what it can change (device actions only inside those groups; fleet-wide
+actions and views refused with `403 forbidden`), and every scope refusal is audited. Refused credentials and
 every administrative decision are appended to an append-only audit trail naming the account
 (row 6); a successful read is not recorded, because a record per page view would say nothing
 that an action record does not. The trail is readable through `GET /api/v1/admin/audit` and the

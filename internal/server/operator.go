@@ -45,6 +45,13 @@ func operatorFrom(ctx context.Context) (accounts.Account, bool) {
 	return a, ok
 }
 
+// operatorOrLocal returns the authenticated account, or an unrestricted one in
+// the documented local mode where the server has no operator accounts.
+func operatorOrLocal(r *http.Request) accounts.Account {
+	a, _ := operatorFrom(r.Context())
+	return a
+}
+
 // operatorRoute closes a handler behind operator authentication when the server
 // has accounts. Without them the server is in its documented local mode.
 func (s *Server) operatorRoute(h http.HandlerFunc) http.Handler {
@@ -206,6 +213,90 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request, action, ta
 	writeError(w, http.StatusForbidden, protocol.CodeForbidden,
 		"this account's role does not allow that action")
 	return accounts.Account{}, false
+}
+
+// requireFleetAdmin is requireAdmin plus the rule that a group-scoped account
+// cannot take a fleet-wide action: its scope bounds what it may change, and a
+// release decision, rollout or feed refresh reaches every group.
+func (s *Server) requireFleetAdmin(w http.ResponseWriter, r *http.Request, action, target string) (accounts.Account, bool) {
+	acct, ok := s.requireAdmin(w, r, action, target)
+	if !ok {
+		return acct, false
+	}
+	if acct.Scoped() {
+		s.appendAudit(w, r, audit.Event{
+			Actor:   acct.Username,
+			Role:    string(acct.Role),
+			Action:  action,
+			Target:  target,
+			Outcome: audit.OutcomeRefused,
+			Detail:  "the account is scoped to device groups and cannot take a fleet-wide action",
+		})
+		writeError(w, http.StatusForbidden, protocol.CodeForbidden,
+			"this account is scoped to device groups and cannot take a fleet-wide action")
+		return accounts.Account{}, false
+	}
+	return acct, true
+}
+
+// allowFleetRead refuses a group-scoped account a fleet-wide view that can name
+// devices outside its groups. The refusal is recorded, like every other
+// authorization decision. It reports true when the request may proceed.
+func (s *Server) allowFleetRead(w http.ResponseWriter, r *http.Request, acct accounts.Account, what string) bool {
+	if !acct.Scoped() {
+		return true
+	}
+	s.appendAudit(w, r, audit.Event{
+		Actor:   acct.Username,
+		Role:    string(acct.Role),
+		Action:  audit.ActionAccessRefused,
+		Target:  r.URL.Path,
+		Outcome: audit.OutcomeRefused,
+		Detail:  "the " + what + " is fleet-wide and the account is scoped to device groups",
+	})
+	writeError(w, http.StatusForbidden, protocol.CodeForbidden,
+		"this account is scoped to device groups and cannot read that fleet-wide view")
+	return false
+}
+
+// deviceAdminScope reports whether a scoped account may act on a device. An
+// unrestricted account always may (the handler still answers an unknown id with
+// 404). For a scoped account the device must exist and be in one of the
+// account's groups; otherwise the action is refused with 403 and recorded.
+func (s *Server) deviceAdminScope(w http.ResponseWriter, r *http.Request, acct accounts.Account, action, target, deviceID string) bool {
+	if !acct.Scoped() {
+		return true
+	}
+	for _, d := range s.data.Devices() {
+		if d.UUID == deviceID && acct.AllowsGroup(d.Group) {
+			return true
+		}
+	}
+	s.appendAudit(w, r, audit.Event{
+		Actor:   acct.Username,
+		Role:    string(acct.Role),
+		Action:  action,
+		Target:  target,
+		Outcome: audit.OutcomeRefused,
+		Detail:  "the device is outside the account's groups",
+	})
+	writeError(w, http.StatusForbidden, protocol.CodeForbidden,
+		"this device is outside this account's device groups")
+	return false
+}
+
+// jobDevice returns the device a job is assigned to, found through the device
+// read model so a scoped account's job cancellation can be checked against the
+// same group rule as the other device actions.
+func (s *Server) jobDevice(jobID string) (string, bool) {
+	for _, d := range s.data.Devices() {
+		for _, j := range d.Jobs {
+			if j.ID == jobID {
+				return d.UUID, true
+			}
+		}
+	}
+	return "", false
 }
 
 // appendAudit records an event whose outcome is already decided (a refusal, or a

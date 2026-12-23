@@ -146,7 +146,8 @@ Implemented today:
   incomplete catalogue verdicts count as incomplete assessments.
   `/healthz` stays open; the device view and the console require an operator account from
   `-users-file`, presented as HTTP Basic credentials (a browser prompts, a script passes
-  `-u`). Accounts carry an `admin` or `viewer` role; a refused sign-in and every
+  `-u`). Accounts carry an `admin` or `viewer` role and may set `groups` to see and act only on
+  those device groups; a refused sign-in and every
   administrative action are appended to `audit/audit.jsonl` in the data directory, and
   password hashing is bounded so a flood of requests cannot occupy every core. Repeated
   failures lock the account and the peer address out for a cooldown that starts at thirty
@@ -326,9 +327,11 @@ The server refuses to bind a non-loopback address unless both `-enroll-token-fil
 `-users-file` are configured, because otherwise either agent sync or the console would
 be open; `-allow-unauthenticated-nonloopback` accepts that exposure explicitly. With them the
 console and `GET /api/v1/devices` require an operator account and agent sync requires mutual
-TLS and a signed envelope. Accounts are per-operator and carry a role, so see
-[`SECURITY.md`](SECURITY.md) §3 for what is still missing before exposing it: password hashing
-is bounded and repeated failures are locked out, but authorization is still just the two roles.
+TLS and a signed envelope. Accounts are per-operator, carry an `admin` or `viewer` role and may
+carry an optional `groups` list that scopes the account to its device groups (device view and
+console filtered, device actions limited, fleet-wide views and decisions refused). See
+[`SECURITY.md`](SECURITY.md) §3 for the full authorization rules and what is still missing
+before exposing the server.
 Behind a reverse proxy, pass its address or CIDR range in `-trusted-proxies` (or
 `trusted_proxies` in the file) so the per-source lockout and the audit remote address use the
 forwarded client; a peer not in that list never has `X-Forwarded-For` read.

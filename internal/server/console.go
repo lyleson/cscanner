@@ -93,6 +93,30 @@ type consoleView struct {
 	IntelHealth    vulnintel.HealthView
 	VulnRows       []vulnFindingRow
 	VulnIncomplete int
+	// Scoped reports that the account is limited to particular device groups,
+	// so the page shows only its devices and hides the fleet-wide sections.
+	Scoped bool
+}
+
+// totalsFor computes the console header counts over the devices the operator
+// may see. An unrestricted account uses the store's fleet-wide totals; a
+// group-scoped account's totals cover only its own devices.
+func totalsFor(devices []deviceView) store.Totals {
+	var t store.Totals
+	for _, d := range devices {
+		t.Devices++
+		t.OpenFindings += d.OpenFindings
+		if p := d.Patch; p != nil {
+			t.MissingPatches += p.Missing
+			if !p.Complete {
+				t.IncompletePatches++
+			}
+			if p.PendingReboot {
+				t.PendingReboot++
+			}
+		}
+	}
+	return t
 }
 
 // vulnFindingRow is one detected CVE with its endpoint and triage label.
@@ -147,19 +171,27 @@ func filterFleet(devices []deviceView, filter string) []deviceView {
 
 // handleConsole renders the read-only fleet, release and rollout view.
 func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
+	acct := operatorOrLocal(r)
 	now := time.Now().UTC()
-	devices := s.deviceViews()
+	devices := s.deviceViews(acct)
+	totals := s.data.Totals()
+	if acct.Scoped() {
+		totals = totalsFor(devices)
+	}
 	view := consoleView{
 		Version:     buildinfo.Version,
 		Now:         now,
 		Enrollment:  s.enroll != nil,
-		Totals:      s.data.Totals(),
-		Releases:    s.releaseViews(),
-		Rollouts:    s.rolloutViews(now),
+		Totals:      totals,
 		Devices:     devices,
 		AuditOn:     s.audit != nil,
 		Retention:   audit.RetentionPolicy,
 		IntelHealth: s.vulnIntelHealth(now),
+		Scoped:      acct.Scoped(),
+	}
+	if !acct.Scoped() {
+		view.Releases = s.releaseViews()
+		view.Rollouts = s.rolloutViews(now)
 	}
 	// Count coverage across the whole fleet before narrowing the device table.
 	for _, d := range devices {
@@ -186,11 +218,13 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	})
 	view.FleetFilter = r.URL.Query().Get("fleet")
 	view.Devices = filterFleet(view.Devices, view.FleetFilter)
-	auditPart := s.consoleAudit()
-	view.Audit = auditPart.Events
-	view.AuditOldest = auditPart.Oldest
-	view.AuditDamaged = auditPart.Damaged
-	view.AuditTruncated = auditPart.Truncated
+	if !acct.Scoped() {
+		auditPart := s.consoleAudit()
+		view.Audit = auditPart.Events
+		view.AuditOldest = auditPart.Oldest
+		view.AuditDamaged = auditPart.Damaged
+		view.AuditTruncated = auditPart.Truncated
+	}
 
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -257,12 +291,19 @@ func (s *Server) rolloutViews(now time.Time) []v1.RolloutView {
 	return out
 }
 
-// handleDevices serves the same read model as JSON for scripts and tests.
+// handleDevices serves the same read model as JSON for scripts and tests. A
+// group-scoped account sees only its own devices and totals over them.
 func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
+	acct := operatorOrLocal(r)
+	devices := s.deviceViews(acct)
+	totals := s.data.Totals()
+	if acct.Scoped() {
+		totals = totalsFor(devices)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"protocol": protocol.Current,
-		"totals":   s.data.Totals(),
-		"devices":  s.deviceViews(),
+		"totals":   totals,
+		"devices":  devices,
 	})
 }
 
@@ -365,7 +406,7 @@ const consoleHTML = `<!doctype html>
 </header>
 <nav aria-label="Console sections">
   <a href="#vulnerabilities">Vulnerabilities</a><a href="#devices">Devices</a>
-  <a href="#releases">Releases</a><a href="#rollouts">Rollouts</a><a href="#audit">Audit trail</a>
+  {{if not .Scoped}}<a href="#releases">Releases</a><a href="#rollouts">Rollouts</a><a href="#audit">Audit trail</a>{{end}}
 </nav>
 
 <div class="cards">
@@ -431,6 +472,7 @@ const consoleHTML = `<!doctype html>
 {{end}}
 </section>
 
+{{if not .Scoped}}
 <section id="releases">
 <h2>Releases</h2>
 {{if .Releases}}
@@ -518,6 +560,7 @@ const consoleHTML = `<!doctype html>
 
 </section>
 
+{{end}}
 <section id="devices">
 <h2>Devices</h2>
 <nav aria-label="Filter devices">
@@ -529,7 +572,7 @@ const consoleHTML = `<!doctype html>
   <a href="/?fleet=windows#devices"{{if eq .FleetFilter "windows"}} aria-current="page"{{end}}>Windows</a>
   <a href="/?fleet=linux#devices"{{if eq .FleetFilter "linux"}} aria-current="page"{{end}}>Linux</a>
 </nav>
-<p>Showing {{len .Devices}} of {{.Totals.Devices}} devices. Overview totals cover the entire fleet.</p>
+{{if .Scoped}}<p>This account is scoped to its device groups. Showing {{len .Devices}} of {{.Totals.Devices}} devices.</p>{{else}}<p>Showing {{len .Devices}} of {{.Totals.Devices}} devices. Overview totals cover the entire fleet.</p>{{end}}
 {{if .Devices}}
 <div class="scroll">
 <table class="stack">
@@ -607,6 +650,7 @@ const consoleHTML = `<!doctype html>
 
 </section>
 
+{{if not .Scoped}}
 <section id="audit">
 <h2>Audit trail</h2>
 {{if not .AuditOn}}
@@ -644,6 +688,7 @@ const consoleHTML = `<!doctype html>
 {{end}}
 
 </section>
+{{end}}
 
 <footer>
   Inventory snapshots and patch state are reported by the agents and stored as sent.

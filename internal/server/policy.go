@@ -103,6 +103,9 @@ func (s *Server) handleAssignJob(w http.ResponseWriter, r *http.Request) {
 			"the window must satisfy not_before <= not_after <= deadline")
 		return
 	}
+	if !s.deviceAdminScope(w, r, operator, audit.ActionJobAssign, deviceID, deviceID) {
+		return
+	}
 
 	id, err := enroll.DeviceID()
 	if err != nil {
@@ -178,6 +181,10 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	}
 	operator, ok := s.requireAdmin(w, r, audit.ActionJobCancel, id)
 	if !ok {
+		return
+	}
+	deviceID, _ := s.jobDevice(id)
+	if !s.deviceAdminScope(w, r, operator, audit.ActionJobCancel, id, deviceID) {
 		return
 	}
 	detail := "cancel job"

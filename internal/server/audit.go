@@ -35,8 +35,12 @@ var auditQueryNames = []string{"action", "actor", "limit", "outcome", "since"}
 // viewer may read it: the trail is what accountability means, and hiding it from
 // the role that may only read would leave that role unable to check anything.
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
-	if _, ok := operatorFrom(r.Context()); !ok {
+	acct, ok := operatorFrom(r.Context())
+	if !ok {
 		s.challengeOperator(w, r)
+		return
+	}
+	if !s.allowFleetRead(w, r, acct, "audit trail") {
 		return
 	}
 	query, err := auditQuery(r)

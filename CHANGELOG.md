@@ -111,6 +111,18 @@ exists for `0.1.0-alpha.1`.
   (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
   `DEVELOPMENT.md`.
 
+### Group-scoped operator accounts (increment 45, after 0.3.0-alpha.1)
+
+- An operator account may carry an optional `groups` list. A scoped account sees only devices
+  in those groups (device view and console, with totals over those devices), may act on those
+  devices only, and may place them only in its own groups. Fleet-wide actions (release
+  decisions, rollouts, feed refresh) and fleet-wide views (audit trail, releases, rollouts,
+  intelligence health) are refused with `403 forbidden`; refusals are audited (`access.refused`
+  for reads and the attempted action for changes). An account with no `groups` is unrestricted.
+- The device read model now exposes `group`.
+- Updated `SECURITY.md` (§3.4), `ARCHITECTURE.md`, `THREAT_MODEL.md` (TB1), `DEPLOYMENT.md`,
+  `README.md` and `DEVELOPMENT.md`.
+
 ### PostgreSQL reads and audit trigger hardening (after 0.3.0-alpha.1)
 
 - A failed PostgreSQL reload in the vulnerability intelligence store no longer silently serves
