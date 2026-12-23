@@ -66,7 +66,15 @@ state before that lands.
 - `--insecure-dev-tls` exists only in development builds and must be compiled out or refused
   in release builds.
 - Development mode never signs releases; it uses a throwaway local TUF repository generated
-  by `tools/tuf-dev/` with clearly non-production keys committed as **test fixtures only**.
+  by `tools/tuf-dev/` with fresh non-production keys that exist only in the output
+  directory, never in the repository or a release (see §10 increment 52):
+
+  ```bash
+  go run ./tools/tuf-dev -out ./tuf-dev -package ./dist/cscanner-agent \
+    -version 0.4.0-dev -os linux -arch amd64
+  # serve ./tuf-dev over HTTPS or loopback HTTP; then start the agent with
+  # -update-url <url> -tuf-root ./tuf-dev/root.json
+  ```
 - Never point a development agent at a production update origin.
 
 ## 4. Build and test
@@ -655,6 +663,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 48 | Per-device account scope: an optional `devices` list on an operator account limits its device view, console and device actions to those device ids, and combines with `groups` as an intersection; fleet-wide actions and views stay refused for any scoped account; invalid or duplicate device ids are refused at load | done |
 | 49 | TUF root key rotation: a newer root must satisfy both the trusted root role's threshold and the new root role's own threshold (dual-signed rotation per `UPGRADE.md` §5); a root signed by only one side is refused with `verify` and leaves the trusted root unchanged; later rotations chain on the new root role | done |
 | 50 | Agent clock-skew detection: each sync and heartbeat `server_time` is compared with the local clock; an offset at the five-minute envelope window is reported once per episode as a warning log entry queued for the server, a `clock_skew` event in the protected local log, and a diagnostics issue from `last-sync.json`; a local clock that moves backwards is reported the same way while the queue counter keeps production order | done |
+| 52 | Development TUF repository tool: `tools/tuf-dev` generates a throwaway local repository (`root`, `timestamp`, `snapshot`, `targets` and `targets/agent/<os>-<arch>`) with fresh non-production keys for a named package, version, platform, protocol, product and optional channel; verified by the real update client in tests | done |
 | 51 | Queue removal counters: cumulative counts of logs evicted under soft pressure, inventory snapshots shed over the hard limit and non-protected items removed by retention are kept in `queue.json` across restarts and reported by `-diag`; the agent has no inbound network port, so its health surface is the admin-only local IPC endpoint (documented in `AGENT_SPEC.md` §7.2, §10) | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
@@ -1036,6 +1045,19 @@ the second half of that sentence: the agent listens on no network port (SECURITY
 so its health surface is the admin-only local IPC `ping` and `diagnostics` operations, and
 the server sees liveness through syncs and heartbeats. Covered by
 `TestQueueKeepsCumulativeRemovalCounts`.
+
+Increment 52 added `tools/tuf-dev`, the development TUF repository generator that
+`DEVELOPMENT.md` §3 named but did not exist. It takes an agent binary, a version, the
+target platform (`windows`/`linux`, `amd64`/`arm64`), protocol, product and optional
+channel, creates fresh Ed25519 keys (never committed), and writes `root.json`,
+`timestamp.json`, `snapshot.json`, `targets.json` and `targets/agent/<os>-<arch>` with
+the same canonical-JSON signatures and target `custom` constraints the real update
+client verifies. It refuses an existing repository unless `-force` is given, prints a
+non-production warning on every run, and is not release tooling. Covered by
+`TestGeneratedRepositoryPassesTheUpdateClient`, which serves the generated directory and
+runs `update.Client.Check` against it (staging the target and its hash for the matching
+platform, staging nothing for another platform), and by
+`TestGenerateRefusesBadInputAndOverwrite`.
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

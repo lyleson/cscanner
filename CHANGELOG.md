@@ -111,6 +111,16 @@ exists for `0.1.0-alpha.1`.
   (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
   `DEVELOPMENT.md`.
 
+### Development TUF repository tool (increment 52, after 0.3.0-alpha.1)
+
+- Added `tools/tuf-dev`, which generates a throwaway local TUF repository (`root`,
+  `timestamp`, `snapshot`, `targets`, `targets/agent/<os>-<arch>`) for a given agent package,
+  version, platform, protocol, product and optional channel. Keys are generated fresh per run
+  and never committed; the tool prints a non-production warning and refuses an existing
+  repository without `-force`. It is development tooling only and was named by
+  `DEVELOPMENT.md` §3 but had no implementation.
+- Updated `DEVELOPMENT.md` (§3, §10 increment 52).
+
 ### Queue removal counters (increment 51, after 0.3.0-alpha.1)
 
 - The agent queue now keeps cumulative removal counts across restarts in `queue.json`:
