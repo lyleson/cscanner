@@ -111,6 +111,17 @@ exists for `0.1.0-alpha.1`.
   (§3.4), `COMPATIBILITY.md`, `ARCHITECTURE.md`, `DEPLOYMENT.md`, `README.md` and
   `DEVELOPMENT.md`.
 
+### Update channel endpoint (increment 46, after 0.3.0-alpha.1)
+
+- Added `GET /api/v1/update/channel`, the read-only agent-facing form of the approved
+  release pointer the sync response carries. With enrollment it requires the enrolled client
+  certificate, refuses unenrolled, revoked or pending identities with the sync codes, and
+  reads the device's recorded channel; the local development mode reads `?channel=`. The
+  answer omits `update` when nothing is approved, `not_before` has not arrived, or a rollout
+  withholds it from the device, and it grants nothing: the agent still verifies TUF and
+  requires exactly that release at that hash.
+- Updated `AGENT_SPEC.md` (§6), `COMPATIBILITY.md` and `DEVELOPMENT.md`.
+
 ### Group-scoped operator accounts (increment 45, after 0.3.0-alpha.1)
 
 - An operator account may carry an optional `groups` list. A scoped account sees only devices

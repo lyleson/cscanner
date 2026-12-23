@@ -650,6 +650,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 43 | Certificate revocation list: `GET /api/v1/pki/crl` serves a DER X.509 CRL signed by the Agent CA with revoked certificate serials and times (valid seven days, public, no device ids); `enroll.Authority.CRL` refuses an invalid serial; `501 not_implemented` without enrollment; OCSP remains unimplemented | done |
 | 44 | Enrollment approval and review queue: an enrollment token with `require_approval` records a pending device whose sync and renewal are refused with `403 device_pending_approval` until an admin approves it through audited `POST /api/v1/admin/device-approve`; revoking the identity rejects it; device view shows approval state; CLI `device approve` | done (PostgreSQL contract test runs in the CI `PostgreSQL store` job; local host has no PostgreSQL) |
 | 45 | Group-scoped operator accounts: an optional `groups` list on an operator account limits its device view and console (and their totals) to devices in those groups, limits every device action to those groups, allows moving devices only within its groups, and refuses fleet-wide actions and views with audited `403 forbidden`; accounts with no groups stay unrestricted; the device read model exposes `group` | done |
+| 46 | Update channel endpoint: `GET /api/v1/update/channel` returns the approved release pointer for the calling device's recorded channel to an enrolled agent over mutual TLS (refusing revoked or pending identities) and omits it when nothing is approved, not yet effective, or withheld by a rollout; local mode reads `?channel=` | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -950,6 +951,20 @@ refusals are recorded in the audit trail, as `access.refused` for a read and und
 attempted action for a change. The device read model now includes `group`. Covered by
 `TestAccountGroupsScopeTheAccount`, `TestGroupScopedAccountsSeeOnlyTheirDevices`,
 `TestGroupScopedAdminIsLimitedToItsGroups` and `TestGroupScopedAdminRevokesOnlyItsDevices`.
+
+Increment 46 implemented the agent-facing `GET /api/v1/update/channel` that
+`AGENT_SPEC.md` §6 listed as not implemented, as a read of the same pointer the sync
+response carries. The certificate and identity checks of `authenticate` were split into
+`authenticateDevice` (client certificate, device id, enrolled, not revoked, not pending
+approval), which the read endpoint shares; a mutating route additionally requires the
+signed envelope it already required. With enrollment the channel is the device's recorded
+one and a `?channel=` query is ignored; without enrollment the documented local mode reads
+`?channel=` (default `stable`). The `update` directive has the sync shape and is omitted
+when the channel has no approved release, its `not_before` has not arrived, or a rollout
+withholds the release from the device; no device state is changed. Covered by
+`TestUpdateChannelServesTheApprovedPointer` and
+`TestUpdateChannelRequiresTheEnrolledIdentity` (no certificate, enrolled device, revoked
+device, query channel ignored).
 
 ### Vulnerability intelligence milestone acceptance criteria (increment 28)
 

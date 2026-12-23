@@ -228,10 +228,23 @@ All paths are versioned. Breaking changes require `/api/v2`.
 | `POST` | `/api/v1/heartbeat` | Liveness, health, queue depth (lightweight) |
 | `GET` | `/api/v1/policy/{revision}` | Fetch a policy document and its signature |
 | `POST` | `/api/v1/jobs/{id}/result` | Report job outcome |
-| `GET` | `/api/v1/update/channel` | Approved release pointer for the agent's channel. Not implemented: the pointer is delivered in the sync response (§6.2, §9) |
+| `GET` | `/api/v1/update/channel` | Approved release pointer for the agent's channel (§6.2, §9) |
 | `POST` | `/api/v1/diag/bundle` | Optional upload of a support bundle (operator-initiated) |
 
-**As implemented in this build:** `POST /api/v1/diag/bundle` accepts a JSON body
+**As implemented in this build:** `GET /api/v1/update/channel` returns
+`{"protocol":1,"server_time":"…","channel":"stable","update":{…}}` with the same
+`update` directive the sync response carries (`channel`, `release`, `sha256`, `not_before`),
+and omits `update` when the channel has no approved release, its `not_before` has not
+arrived, or a rollout withholds it from the device. With enrollment the caller presents its
+enrolled client certificate (mutual TLS, no request body so no signed envelope) and is
+refused with the sync codes when the identity is not enrolled, revoked or pending approval;
+the channel is the device's recorded one, never a query parameter. Without enrollment the
+local development mode reads `?channel=` (default `stable`). The answer is a read of the
+pointer and grants nothing: the agent still requires exactly this release at this hash in
+verified TUF metadata. An older server answers 404, and the pointer still arrives in the
+sync response, so an agent that never calls this endpoint is unaffected.
+
+`POST /api/v1/diag/bundle` accepts a JSON body
 `{"protocol":1,"agent":{...},"bundle_base64":"..."}` where `agent.uuid` is the enrolled
 device id and `bundle_base64` is a redacted support bundle ZIP whose first member is
 `manifest.json`. With enrollment enabled it uses the same mutual TLS and signed envelope as

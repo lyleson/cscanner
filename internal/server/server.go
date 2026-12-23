@@ -275,6 +275,7 @@ func New(cfg Config) (*Server, error) {
 	mux.Handle("GET /api/v1/devices", s.operatorRoute(s.handleDevices))
 	mux.HandleFunc("GET "+v1.PathCRL, s.handleCRL)
 	mux.HandleFunc("POST "+v1.PathEnroll, s.handleEnroll)
+	mux.HandleFunc("GET "+v1.PathUpdateChannel, s.handleUpdateChannel)
 	mux.HandleFunc("POST "+v1.PathIdentityRenew, s.handleIdentityRenew)
 	mux.Handle("POST "+v1.PathRevoke, s.operatorRoute(s.handleRevoke))
 	mux.Handle("POST "+v1.PathDeviceApprove, s.operatorRoute(s.handleApproveDevice))

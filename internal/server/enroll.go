@@ -28,31 +28,49 @@ func (s *Server) authenticate(r *http.Request, claimed string, body []byte) (cod
 	if s.enroll == nil {
 		return "", ""
 	}
-	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 {
-		return protocol.CodeClientCertificateRequired,
-			"mutual TLS is required: present the certificate issued at enrollment"
-	}
-	deviceID := r.TLS.PeerCertificates[0].Subject.CommonName
-	if deviceID == "" {
-		return protocol.CodeClientCertificateRequired, "the client certificate does not identify a device"
+	deviceID, code, message := s.authenticateDevice(r)
+	if code != "" {
+		return code, message
 	}
 	if claimed != deviceID || r.Header.Get(v1.HeaderDevice) != deviceID {
 		return protocol.CodeDeviceMismatch,
 			"the batch and its envelope must be attributed to the device the certificate identifies"
 	}
 	identity, ok := s.data.Identity(deviceID)
-	switch {
-	case !ok:
+	if !ok {
 		return protocol.CodeDeviceNotEnrolled,
 			"this agent has not enrolled on this server; enroll it with a one-time token before syncing"
-	case identity.Revoked():
-		return protocol.CodeDeviceRevoked,
-			"this device's identity was revoked by an operator; re-enrollment needs a new token and operator action"
-	case identity.PendingApproval:
-		return protocol.CodeDevicePendingApproval,
-			"this device's enrollment is waiting for operator approval before it may sync"
 	}
 	return s.verifyEnvelope(r, identity, body)
+}
+
+// authenticateDevice checks the transport identity: the client certificate the
+// TLS stack verified, the device it names, and the stored identity's state
+// (enrolled, not revoked, not pending approval). It is shared by every enrolled
+// agent route; the mutating ones then require a signed envelope in addition,
+// while a read-only endpoint such as the update channel has no body to sign.
+func (s *Server) authenticateDevice(r *http.Request) (deviceID, code, message string) {
+	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 {
+		return "", protocol.CodeClientCertificateRequired,
+			"mutual TLS is required: present the certificate issued at enrollment"
+	}
+	deviceID = r.TLS.PeerCertificates[0].Subject.CommonName
+	if deviceID == "" {
+		return "", protocol.CodeClientCertificateRequired, "the client certificate does not identify a device"
+	}
+	identity, ok := s.data.Identity(deviceID)
+	switch {
+	case !ok:
+		return deviceID, protocol.CodeDeviceNotEnrolled,
+			"this agent has not enrolled on this server; enroll it with a one-time token before syncing"
+	case identity.Revoked():
+		return deviceID, protocol.CodeDeviceRevoked,
+			"this device's identity was revoked by an operator; re-enrollment needs a new token and operator action"
+	case identity.PendingApproval:
+		return deviceID, protocol.CodeDevicePendingApproval,
+			"this device's enrollment is waiting for operator approval before it may sync"
+	}
+	return deviceID, "", ""
 }
 
 // envelopeStatus is the HTTP status for a transport-authentication code. A

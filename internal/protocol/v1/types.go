@@ -53,6 +53,22 @@ const (
 	PathJobPrefix = "/api/v1/admin/jobs/"
 )
 
+// PathUpdateChannel is the agent endpoint that returns the approved release
+// pointer for the calling device's channel (AGENT_SPEC.md §6, §9). It is a read
+// of the same pointer the sync response carries.
+const PathUpdateChannel = "/api/v1/update/channel"
+
+// UpdateChannelResponse is the body of GET /api/v1/update/channel. Channel is
+// the channel the pointer was read for; Update is absent when the channel has
+// no approved release, when its not_before has not arrived, or when a rollout
+// withholds the release from this device.
+type UpdateChannelResponse struct {
+	Protocol   int              `json:"protocol"`
+	ServerTime time.Time        `json:"server_time"`
+	Channel    string           `json:"channel"`
+	Update     *UpdateDirective `json:"update,omitempty"`
+}
+
 // PathDiagBundle is the optional, operator-requested support bundle upload
 // endpoint (AGENT_SPEC.md §6, §10).
 const PathDiagBundle = "/api/v1/diag/bundle"
