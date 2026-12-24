@@ -29,6 +29,8 @@ func command(c *apiClient, cfg config, args []string, out io.Writer) error {
 		return jobCommand(c, cfg, args[1:], out)
 	case "policy":
 		return policyCommand(c, cfg, args[1:], out)
+	case "findings":
+		return findingsCommand(c, cfg, args[1:], out)
 	case "audit":
 		return auditCommand(c, cfg, args[1:], out)
 	}
@@ -613,6 +615,47 @@ func policyDriftCommand(c *apiClient, cfg config, args []string, out io.Writer) 
 	}
 	writeTable(out, []string{"DEVICE", "GROUP", "REPORTED", "OFFERED", "STATE", "LAST SEEN"}, rows)
 	return nil
+}
+
+// --- findings --------------------------------------------------------------
+
+func findingsCommand(c *apiClient, cfg config, args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return usagef(`findings needs "export"`)
+	}
+	switch args[0] {
+	case "export":
+		return exportFindings(c, cfg, args[1:], out)
+	}
+	return usagef("unknown findings command %q", args[0])
+}
+
+// exportFindings reads the merged findings from the API and writes them in the
+// requested format. It is a read: it changes nothing and the server writes no
+// audit record. JSON is pretty-printed like the other commands; CSV is written
+// exactly as the server sent it so a script can pipe it to a file.
+func exportFindings(c *apiClient, cfg config, args []string, out io.Writer) error {
+	fs := newFlagSet("findings export")
+	format := fs.String("format", "json", "output format: json or csv")
+	if err := fs.Parse(args); err != nil {
+		return usagef("findings export: %v", err)
+	}
+	if _, err := positional(fs, 0, "no arguments: use -format"); err != nil {
+		return err
+	}
+	norm := strings.ToLower(strings.TrimSpace(*format))
+	if norm != "json" && norm != "csv" {
+		return usagef(`-format must be "json" or "csv"`)
+	}
+	raw, err := c.get(v1.PathFindingsExport+"?format="+norm, nil)
+	if err != nil {
+		return err
+	}
+	if norm == "csv" {
+		_, err = out.Write(raw)
+		return err
+	}
+	return printJSON(out, raw)
 }
 
 // --- audit -----------------------------------------------------------------

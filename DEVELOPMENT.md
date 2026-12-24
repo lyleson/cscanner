@@ -720,6 +720,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 51 | Queue removal counters: cumulative counts of logs evicted under soft pressure, inventory snapshots shed over the hard limit and non-protected items removed by retention are kept in `queue.json` across restarts and reported by `-diag`; the agent has no inbound network port, so its health surface is the admin-only local IPC endpoint (documented in `AGENT_SPEC.md` §7.2, §10) | done |
 | 56 | Configuration auditing (`config` module): read-only checks on Linux (SSH root login, password auth, empty passwords, sshd_config/shadow/passwd permissions) and Windows (firewall profiles, SMBv1, Guest account, Defender real-time protection, UAC) report `source = config` findings with stable `CFG:<CHECK>` identifiers, open on failure and resolved on pass; policy `modules.config` can disable it, `-diag` lists the `config` module, and checks that cannot be evaluated are omitted | done |
 | 57 | Policy drift view: the device view (`GET /api/v1/devices`) compares the policy revision each device last reported holding with the revision the server offers it (`policy_state` is `current`, `behind`, `ahead` or `none` when no policy is published, with `policy_offered_revision`), computed on read; the console shows the state in a Policy column with a `Policy drift` filter, and `cscanner-cli policy drift` prints the drifted devices; both are read-only and write no audit record | done |
+| 58 | Findings export: read-only `GET /api/v1/admin/findings/export` returns the merged findings of the devices in the account's scope as JSON (`format=json`, the default) or CSV (`format=csv`), flattened with the device id, group, platform and OS; either role may read it, scoped accounts see only their devices, reading writes no audit record, and CSV cells that look like spreadsheet formulas are prefixed with an apostrophe; `cscanner-cli findings export [-format json|csv]` prints the same export | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -1109,6 +1110,23 @@ fleet-wide sections, and the page can only read the assignments. README and AGEN
 say the console renders policy assignments while jobs stay API-only. Covered by
 `TestGroupPolicyIsAssignedByTheDevicesGroup` (the rendered page) and
 `TestGroupPolicyOverridesTheFleetPolicyAndPersists` (assignment order and publish time).
+
+Increment 58 added the read-only findings export. Findings live in three per-device lists
+(agent findings, the patch assessment and the vulnerability assessment) and were only
+visible inside `GET /api/v1/devices`; an operator who needed a report had to flatten them
+by hand. `GET /api/v1/admin/findings/export` serves the same merged list (from
+`store.DeviceSummary.Findings`, so the export and the device view cannot disagree) with the
+device id, group, platform and OS on every row, sorted by device id, source and identifier.
+`format=json` (the default) returns `FindingsExportView` in the v1 protocol package;
+`format=csv` returns the same rows with a stable header. Either role may read it, a scoped
+account sees only its own devices like the device view, and reading it writes no audit
+record. CSV cells that start with `=`, `+`, `-`, `@`, tab or carriage return are prefixed
+with an apostrophe, because identifiers, notes and summaries come from endpoints and feeds
+and must not run as spreadsheet formulas. An unknown parameter or format is refused with
+`400 schema_invalid`. `cscanner-cli findings export [-format json|csv]` prints the same
+export. Covered by `TestFindingsExportServesJSONAndCSV`,
+`TestFindingsExportIsScopedToTheAccount`, `TestFindingsExportReadsCSVAndJSON` and
+`TestFindingsExportRefusesABadFormat`.
 
 Increment 57 closed the documented "server detect drift" gap of `ARCHITECTURE.md` §4.3.
 The server already stored the policy revision each agent reports; it now compares that with

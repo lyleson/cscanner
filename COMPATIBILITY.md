@@ -262,6 +262,16 @@ the revision the server offers it. No agent wire type or policy schema changes.
 | `policy_offered_revision` and `policy_state` on each device in `GET /api/v1/devices` | Optional additive JSON fields; older clients ignore them. `policy_state` is `current`, `behind`, `ahead` or `none` (no policy published). `policy_offered_revision` is omitted when no policy is published. Both are computed on read from the stored reported revision and the current policy assignment. |
 | Console Policy column and `Policy drift` filter, CLI `policy drift` | Operator-only read surfaces. Neither changes state and neither writes an audit record; no agent endpoint changes. |
 
+### 4.8 Findings export (additive)
+
+Increment 58 adds a read-only export of the merged per-device findings. No agent wire type,
+policy schema or server state schema changes.
+
+| Addition | Compatibility rule |
+| --- | --- |
+| `GET /api/v1/admin/findings/export` (`?format=json` or `?format=csv`, default `json`) | Operator-only, additive API. Either role may read it; a scoped account sees only its own devices. Reading it changes nothing and writes no audit record. The JSON body is `FindingsExportView` in the v1 protocol package; the CSV has the same rows and sort order. |
+| CLI `findings export [-format json|csv]` | Operator-only read surface over the same endpoint; adds no privilege. |
+
 ## 5. Deprecation and migration policy
 
 1. A version axis is never removed in a patch release.

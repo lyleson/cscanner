@@ -832,7 +832,10 @@ start, maintenance window closing time, state, progress and reported failures. A
 planning stay on the API, so the page can read the rollout but cannot change it. The device
 table shows each device's policy drift — reported against offered revision, marked `behind`,
 `ahead` or `current` — and a `Policy drift` filter narrows the table to drifted devices;
-the CLI `policy drift` command prints the same rows. Release
+the CLI `policy drift` command prints the same rows. The merged findings of the devices in the
+account's scope are available read-only at `GET /api/v1/admin/findings/export` as JSON or CSV
+(`format=csv`), and `cscanner-cli findings export [-format json|csv]` prints the same export;
+reading it writes no audit record. Release
 approval and staged rollouts are
 implemented: the server names the release and hash an agent may install, decides which devices
 may install it and when — by device id, by group, by share of the channel, by the health of the

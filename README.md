@@ -166,13 +166,20 @@ Implemented today:
 - Operator CLI: `cmd/cscanner-cli` is a client over the same admin API, so approving a
   release, planning or halting a rollout, setting a device group, approving a pending
   enrollment, revoking a device and
-  assigning a `collect` job, and checking policy drift (`policy drift`) no longer need
+  assigning a `collect` job, checking policy drift (`policy drift`) and exporting findings
+  (`findings export [-format json|csv]`) no longer need
   hand-written `curl` calls. `audit` reads the trail
   with the same `since`, `actor`, `action`, `outcome` and `limit` filters, newest first, and
   prints the retention facts with the records. It adds no privilege of
   its own: the account's role and the server's audit record are exactly those a browser or
   `curl` reaches. The password comes from `CSCANNER_PASSWORD` or a pipe, never a flag, and
   `-json` prints the server's answer unchanged.
+- Findings export: `GET /api/v1/admin/findings/export` serves the merged findings of every
+  device in the account's scope read-only, with `device_id`, group, platform and OS on each
+  row. `format=json` (the default) returns the API shape; `format=csv` returns the same rows
+  as CSV. Either role may read it, scoped accounts see only their own devices, and reading it
+  writes no audit record. `cscanner-cli findings export [-format json|csv]` prints the same
+  export.
 - Audit view: `GET /api/v1/admin/audit` and the console's **Audit trail** section serve the
   append-only trail read-only to an operator account — either role — newest first, filtered by
   `since`, `actor`, `action`, `outcome` and `limit`, and with the oldest record the file still

@@ -487,7 +487,43 @@ const (
 	PathVulnIntel        = "/api/v1/admin/vuln-intel"
 	PathVulnIntelRefresh = "/api/v1/admin/vuln-intel/refresh"
 	PathFindings         = "/api/v1/admin/findings"
+	// PathFindingsExport serves the merged per-device findings read-only, as
+	// JSON (default) or CSV with ?format=csv. It is additive within protocol 1.
+	PathFindingsExport = "/api/v1/admin/findings/export"
 )
+
+// FindingExport is one finding in the read-only export, flattened with the
+// device it belongs to so a row names its endpoint without a join. The
+// fields are additive within protocol 1.
+type FindingExport struct {
+	DeviceID     string            `json:"device_id"`
+	Group        string            `json:"group,omitempty"`
+	Platform     string            `json:"platform,omitempty"`
+	OS           string            `json:"os,omitempty"`
+	Source       Source            `json:"source"`
+	Identifier   string            `json:"identifier"`
+	Severity     Severity          `json:"severity"`
+	State        FindingState      `json:"state"`
+	FirstSeen    time.Time         `json:"first_seen"`
+	LastSeen     time.Time         `json:"last_seen"`
+	ResolvedAt   *time.Time        `json:"resolved_at,omitempty"`
+	Acknowledged bool              `json:"acknowledged,omitempty"`
+	Note         string            `json:"note,omitempty"`
+	Reopens      int               `json:"reopens,omitempty"`
+	CVSSScore    float64           `json:"cvss_score,omitempty"`
+	KEV          bool              `json:"kev,omitempty"`
+	Summary      string            `json:"summary,omitempty"`
+	Evidence     map[string]string `json:"evidence,omitempty"`
+}
+
+// FindingsExportView is the body of GET /api/v1/admin/findings/export. The
+// rows are sorted by device id, source and identifier so a diff of two
+// exports is meaningful. CSV carries the same rows in the same order.
+type FindingsExportView struct {
+	Protocol   int             `json:"protocol"`
+	ExportedAt time.Time       `json:"exported_at"`
+	Findings   []FindingExport `json:"findings"`
+}
 
 // AuditRetentionView states the trail's retention rule and how far back the file
 // reaches, so a reader of the answer does not have to guess either.

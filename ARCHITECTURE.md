@@ -146,7 +146,8 @@ the other.
   no script: approval and rollout decisions stay on the API.
 - `cli` (`cmd/cscanner-cli`): the operator client over the same admin API. `release
   list|approve|reject`, `rollout list|show|plan|halt|resume|cancel`, `device
-  group|ungroup|approve|revoke`, `job collect` and `audit` send one request each with the account's
+  group|ungroup|approve|revoke`, `job collect`, `policy drift`, `findings export` and `audit`
+  send one request each with the account's
   Basic credentials, so the role check, the audit record and the release and rollout validation are
   the server's, not the client's. It keeps no state and adds no privilege: an action the API
   refuses is refused to the CLI. The password comes from `CSCANNER_PASSWORD` or piped standard
@@ -224,7 +225,11 @@ the other.
   stale feed marks the assessment incomplete with reasons and never resolves previous findings
   or presents the endpoint as clean. Feed health is served at `GET /api/v1/admin/vuln-intel`,
   forced through `POST /api/v1/admin/vuln-intel/refresh`, and rendered with the actual findings
-  in the console.
+  in the console. The merged findings of the devices in the account's scope are also served
+  read-only at `GET /api/v1/admin/findings/export` as JSON (default) or CSV
+  (`?format=csv`), flattened with the device id, group, platform and OS; either role may
+  read it, scoped accounts see only their own devices, reading writes no audit record, and
+  CSV cells that start like a spreadsheet formula are prefixed with an apostrophe.
 - `enrollment` (design in `AGENT_SPEC.md` §4): single-use tokens from an
   operator-supplied file, a persisted Ed25519 agent CA under the data directory, a device id
   the server issues, and a client certificate bound to it. With enrollment configured, a sync

@@ -301,6 +301,8 @@ func New(cfg Config) (*Server, error) {
 	mux.Handle("GET "+v1.PathVulnIntel, s.operatorRoute(s.handleVulnIntel))
 	mux.Handle("POST "+v1.PathVulnIntelRefresh, s.operatorRoute(s.handleVulnIntelRefresh))
 	mux.Handle("POST "+v1.PathFindings, s.operatorRoute(s.handleTriageFinding))
+	// The findings export is read-only and additive within protocol 1.
+	mux.Handle("GET "+v1.PathFindingsExport, s.operatorRoute(s.handleFindingsExport))
 	// Optional, operator-requested support bundle upload from an enrolled agent.
 	mux.HandleFunc("POST "+v1.PathDiagBundle, s.handleDiagBundle)
 

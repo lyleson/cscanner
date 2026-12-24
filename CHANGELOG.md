@@ -12,7 +12,24 @@ and what remains for a production release. The `0.3.0-alpha.1` GitHub prerelease
 2026-12-24 with the owner's explicit approval. The next laboratory release, `0.4.0-alpha.2`, was published as GitHub prereleases on
 2026-12-24 with the owner's explicit approval (see below).
 New public releases still need the owner's
-explicit approval. The earlier laboratory tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and
+explicit approval.
+
+## Unreleased
+
+### Findings export (increment 58, after 0.4.0-alpha.2)
+
+- Added the read-only findings export `GET /api/v1/admin/findings/export`: the merged
+  findings of every device in the account's scope (agent findings, patch assessment and
+  vulnerability assessment), flattened with `device_id`, group, platform and OS. `format=json`
+  (the default) returns the API shape; `format=csv` returns the same rows as CSV with a stable
+  header. Both roles may read it, scoped accounts see only their own devices, and reading it
+  writes no audit record. CSV cells that a spreadsheet would evaluate as a formula are
+  prefixed with an apostrophe.
+- `cscanner-cli findings export [-format json|csv]` prints the same export.
+- Documented in `ARCHITECTURE.md`, `AGENT_SPEC.md`, `COMPATIBILITY.md` §4.8, `DEVELOPMENT.md`
+  and `README.md`.
+
+The earlier laboratory tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and
 `linux-agent-v0.1.0-alpha.1` are pushed to `origin` and remain unchanged; no GitHub release
 exists for `0.1.0-alpha.1`.
 
