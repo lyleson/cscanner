@@ -245,6 +245,16 @@ like any other agent finding.
 | Findings with `source: config` and identifier `CFG:<CHECK>` | Additive within protocol `1`. An agent that does not implement the module reports none; the server stores and shows them like other findings, and older servers already accept the source. |
 | `modules.config` in a policy document | Optional additive field within policy schema `1`. An agent that predates it refuses the whole document (fail closed, previous revision stays active), so publish a policy without the field to a fleet that mixes old and new agents. |
 
+### 4.7 Policy drift view (additive)
+
+Increment 57 adds a read-only comparison of the policy revision each device reports against
+the revision the server offers it. No agent wire type or policy schema changes.
+
+| Addition | Compatibility rule |
+| --- | --- |
+| `policy_offered_revision` and `policy_state` on each device in `GET /api/v1/devices` | Optional additive JSON fields; older clients ignore them. `policy_state` is `current`, `behind`, `ahead` or `none` (no policy published). `policy_offered_revision` is omitted when no policy is published. Both are computed on read from the stored reported revision and the current policy assignment. |
+| Console Policy column and `Policy drift` filter, CLI `policy drift` | Operator-only read surfaces. Neither changes state and neither writes an audit record; no agent endpoint changes. |
+
 ## 5. Deprecation and migration policy
 
 1. A version axis is never removed in a patch release.

@@ -27,6 +27,8 @@ func command(c *apiClient, cfg config, args []string, out io.Writer) error {
 		return deviceCommand(c, cfg, args[1:], out)
 	case "job":
 		return jobCommand(c, cfg, args[1:], out)
+	case "policy":
+		return policyCommand(c, cfg, args[1:], out)
 	case "audit":
 		return auditCommand(c, cfg, args[1:], out)
 	}
@@ -547,6 +549,69 @@ func assignCollect(c *apiClient, cfg config, args []string, out io.Writer) error
 	}
 	fmt.Fprintf(out, "assigned %s job %s to device %s\n", resp.Job.Kind, resp.Job.ID, req.DeviceID)
 	fmt.Fprintf(out, "window %s to %s, deadline %s\n", stamp(resp.Job.NotBefore), stamp(resp.Job.NotAfter), stamp(resp.Job.Deadline))
+	return nil
+}
+
+// --- policy ----------------------------------------------------------------
+
+func policyCommand(c *apiClient, cfg config, args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return usagef(`policy needs "drift"`)
+	}
+	switch args[0] {
+	case "drift":
+		return policyDriftCommand(c, cfg, args[1:], out)
+	}
+	return usagef("unknown policy command %q", args[0])
+}
+
+// policyDriftCommand reads the fleet view and prints the devices whose reported
+// policy revision differs from the revision the server offers them. It is a
+// read of the same API answer the console renders, so the table and the page
+// cannot disagree, and reading it writes no audit record.
+func policyDriftCommand(c *apiClient, cfg config, args []string, out io.Writer) error {
+	fs := newFlagSet("policy drift")
+	if err := fs.Parse(args); err != nil {
+		return usagef("policy drift: %v", err)
+	}
+	if _, err := positional(fs, 0, "no arguments"); err != nil {
+		return err
+	}
+	var resp struct {
+		Devices []struct {
+			UUID           string    `json:"uuid"`
+			Group          string    `json:"group"`
+			PolicyRevision int64     `json:"policy_revision"`
+			PolicyOffered  *int64    `json:"policy_offered_revision"`
+			PolicyState    string    `json:"policy_state"`
+			LastSeen       time.Time `json:"last_seen"`
+		} `json:"devices"`
+	}
+	raw, err := c.get(v1.PathDevices, &resp)
+	if err != nil {
+		return err
+	}
+	if cfg.asJSON {
+		return printJSON(out, raw)
+	}
+	rows := make([][]string, 0)
+	for _, d := range resp.Devices {
+		if d.PolicyState != "behind" && d.PolicyState != "ahead" {
+			continue
+		}
+		offered := "-"
+		if d.PolicyOffered != nil {
+			offered = strconv.FormatInt(*d.PolicyOffered, 10)
+		}
+		rows = append(rows, []string{
+			d.UUID, d.Group, strconv.FormatInt(d.PolicyRevision, 10), offered, d.PolicyState, stamp(d.LastSeen),
+		})
+	}
+	if len(rows) == 0 {
+		fmt.Fprintln(out, "No device is behind or ahead of the policy it is offered.")
+		return nil
+	}
+	writeTable(out, []string{"DEVICE", "GROUP", "REPORTED", "OFFERED", "STATE", "LAST SEEN"}, rows)
 	return nil
 }
 

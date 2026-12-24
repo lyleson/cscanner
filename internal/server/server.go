@@ -272,7 +272,7 @@ func New(cfg Config) (*Server, error) {
 	// GET /api/v1/sync) is not swallowed by the console route and still gets its
 	// own 404 or 405.
 	mux.Handle("GET /{$}", s.operatorRoute(s.handleConsole))
-	mux.Handle("GET /api/v1/devices", s.operatorRoute(s.handleDevices))
+	mux.Handle("GET "+v1.PathDevices, s.operatorRoute(s.handleDevices))
 	mux.HandleFunc("GET "+v1.PathCRL, s.handleCRL)
 	mux.HandleFunc("POST "+v1.PathEnroll, s.handleEnroll)
 	mux.HandleFunc("GET "+v1.PathUpdateChannel, s.handleUpdateChannel)
@@ -396,6 +396,42 @@ func (s *Server) assess(state *v1.PatchState) ([]v1.Finding, bool) {
 type deviceView struct {
 	store.DeviceSummary
 	Verdict *patch.Verdict `json:"verdict,omitempty"`
+	// PolicyOffered is the revision the server offers this device's policy
+	// stream, and PolicyState compares it with the revision the device last
+	// reported holding (ARCHITECTURE.md §4.3). Both are computed on read, so a
+	// new policy publication or a group change shows up without waiting for a
+	// sync. The fields are additive within protocol 1.
+	PolicyOffered *int64 `json:"policy_offered_revision,omitempty"`
+	PolicyState   string `json:"policy_state,omitempty"`
+}
+
+// Policy drift states. "none" means no policy is published for the device, so
+// there is nothing to compare; "ahead" means the device holds a newer revision
+// than the one it is currently offered, such as a group policy kept after the
+// device left the group.
+const (
+	policyStateCurrent = "current"
+	policyStateBehind  = "behind"
+	policyStateAhead   = "ahead"
+	policyStateNone    = "none"
+)
+
+// policyDrift compares the policy revision a device reported holding with the
+// revision the server offers it. It returns the state and the offered revision
+// (nil when no policy is published).
+func policyDrift(reported int64, offered store.PolicyDoc, offeredOK bool) (string, *int64) {
+	if !offeredOK {
+		return policyStateNone, nil
+	}
+	rev := offered.Revision
+	switch {
+	case reported == rev:
+		return policyStateCurrent, &rev
+	case reported < rev:
+		return policyStateBehind, &rev
+	default:
+		return policyStateAhead, &rev
+	}
 }
 
 func (s *Server) deviceViews(acct accounts.Account) []deviceView {
@@ -406,9 +442,13 @@ func (s *Server) deviceViews(acct accounts.Account) []deviceView {
 		if !acct.AllowsDevice(d.UUID, d.Group) {
 			continue
 		}
+		offered, offeredOK := s.data.PolicyFor(d.Group)
+		state, offeredRev := policyDrift(d.PolicyRevision, offered, offeredOK)
 		out = append(out, deviceView{
 			DeviceSummary: d,
 			Verdict:       s.catalogue.Assess(d.Reported, now),
+			PolicyOffered: offeredRev,
+			PolicyState:   state,
 		})
 	}
 	return out

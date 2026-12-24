@@ -251,7 +251,12 @@ the other.
   `GET /api/v1/policy/{revision}` serves the signed canonical form of any current revision, and
   the enrollment response pins the policy public key. The agent verifies signature, schema,
   revision ordering and field constraints before applying it; any failure keeps the previous
-  revision active and is reported through the queue.
+  revision active and is reported through the queue. Each device in `GET /api/v1/devices`
+  also carries a read-only policy drift comparison: `policy_offered_revision` is the revision
+  the server offers it and `policy_state` is `current`, `behind`, `ahead`, or `none` when no
+  policy is published. The comparison is computed on read from the revision the device last
+  reported and the current assignment, so a new publication or a group change shows up
+  without another sync.
 - `jobs` (`AGENT_SPEC.md` §8.1): an operator-token endpoint assigns one `collect` job with a
   window to one device. Sync dispatches pending work inside its window, the agent runs it at
   most once and queues a result, and the store closes the job only for a result from the device

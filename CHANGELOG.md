@@ -15,6 +15,21 @@ explicit approval. The earlier laboratory tags `server-v0.1.0-alpha.1`, `win-age
 `linux-agent-v0.1.0-alpha.1` are pushed to `origin` and remain unchanged; no GitHub release
 exists for `0.1.0-alpha.1`.
 
+## Unreleased
+
+### Policy drift view (increment 57, after 0.4.0-alpha.1)
+
+- Compare the policy revision each device last reported holding with the revision the
+  server offers it. `GET /api/v1/devices` carries the result as additive fields
+  `policy_state` (`current`, `behind`, `ahead`, or `none` when no policy is published) and
+  `policy_offered_revision` (omitted when there is nothing to offer), computed on read so a
+  new policy publication or a device group move is visible without another sync.
+- The read-only console adds a Policy column to the device table and a `Policy drift`
+  filter; `cscanner-cli policy drift` prints the same drifted devices. Both are reads and
+  write no audit record.
+- Updated `ARCHITECTURE.md` (§4.4), `AGENT_SPEC.md` (§8, §9), `COMPATIBILITY.md` (§4.7),
+  `DEVELOPMENT.md` and `README.md`.
+
 ## Laboratory release 0.4.0-alpha.1 (published as GitHub prereleases, 2026-12-24)
 
 Release `0.4.0-alpha.1` is the laboratory release after `0.3.0-alpha.1`. It ships the three

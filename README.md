@@ -166,7 +166,8 @@ Implemented today:
 - Operator CLI: `cmd/cscanner-cli` is a client over the same admin API, so approving a
   release, planning or halting a rollout, setting a device group, approving a pending
   enrollment, revoking a device and
-  assigning a `collect` job no longer need hand-written `curl` calls. `audit` reads the trail
+  assigning a `collect` job, and checking policy drift (`policy drift`) no longer need
+  hand-written `curl` calls. `audit` reads the trail
   with the same `since`, `actor`, `action`, `outcome` and `limit` filters, newest first, and
   prints the retention facts with the records. It adds no privilege of
   its own: the account's role and the server's audit record are exactly those a browser or
@@ -213,7 +214,10 @@ Implemented today:
   `POST /api/v1/admin/jobs/{id}/cancel` (audited as `job.cancel`), and a job whose window closes
   without a result expires automatically; neither is dispatched again. The console renders the
   current policy assignments (fleet-wide and per-group, revision and publish time) read-only;
-  jobs are API-only for now and appear in `GET /api/v1/devices`.
+  jobs are API-only for now and appear in `GET /api/v1/devices`. The device view and console
+  compare each device's reported policy revision with the revision it is offered (`behind`,
+  `ahead` or `current`), and the console filter `Policy drift` narrows the device table to
+  drifted devices.
 - Agent updates: with `-update-url` and `-tuf-root` the agent verifies the repository's
   `root`, `timestamp`, `snapshot` and `targets` metadata — signatures, expiry, rollback and
   downgrade protection, hash and length — and stages this platform's target. `-update-install`

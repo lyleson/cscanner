@@ -158,6 +158,8 @@ func filterFleet(devices []deviceView, filter string) []deviceView {
 			match = d.Patch != nil && d.Patch.Missing > 0
 		case "reboot":
 			match = d.Patch != nil && d.Patch.PendingReboot
+		case "policy":
+			match = d.PolicyState == policyStateBehind || d.PolicyState == policyStateAhead
 		case "windows", "linux":
 			match = d.Platform == filter
 		default:
@@ -597,6 +599,7 @@ const consoleHTML = `<!doctype html>
   <a href="/?fleet=findings#devices"{{if eq .FleetFilter "findings"}} aria-current="page"{{end}}>Open findings</a>
   <a href="/?fleet=missing#devices"{{if eq .FleetFilter "missing"}} aria-current="page"{{end}}>Missing patches</a>
   <a href="/?fleet=reboot#devices"{{if eq .FleetFilter "reboot"}} aria-current="page"{{end}}>Pending reboot</a>
+  <a href="/?fleet=policy#devices"{{if eq .FleetFilter "policy"}} aria-current="page"{{end}}>Policy drift</a>
   <a href="/?fleet=windows#devices"{{if eq .FleetFilter "windows"}} aria-current="page"{{end}}>Windows</a>
   <a href="/?fleet=linux#devices"{{if eq .FleetFilter "linux"}} aria-current="page"{{end}}>Linux</a>
 </nav>
@@ -606,7 +609,7 @@ const consoleHTML = `<!doctype html>
 <table class="stack">
   <thead>
     <tr>
-      <th>Device</th><th>OS</th><th>Agent</th><th>Last seen</th>
+      <th>Device</th><th>OS</th><th>Agent</th><th>Policy</th><th>Last seen</th>
       <th>Patch state</th><th>Findings</th>
     </tr>
   </thead>
@@ -626,6 +629,11 @@ const consoleHTML = `<!doctype html>
         {{if .OS}}{{.OS.Name}}{{if .OS.Release}} {{.OS.Release}}{{end}}{{if .OS.Build}}<br><span class="muted">build {{.OS.Build}}{{if .OS.Revision}}.{{.OS.Revision}}{{end}}</span>{{end}}{{else}}<span class="muted">not reported</span>{{end}}
       </td>
       <td data-label="Agent">{{.AgentVersion}}<br><span class="muted">protocol {{.ProtocolVersion}}</span></td>
+      <td data-label="Policy">
+        {{if eq .PolicyState "none"}}<span class="muted">no policy</span>
+        {{else}}<span class="badge{{if ne .PolicyState "current"}} warn{{end}}">{{.PolicyState}}</span>
+          <br><span class="muted">reported {{.PolicyRevision}} &middot; offered {{with .PolicyOffered}}{{.}}{{else}}none{{end}}</span>{{end}}
+      </td>
       <td data-label="Last seen">{{ago .LastSeen}}<br><span class="muted nowrap">{{ts .LastSeen}}</span></td>
       <td data-label="Patch state">
         {{if .Patch}}

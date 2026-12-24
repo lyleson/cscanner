@@ -698,6 +698,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 52 | Development TUF repository tool: `tools/tuf-dev` generates a throwaway local repository (`root`, `timestamp`, `snapshot`, `targets` and `targets/agent/<os>-<arch>`) with fresh non-production keys for a named package, version, platform, protocol, product and optional channel; verified by the real update client in tests | done |
 | 51 | Queue removal counters: cumulative counts of logs evicted under soft pressure, inventory snapshots shed over the hard limit and non-protected items removed by retention are kept in `queue.json` across restarts and reported by `-diag`; the agent has no inbound network port, so its health surface is the admin-only local IPC endpoint (documented in `AGENT_SPEC.md` §7.2, §10) | done |
 | 56 | Configuration auditing (`config` module): read-only checks on Linux (SSH root login, password auth, empty passwords, sshd_config/shadow/passwd permissions) and Windows (firewall profiles, SMBv1, Guest account, Defender real-time protection, UAC) report `source = config` findings with stable `CFG:<CHECK>` identifiers, open on failure and resolved on pass; policy `modules.config` can disable it, `-diag` lists the `config` module, and checks that cannot be evaluated are omitted | done |
+| 57 | Policy drift view: the device view (`GET /api/v1/devices`) compares the policy revision each device last reported holding with the revision the server offers it (`policy_state` is `current`, `behind`, `ahead` or `none` when no policy is published, with `policy_offered_revision`), computed on read; the console shows the state in a Policy column with a `Policy drift` filter, and `cscanner-cli policy drift` prints the drifted devices; both are read-only and write no audit record | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -1087,6 +1088,21 @@ fleet-wide sections, and the page can only read the assignments. README and AGEN
 say the console renders policy assignments while jobs stay API-only. Covered by
 `TestGroupPolicyIsAssignedByTheDevicesGroup` (the rendered page) and
 `TestGroupPolicyOverridesTheFleetPolicyAndPersists` (assignment order and publish time).
+
+Increment 57 closed the documented "server detect drift" gap of `ARCHITECTURE.md` §4.3.
+The server already stored the policy revision each agent reports; it now compares that with
+the revision its own policy assignment offers the device (the group's policy when one is
+published, otherwise the fleet-wide policy) on every read. The device view carries
+`policy_state` — `current`, `behind`, `ahead` (the device holds a newer revision than the one
+it is offered, such as a group policy kept after a group move) or `none` when no policy is
+published — and `policy_offered_revision`, omitted when there is nothing to offer. Because
+the comparison runs in `deviceViews`, both store backends answer it the same way and a new
+publication or group change shows up without another sync. The console adds a Policy column
+to the device table and a `Policy drift` filter that narrows to the devices that are behind
+or ahead; the CLI `policy drift` command reads the same device view and prints those rows.
+Both surfaces are read-only and reading them writes no audit record. Covered by
+`TestDeviceViewShowsPolicyDrift`, `TestPolicyDriftWithoutPublishedPolicy`,
+`TestPolicyDriftListsOnlyDriftedDevices` and `TestPolicyDriftReportsWhenNothingIsDrifted`.
 
 Increment 53 closed the documented "there are no groups yet" limitation of policy
 (`AGENT_SPEC.md` §8). `-policy-group <group>=<file>` publishes a signed revision for one device

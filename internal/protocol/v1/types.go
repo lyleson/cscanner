@@ -27,6 +27,10 @@ const PathSync = "/api/v1/sync"
 // PathEnroll is the enrollment endpoint (AGENT_SPEC.md §4.2, §6.5).
 const PathEnroll = "/api/v1/enroll"
 
+// PathDevices is the operator read model of the fleet (AGENT_SPEC.md §6.2,
+// ARCHITECTURE.md §4.4). The console renders the same view.
+const PathDevices = "/api/v1/devices"
+
 // PathIdentityRenew is the certificate renewal endpoint for an already
 // enrolled agent (AGENT_SPEC.md §4.3). It requires the current certificate over
 // mutual TLS and a signed envelope, never an enrollment token.

@@ -655,6 +655,12 @@ enabled by default and switched by `modules.config`; the optional field is addit
 schema 1, and an older agent that does not know it refuses the whole document (fail closed,
 previous revision stays active).
 
+The server also compares the revision a device last reported holding with the revision its sync
+response offers it. The device view (`GET /api/v1/devices`) carries the result as
+`policy_state` (`current`, `behind`, `ahead`, or `none` when no policy is published) and
+`policy_offered_revision`. The comparison is read-only and recomputed on each read, so it
+changes with a new policy publication or a device group move without waiting for a sync.
+
 ### 8.1 Job dispatch and results
 
 An operator assigns work with `POST /api/v1/admin/jobs` (operator bearer token): `device_id`,
@@ -823,7 +829,10 @@ The console at `/` renders the current policy assignments (fleet-wide and per de
 with revision, schema version and publish time), release approval and rollouts read-only, from
 the same views the API returns: each channel's decision and each plan's waves with their targets, scheduled
 start, maintenance window closing time, state, progress and reported failures. Approving and
-planning stay on the API, so the page can read the rollout but cannot change it. Release
+planning stay on the API, so the page can read the rollout but cannot change it. The device
+table shows each device's policy drift — reported against offered revision, marked `behind`,
+`ahead` or `current` — and a `Policy drift` filter narrows the table to drifted devices;
+the CLI `policy drift` command prints the same rows. Release
 approval and staged rollouts are
 implemented: the server names the release and hash an agent may install, decides which devices
 may install it and when — by device id, by group, by share of the channel, by the health of the
