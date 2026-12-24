@@ -10,9 +10,9 @@ any release that alters a version relationship.
 
 | Axis | Where it appears | Current |
 | --- | --- | --- |
-| Management server version | `cscanner-server --version`, release tag `server-vX.Y.Z` | `0.3.0-alpha.1` (published laboratory release, 2026-12-22); `1.0.0` production target |
-| Windows agent version | Agent binary, API payload, tag `win-agent-vX.Y.Z` | `0.3.0-alpha.1` (published laboratory release, 2026-12-22); independent versioning thereafter |
-| Linux agent version | Agent binary, API payload, tag `linux-agent-vX.Y.Z` | `0.3.0-alpha.1` (published laboratory release, 2026-12-22); independent versioning thereafter |
+| Management server version | `cscanner-server --version`, release tag `server-vX.Y.Z` | `0.4.0-alpha.1` (prepared laboratory release, 2026-12-24); `1.0.0` production target |
+| Windows agent version | Agent binary, API payload, tag `win-agent-vX.Y.Z` | `0.4.0-alpha.1` (prepared laboratory release, 2026-12-24); independent versioning thereafter |
+| Linux agent version | Agent binary, API payload, tag `linux-agent-vX.Y.Z` | `0.4.0-alpha.1` (prepared laboratory release, 2026-12-24); independent versioning thereafter |
 | Agent protocol version | URL prefix `/api/vN`, payload field `protocol` | `1` |
 | Policy schema version | Policy document field `schema_version` | `1` |
 | Update metadata version | TUF metadata `spec_version` / metadata versions | TUF 1.0.x |
@@ -24,16 +24,20 @@ any release that alters a version relationship.
 
 Server, Windows agent and Linux agent versions are independent. Protocol, policy schema,
 inventory schema and update metadata versions are the *contract* between them. The laboratory
-release `0.3.0-alpha.1` ships the three products together for controlled testing. It adds
-the shared PostgreSQL store, server deployment configuration and commands and TUF target
-constraints (increments 29-31), agent diagnostics with the redacted support bundle and
-admin-only local diagnostics IPC, authenticated support bundle upload, and certificate
-renewal with persisted revocation handling (increments 32-35). The agent protocol remains
-v1, server state schema remains 5 at that release (6 since increment 53, migrating earlier
-documents on open), and every wire change is additive. MSI package version maps to `0.3.0.1` and RPM version maps to
-`0.3.0~alpha.1` for their package managers (DEVELOPMENT.md §4); the product version strings
-stay `0.3.0-alpha.1`. The earlier `0.2.0-alpha.1` and `0.1.0-alpha.1` tags and artifacts
-remain unchanged.
+release `0.4.0-alpha.1` ships the three products together for controlled testing. It adds
+job expiry and cancellation, catalogue import tooling, group-scoped enrollment tokens, the
+protected append-only agent log, reverse-proxy-aware operator lockout, the PostgreSQL audit
+trail and vulnerability intelligence, the certificate revocation list, enrollment approval,
+group and device scoped accounts, the heartbeat and update channel endpoints, TUF root
+rotation thresholds, agent clock-skew detection, queue removal counters, the development TUF
+repository tool, group-targeted policy assignment, the console policy view and the
+read-only configuration auditing module (increments 36-56). The agent protocol remains v1,
+server state schema is 6 (migrating 1-5 documents on open), and every wire and policy
+change is additive: policy schema 1 gains the optional `modules.config` switch, which older
+agents refuse while keeping their previous revision. MSI package version maps to `0.4.0.1` and RPM version maps to
+`0.4.0~alpha.1` for their package managers (DEVELOPMENT.md §4); the product version strings
+stay `0.4.0-alpha.1`. The earlier `0.3.0-alpha.1`, `0.2.0-alpha.1` and `0.1.0-alpha.1` tags
+and artifacts remain unchanged.
 
 ## 2. Server ↔ agent support matrix
 

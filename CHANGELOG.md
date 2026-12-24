@@ -7,14 +7,29 @@ pinlocknet@gmail.com (owner-confirmed 2026-12-21 for builds after the `0.2.0-alp
 release; those published packages keep `Maintainer: Kline` without the email). Unsigned
 laboratory packages are approved for controlled testing and
 trusted signing is deferred to production. `DEVELOPMENT.md` §10 records the owner decisions
-and what remains for a production release. The next laboratory release, `0.3.0-alpha.1`, was published as GitHub prereleases on
-2026-12-22 with the owner's explicit approval (see below).
+and what remains for a production release. The `0.3.0-alpha.1` GitHub prereleases were published on
+2026-12-22 with the owner's explicit approval. The next laboratory release, `0.4.0-alpha.1`, was prepared on
+2026-12-24 with the owner's approval to publish (see below).
 New public releases still need the owner's
 explicit approval. The earlier laboratory tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and
 `linux-agent-v0.1.0-alpha.1` are pushed to `origin` and remain unchanged; no GitHub release
 exists for `0.1.0-alpha.1`.
 
-## Unreleased
+## Laboratory release 0.4.0-alpha.1 (prepared 2026-12-24)
+
+Release `0.4.0-alpha.1` is the laboratory release after `0.3.0-alpha.1`. It ships the three
+products together for controlled testing and adds increments 36 to 56: job expiry and
+cancellation, catalogue import tooling, group-scoped enrollment tokens, the protected
+append-only agent log, reverse-proxy-aware operator lockout, PostgreSQL audit trail and
+vulnerability intelligence, the certificate revocation list, enrollment approval, group and
+device scoped accounts, the heartbeat and update channel endpoints, TUF root rotation
+thresholds, agent clock-skew detection, queue removal counters, the development TUF
+repository tool, group-targeted policy assignment, the console policy view and the
+read-only configuration auditing module. Agent protocol stays v1, server state schema is 6
+(migrating 1-5 documents on open), and policy schema 1 adds the optional `modules.config`
+switch. MSI ProductVersion maps `0.4.0-alpha.1` to `0.4.0.1`; RPM Version maps it to
+`0.4.0~alpha.1`; Debian and the server image tag keep `0.4.0-alpha.1`. Unsigned laboratory
+build; trusted signing is still deferred to production.
 
 ### Configuration auditing (increment 56, after 0.3.0-alpha.1)
 
