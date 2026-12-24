@@ -9,11 +9,11 @@ laboratory packages are approved for controlled testing and
 trusted signing is deferred to production. `DEVELOPMENT.md` §10 records the owner decisions
 and what remains for a production release. The `0.3.0-alpha.1` GitHub prereleases were published on
 2026-12-22 with the owner's explicit approval. The `0.4.0-alpha.1` GitHub prereleases were published on
-2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.2` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The next laboratory release, `0.4.0-alpha.3`, is prepared on 2026-12-24 with the owner's approval to publish (see below).
+2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.2` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.3` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval (see below).
 New public releases still need the owner's
 explicit approval.
 
-## Laboratory release 0.4.0-alpha.3 (prepared 2026-12-24)
+## Laboratory release 0.4.0-alpha.3 (published as GitHub prereleases, 2026-12-24)
 
 Release `0.4.0-alpha.3` is the laboratory release after `0.4.0-alpha.2`. It ships the three
 products together for controlled testing and adds increment 58: the read-only findings
@@ -22,6 +22,12 @@ policy schema stays 1; the change is additive and read-only. MSI ProductVersion 
 `0.4.0-alpha.3` to `0.4.0.3`; RPM Version maps it to `0.4.0~alpha.3`; Debian and the server
 image tag keep `0.4.0-alpha.3`. Unsigned laboratory build; trusted signing is still
 deferred to production.
+- Published with owner approval as three prereleases on the tags `server-v0.4.0-alpha.3`,
+  `win-agent-v0.4.0-alpha.3` and `linux-agent-v0.4.0-alpha.3`, all at commit `d9a062f`.
+  Assets are the exact unsigned CI bytes from workflow run 51549729769: the workflow artifact
+  zips, the MSI, `.deb`, `.rpm`, `RELEASE.txt`, `SHA256SUMS` (25 entries) and the acceptance
+  evidence. GitHub normalizes the `~` in the attached RPM asset name to `.`; the RPM bytes and
+  the artifact zip keep the original name. Nothing is signed.
 
 ### Findings export (increment 58, after 0.4.0-alpha.2)
 
