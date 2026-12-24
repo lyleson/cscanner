@@ -9,12 +9,19 @@ laboratory packages are approved for controlled testing and
 trusted signing is deferred to production. `DEVELOPMENT.md` §10 records the owner decisions
 and what remains for a production release. The `0.3.0-alpha.1` GitHub prereleases were published on
 2026-12-22 with the owner's explicit approval. The `0.4.0-alpha.1` GitHub prereleases were published on
-2026-12-24 with the owner's explicit approval. The next laboratory release, `0.4.0-alpha.2`, was published as GitHub prereleases on
-2026-12-24 with the owner's explicit approval (see below).
+2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.2` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The next laboratory release, `0.4.0-alpha.3`, is prepared on 2026-12-24 with the owner's approval to publish (see below).
 New public releases still need the owner's
 explicit approval.
 
-## Unreleased
+## Laboratory release 0.4.0-alpha.3 (prepared 2026-12-24)
+
+Release `0.4.0-alpha.3` is the laboratory release after `0.4.0-alpha.2`. It ships the three
+products together for controlled testing and adds increment 58: the read-only findings
+export over the API and the CLI. Agent protocol stays v1, server state schema stays 6 and
+policy schema stays 1; the change is additive and read-only. MSI ProductVersion maps
+`0.4.0-alpha.3` to `0.4.0.3`; RPM Version maps it to `0.4.0~alpha.3`; Debian and the server
+image tag keep `0.4.0-alpha.3`. Unsigned laboratory build; trusted signing is still
+deferred to production.
 
 ### Findings export (increment 58, after 0.4.0-alpha.2)
 
