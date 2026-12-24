@@ -8,14 +8,14 @@ release; those published packages keep `Maintainer: Kline` without the email). U
 laboratory packages are approved for controlled testing and
 trusted signing is deferred to production. `DEVELOPMENT.md` §10 records the owner decisions
 and what remains for a production release. The `0.3.0-alpha.1` GitHub prereleases were published on
-2026-12-22 with the owner's explicit approval. The next laboratory release, `0.4.0-alpha.1`, was prepared on
-2026-12-24 with the owner's approval to publish (see below).
+2026-12-22 with the owner's explicit approval. The next laboratory release, `0.4.0-alpha.1`, was published as GitHub prereleases on
+2026-12-24 with the owner's explicit approval (see below).
 New public releases still need the owner's
 explicit approval. The earlier laboratory tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and
 `linux-agent-v0.1.0-alpha.1` are pushed to `origin` and remain unchanged; no GitHub release
 exists for `0.1.0-alpha.1`.
 
-## Laboratory release 0.4.0-alpha.1 (prepared 2026-12-24)
+## Laboratory release 0.4.0-alpha.1 (published as GitHub prereleases, 2026-12-24)
 
 Release `0.4.0-alpha.1` is the laboratory release after `0.3.0-alpha.1`. It ships the three
 products together for controlled testing and adds increments 36 to 56: job expiry and
@@ -30,6 +30,12 @@ read-only configuration auditing module. Agent protocol stays v1, server state s
 switch. MSI ProductVersion maps `0.4.0-alpha.1` to `0.4.0.1`; RPM Version maps it to
 `0.4.0~alpha.1`; Debian and the server image tag keep `0.4.0-alpha.1`. Unsigned laboratory
 build; trusted signing is still deferred to production.
+- Published with owner approval as three prereleases on the tags `server-v0.4.0-alpha.1`,
+  `win-agent-v0.4.0-alpha.1` and `linux-agent-v0.4.0-alpha.1`, all at commit `e673113`.
+  Assets are the exact unsigned CI bytes from workflow run 51488337580: the workflow artifact
+  zips, the MSI, `.deb`, `.rpm`, `RELEASE.txt`, `SHA256SUMS` (25 entries) and the acceptance
+  evidence. GitHub normalizes the `~` in the attached RPM asset name to `.`; the RPM bytes and
+  the artifact zip keep the original name. Nothing is signed.
 
 ### Configuration auditing (increment 56, after 0.3.0-alpha.1)
 
