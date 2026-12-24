@@ -196,6 +196,7 @@ func (a *Agent) applyPolicyRef(ctx context.Context, ref *v1.PolicyRef) {
 		"retention", a.queue.policy.Retention.String(),
 		"inventory", a.inventoryEnabled,
 		"patch", a.patchEnabled,
+		"config", a.configEnabled,
 	)
 	a.auditLocal("policy_applied", map[string]any{
 		"revision": a.policyRevision, "schema_version": a.policySchema,
@@ -235,6 +236,9 @@ func (a *Agent) activatePolicy(p *activePolicy) error {
 		}
 		if doc.Modules.Patch != nil {
 			a.patchEnabled = *doc.Modules.Patch
+		}
+		if doc.Modules.Config != nil {
+			a.configEnabled = *doc.Modules.Config
 		}
 	}
 	return nil

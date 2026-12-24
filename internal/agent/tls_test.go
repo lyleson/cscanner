@@ -155,9 +155,10 @@ func TestSyncOnceRetriesQueuedItemsUntilAccepted(t *testing.T) {
 		patch:     &v1.PatchState{ItemID: "pat-1", CollectedAt: now, Complete: true},
 	}
 	a, _ := newTestAgent(t, f.srv.URL, Config{
-		StateDir:  t.TempDir(),
-		Collect:   true,
-		Collector: collector,
+		StateDir:      t.TempDir(),
+		Collect:       true,
+		Collector:     collector,
+		ConfigAuditor: noopConfigAuditor{},
 	})
 
 	if _, err := a.SyncOnce(context.Background()); err == nil {

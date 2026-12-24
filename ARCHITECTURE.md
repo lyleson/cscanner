@@ -325,9 +325,12 @@ cscanner-agent (one signed service, runs as SYSTEM / root)
 ```
 
 **As implemented in this build:** the agent ships `core`, `comms`, `inventory`, `patch`,
-`policy`, `diag` and `update`; vulnerability assessment (`vuln`) runs in the management server
-from reported inventory and patch state (AGENT_SPEC.md §1), and `config` is not implemented yet
-(AGENT_SPEC.md §1, §8).
+`config`, `policy`, `diag` and `update`; vulnerability assessment (`vuln`) runs in the
+management server from reported inventory and patch state (AGENT_SPEC.md §1).
+`config` runs read-only local checks (SSH and file permissions on Linux; firewall, SMBv1,
+Guest account, Defender real-time protection and UAC on Windows) and reports `source = config`
+findings with stable `CFG:<CHECK>` identifiers (AGENT_SPEC.md §6.6). Policy can disable it
+through `modules.config`.
 
 **MANDATORY:** modules are compiled into one binary during the initial release. They are
 separately identifiable (namespaced packages, per-module configuration, per-module status

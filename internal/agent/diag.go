@@ -339,6 +339,10 @@ func Diagnose(ctx context.Context, cfg Config, opts DiagOptions) (*Diagnostics, 
 	if !cfg.Collect {
 		patchStatus, patchDetail = "disabled", "collection is disabled by configuration"
 	}
+	configStatus, configDetail := "ok", "configuration auditing is enabled"
+	if !cfg.Collect {
+		configStatus, configDetail = "disabled", "collection is disabled by configuration"
+	}
 	updateStatus, updateDetail := "disabled", "no update repository is configured"
 	if cfg.UpdateURL != "" {
 		updateStatus, updateDetail = "ok", "TUF update repository is configured"
@@ -352,6 +356,7 @@ func Diagnose(ctx context.Context, cfg Config, opts DiagOptions) (*Diagnostics, 
 		ModuleDiag{Module: "core", Status: coreStatus, Detail: coreDetail},
 		ModuleDiag{Module: "inventory", Status: inventoryStatus, Detail: inventoryDetail},
 		ModuleDiag{Module: "patch", Status: patchStatus, Detail: patchDetail},
+		ModuleDiag{Module: "config", Status: configStatus, Detail: configDetail},
 		ModuleDiag{Module: "policy", Status: policyStatus, Detail: policyDetail},
 		ModuleDiag{Module: "update", Status: updateStatus, Detail: updateDetail},
 		ModuleDiag{Module: "diag", Status: "ok", Detail: "local diagnostics and support bundle are available"},

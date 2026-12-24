@@ -16,6 +16,20 @@ exists for `0.1.0-alpha.1`.
 
 ## Unreleased
 
+### Configuration auditing (increment 56, after 0.3.0-alpha.1)
+
+- Added the `config` module: read-only local checks reported as `source = config` findings
+  with stable identifiers `CFG:<CHECK>` and the existing finding schema. A failed check is
+  `open`, a passed check is `resolved`; checks that cannot be evaluated are omitted.
+  Linux checks SSH root login, password authentication, empty passwords and the permissions
+  of `/etc/ssh/sshd_config`, `/etc/shadow` and `/etc/passwd`. Windows checks firewall
+  profiles, SMBv1, the Guest account, Defender real-time protection and UAC.
+- Policy schema 1 gains the optional `modules.config` switch (additive; older agents refuse
+  a document naming it and keep their previous revision). `-diag` reports the `config`
+  module. No wire type or server state schema changes.
+- Updated `AGENT_SPEC.md` (§1, §6.6, §7, §8, §10), `ARCHITECTURE.md` (§5),
+  `COMPATIBILITY.md` (§4.6), `DEVELOPMENT.md` and `README.md`.
+
 ### Job expiry and cancellation (increment 36, after 0.3.0-alpha.1)
 
 - Added automatic job expiry: a pending job whose window closes (`not_after`, or `deadline`

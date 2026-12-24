@@ -5,15 +5,16 @@
 // protocol negotiation, and a place for each module to live.
 //
 // Implemented: token-based enrollment with a server-issued identity persisted at
-// 0600 (§4), mutual TLS and signed sync envelopes (§5), collection (§6.4), the
-// durable local queue with its ordering, retry and pressure policy (§7), policy
-// fetch and signature verification against the key pinned at enrollment (§8),
-// job execution with results (§10), the TUF update client with staged install,
-// health check and rollback (§9), and the sync loop with its backoff.
-// Not implemented in the agent, and deliberately not faked: configuration
-// auditing (§1) and local vulnerability assessment, which the management server
-// performs from the reported inventory and patch state instead. The rollout
-// that schedules an approved release across waves is server-side.
+// 0600 (§4), mutual TLS and signed sync envelopes (§5), collection (§6.4),
+// read-only configuration auditing (§6.6), the durable local queue with its
+// ordering, retry and pressure policy (§7), policy fetch and signature
+// verification against the key pinned at enrollment (§8), job execution with
+// results (§10), the TUF update client with staged install, health check and
+// rollback (§9), and the sync loop with its backoff.
+// Not implemented in the agent, and deliberately not faked: local vulnerability
+// assessment, which the management server performs from the reported inventory
+// and patch state instead. The rollout that schedules an approved release across
+// waves is server-side.
 package agent
 
 import (
@@ -79,6 +80,9 @@ type Config struct {
 	Collect bool
 	// Collector overrides the platform collector. nil means the default one.
 	Collector Collector
+	// ConfigAuditor overrides the platform configuration auditor. nil means the
+	// default one.
+	ConfigAuditor ConfigAuditor
 	// PatchScope is the Linux upgrade scope the patch collector reports:
 	// PatchScopeSecurity (default) or PatchScopeAll. It is ignored on Windows.
 	PatchScope PatchScope
@@ -113,14 +117,15 @@ type Config struct {
 
 // Agent is the endpoint agent service.
 type Agent struct {
-	cfg       Config
-	log       *slog.Logger
-	client    *http.Client
-	endpoint  *url.URL
-	uuid      string
-	collect   bool
-	collector Collector
-	attempt   int
+	cfg           Config
+	log           *slog.Logger
+	client        *http.Client
+	endpoint      *url.URL
+	uuid          string
+	collect       bool
+	collector     Collector
+	configAuditor ConfigAuditor
+	attempt       int
 	// queue holds unsynced results until the server accepts them.
 	queue *queue
 	// maxBatch is the item ceiling the server most recently set.
@@ -130,10 +135,11 @@ type Agent struct {
 	policyRevision int64
 	// policySchema is the schema version of the applied policy.
 	policySchema int
-	// inventoryEnabled and patchEnabled are the active policy's module
-	// switches. Both default to enabled.
+	// inventoryEnabled, patchEnabled and configEnabled are the active policy's
+	// module switches. All default to enabled.
 	inventoryEnabled bool
 	patchEnabled     bool
+	configEnabled    bool
 	// drainJobs asks Run for one immediate extra sync after a job ran, so its
 	// result does not wait a full interval.
 	drainJobs bool
@@ -249,6 +255,10 @@ func New(cfg Config) (*Agent, error) {
 	if collector == nil {
 		collector = newDefaultCollector(cfg.PatchScope)
 	}
+	configAuditor := cfg.ConfigAuditor
+	if configAuditor == nil {
+		configAuditor = newDefaultConfigAuditor()
+	}
 	roots, err := loadRootCAs(cfg.RootCAFile)
 	if err != nil {
 		return nil, err
@@ -271,6 +281,7 @@ func New(cfg Config) (*Agent, error) {
 		uuid:             uuid,
 		collect:          cfg.Collect,
 		collector:        collector,
+		configAuditor:    configAuditor,
 		queue:            q,
 		localLog:         local,
 		maxBatch:         v1.MaxItemsPerSync,
@@ -281,6 +292,7 @@ func New(cfg Config) (*Agent, error) {
 		renewBefore:      DefaultRenewBefore,
 		inventoryEnabled: true,
 		patchEnabled:     true,
+		configEnabled:    true,
 	}
 	if local != nil {
 		q.notify = local.record
@@ -654,6 +666,16 @@ func (a *Agent) queueCollection(ctx context.Context) (int, error) {
 		}
 		queued++
 	}
+	configFindings := 0
+	if a.configEnabled && a.configAuditor != nil {
+		for _, f := range a.configAuditor.Audit(ctx) {
+			if err := a.queue.enqueue(streamFinding, f.ItemID, f.ObservedAt, f); err != nil {
+				return queued, fmt.Errorf("queueing configuration finding: %w", err)
+			}
+			queued++
+			configFindings++
+		}
+	}
 	missing, installed := 0, 0
 	if patch != nil {
 		missing, installed = len(patch.Missing), len(patch.Installed)
@@ -661,6 +683,8 @@ func (a *Agent) queueCollection(ctx context.Context) (int, error) {
 	a.log.Debug("collection queued",
 		"inventory", inventory != nil && a.inventoryEnabled,
 		"patch", patch != nil && a.patchEnabled,
+		"config", a.configEnabled,
+		"config_findings", configFindings,
 		"missing", missing,
 		"installed", installed,
 		"queue_depth", a.queue.depth(),

@@ -229,6 +229,18 @@ wire type or policy schema changes.
 | Server state document schema 6 | Adds `group_policies` (group name → policy revision). A schema 1-5 document has none and is read and migrated on open; no existing field changes meaning. |
 | PostgreSQL migration 4 | Adds the `group_policies` table keyed by group name with a unique revision index. Applied automatically on server start. |
 
+### 4.6 Configuration audit findings (additive)
+
+Increment 56 adds the `config` module. Findings use the existing `source = config` value,
+which the v1 contract already accepts (`findings[]` requires a valid source, severity, state
+and identifier and no wire shape changes); the server upserts them on `(source, identifier)`
+like any other agent finding.
+
+| Addition | Compatibility rule |
+| --- | --- |
+| Findings with `source: config` and identifier `CFG:<CHECK>` | Additive within protocol `1`. An agent that does not implement the module reports none; the server stores and shows them like other findings, and older servers already accept the source. |
+| `modules.config` in a policy document | Optional additive field within policy schema `1`. An agent that predates it refuses the whole document (fail closed, previous revision stays active), so publish a policy without the field to a fleet that mixes old and new agents. |
+
 ## 5. Deprecation and migration policy
 
 1. A version axis is never removed in a patch release.

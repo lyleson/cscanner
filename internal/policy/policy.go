@@ -38,6 +38,7 @@ const (
 type Modules struct {
 	Inventory *bool `json:"inventory,omitempty"`
 	Patch     *bool `json:"patch,omitempty"`
+	Config    *bool `json:"config,omitempty"`
 }
 
 // Document is a policy revision. Zero means "unset" for the optional tunables;

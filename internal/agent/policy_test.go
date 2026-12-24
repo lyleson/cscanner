@@ -65,7 +65,7 @@ func TestPolicyIsVerifiedAndApplied(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := []byte(`{"schema_version":1,"revision":2,"sync_interval_seconds":120,"update_channel":"beta","retention_hours":24,"modules":{"inventory":true,"patch":false}}`)
+	raw := []byte(`{"schema_version":1,"revision":2,"sync_interval_seconds":120,"update_channel":"beta","retention_hours":24,"modules":{"inventory":true,"patch":false,"config":false}}`)
 	signature, err := key.Sign(raw)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
@@ -85,6 +85,9 @@ func TestPolicyIsVerifiedAndApplied(t *testing.T) {
 	}
 	if a.patchEnabled {
 		t.Error("patch module is still enabled after the policy disabled it")
+	}
+	if a.configEnabled {
+		t.Error("config module is still enabled after the policy disabled it")
 	}
 	if !a.inventoryEnabled {
 		t.Error("inventory module was disabled without a policy setting")

@@ -103,8 +103,8 @@ func TestDiagnoseReportsLocalStateWithoutSecrets(t *testing.T) {
 	if !strings.Contains(d.Installed.Running, "dev") || d.Installed.StagedVersion != "0.4.0" {
 		t.Errorf("installed = %+v, want the running build and staged version", d.Installed)
 	}
-	if len(d.Modules) != 6 {
-		t.Errorf("modules = %d, want 6", len(d.Modules))
+	if len(d.Modules) != 7 {
+		t.Errorf("modules = %d, want 7", len(d.Modules))
 	}
 	raw, _ := json.Marshal(d)
 	for _, secret := range []string{"PRIVATEKEYMATERIALMARKER", "CERTDATA", "CADATA", "ENROLL_TOKEN_SECRET_999"} {

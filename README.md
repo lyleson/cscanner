@@ -116,7 +116,7 @@ cscanner/
 ## 5. Getting started
 
 The server and agent build, run and talk to each other. Windows and Linux agents collect
-real inventory and patch state from the endpoint, and the server stores it and serves
+real inventory, patch state and configuration audit results from the endpoint, and the server stores it and serves
 a read-only console at `/`.
 
 Implemented today:

@@ -668,6 +668,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 53 | Group-targeted policy assignment: `-policy-group <group>=<file>` (repeatable; `policy_group` in the configuration file) publishes a signed policy revision for one device group, served to devices in that group instead of the fleet-wide `-policy`; a device in no group or in a group without a policy keeps the fleet-wide revision; revisions are unique and increasing across all streams, `GET /api/v1/policy/{revision}` serves any current revision by number, and the state document schema becomes 6 with PostgreSQL migration 4 | done |
 | 52 | Development TUF repository tool: `tools/tuf-dev` generates a throwaway local repository (`root`, `timestamp`, `snapshot`, `targets` and `targets/agent/<os>-<arch>`) with fresh non-production keys for a named package, version, platform, protocol, product and optional channel; verified by the real update client in tests | done |
 | 51 | Queue removal counters: cumulative counts of logs evicted under soft pressure, inventory snapshots shed over the hard limit and non-protected items removed by retention are kept in `queue.json` across restarts and reported by `-diag`; the agent has no inbound network port, so its health surface is the admin-only local IPC endpoint (documented in `AGENT_SPEC.md` §7.2, §10) | done |
+| 56 | Configuration auditing (`config` module): read-only checks on Linux (SSH root login, password auth, empty passwords, sshd_config/shadow/passwd permissions) and Windows (firewall profiles, SMBv1, Guest account, Defender real-time protection, UAC) report `source = config` findings with stable `CFG:<CHECK>` identifiers, open on failure and resolved on pass; policy `modules.config` can disable it, `-diag` lists the `config` module, and checks that cannot be evaluated are omitted | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -729,7 +730,7 @@ and `TestTargetProtocolCeilingIsEnforced` cover the refusals and an eligible tar
 
 Increment 32 added the agent diagnostics and support-bundle surface of `AGENT_SPEC.md` §10.
 `cscanner-agent -diag -state-dir <dir>` prints the local diagnostic snapshot: health with
-issues, module status for the six built-in modules, queue depth/bytes/pressure/oldest age
+issues, module status for the seven built-in modules, queue depth/bytes/pressure/oldest age
 (read without changing the queue), the last sync attempt, enrollment state and certificate
 expiry, TUF metadata versions and staged/installed records, and installed versions. Every
 sync attempt now writes `<state-dir>/last-sync.json` (0600) with its result, error, code and

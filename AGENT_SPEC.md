@@ -23,11 +23,11 @@ One signed, self-updating agent service per endpoint, supplying these functional
 | Diagnostics | `diag` | Included |
 | Update management | `update` | Included |
 
-**As implemented in this build:** `core`, `inventory`, `patch`, `policy`, `diag` and `update`
-are implemented and reported by `-diag` under `modules`; `vuln` assessment is performed by the
-management server from the reported inventory and patch state instead of on the endpoint; and
-`config` (configuration auditing) is not implemented yet — no collector, no policy field and no
-`modules` entry — so policy accepts only `inventory` and `patch` (§8).
+**As implemented in this build:** `core`, `inventory`, `patch`, `config`, `policy`, `diag` and
+`update` are implemented and reported by `-diag` under `modules`; `vuln` assessment is
+performed by the management server from the reported inventory and patch state instead of on
+the endpoint. Configuration auditing is read-only and policy-gated (`modules.config`, §6.6,
+§8).
 
 **MANDATORY:** modules are built into the single agent binary in the initial release. No
 independently downloadable executable plugin may be loaded. Module identifiers are stable
@@ -497,14 +497,41 @@ often. In both of those cases no credential was checked, so the request is retri
 named delay rather than treated as a refusal of the password. It is not part of the agent
 surface and an agent certificate is never sufficient to call it.
 
+### 6.6 Configuration audit findings
+
+Configuration auditing (`config`) reports read-only checks as findings with `source` `config`
+and stable identifiers `CFG:<CHECK>`. A failed check is `open`, a passed check is `resolved`,
+so fixing a setting closes the finding on the next check. `observed_at` is the check time and
+`evidence` carries the observed setting (never a secret). Checks that cannot be evaluated are
+omitted, never reported as passed. The agent never changes configuration and never runs a
+mutating command. Checks in this build:
+
+| Platform | Identifier | Severity | Fails when |
+| --- | --- | --- | --- |
+| Linux | `CFG:SSH_ROOT_LOGIN` | high | `sshd_config` sets `PermitRootLogin yes` |
+| Linux | `CFG:SSH_PASSWORD_AUTH` | medium | `sshd_config` sets `PasswordAuthentication yes` |
+| Linux | `CFG:SSH_EMPTY_PASSWORD` | high | `sshd_config` sets `PermitEmptyPasswords yes` |
+| Linux | `CFG:SSHD_CONFIG_PERMISSIONS` | medium | `/etc/ssh/sshd_config` is group/world writable |
+| Linux | `CFG:SHADOW_PERMISSIONS` | high | `/etc/shadow` is readable by group or others |
+| Linux | `CFG:PASSWD_PERMISSIONS` | medium | `/etc/passwd` is world writable |
+| Windows | `CFG:WIN_FIREWALL` | high | any Windows Firewall profile is disabled |
+| Windows | `CFG:WIN_SMBV1` | high | the SMBv1 server setting is enabled |
+| Windows | `CFG:WIN_GUEST_ACCOUNT` | medium | the built-in Guest account is enabled |
+| Windows | `CFG:WIN_DEFENDER_REALTIME` | medium | Defender real-time protection is disabled |
+| Windows | `CFG:WIN_UAC` | medium | `EnableLUA` is not 1 |
+
+When `sshd_config` is absent, the three SSH checks are reported `resolved` with evidence
+`reason=sshd_config_absent`. A script or file that cannot be read produces no finding for that
+check.
+
 ## 7. Offline-first behaviour
 
 **MANDATORY.** The agent MUST:
 
 1. Continue inventory collection, permitted local assessments, patch assessment and
    configuration auditing on the local schedule when the server is unreachable (in this build:
-   inventory and patch collection continue offline because they need no server content;
-   assessment is server-side, and configuration auditing is not implemented yet).
+   inventory, patch and configuration auditing continue offline because they need no server
+   content; vulnerability assessment is server-side).
 2. Record findings, patch information and local logs to the durable local store.
 3. Queue results locally with the production timestamp and device identity preserved.
 4. Retry server communication automatically using exponential backoff with jitter, capped
@@ -621,9 +648,12 @@ an agent cannot move itself to another policy. Policy fetch serves any current r
 or group) by number; the sync response decides which revision a device must apply. The v1 schema is closed: it accepts
 only `schema_version`, `revision`, `issued_at`, `sync_interval_seconds` (60–86400),
 `update_channel` (`stable`/`beta`/`lts`), `retention_hours` (1–8760, or `-1` to disable) and
-`modules` (`inventory`, `patch`). Unknown fields and unknown schema versions are refused rather
+`modules` (`inventory`, `patch`, `config`). Unknown fields and unknown schema versions are refused rather
 than partially applied. Applied settings reach the sync interval, update channel, queue retention
-and module enablement. No field can name a command, path or download.
+and module enablement. No field can name a command, path or download. Configuration auditing is
+enabled by default and switched by `modules.config`; the optional field is additive within
+schema 1, and an older agent that does not know it refuses the whole document (fail closed,
+previous revision stays active).
 
 ### 8.1 Job dispatch and results
 
@@ -826,7 +856,7 @@ unchanged; after an accepted rotation, later rotations are authorised by the new
 local state directory or the running agent's admin-only local IPC endpoint.
 `cscanner-agent -diag -state-dir <dir>`
 prints `Diagnostics` JSON with local health, module status for `core`, `inventory`, `patch`,
-`policy`, `update` and `diag`, queue depth/bytes/pressure/oldest age and the cumulative
+`config`, `policy`, `update` and `diag`, queue depth/bytes/pressure/oldest age and the cumulative
 eviction and retention removal counts (read without mutating the queue), the last sync
 attempt (success or failure, recorded in `<state-dir>/last-sync.json`, including the last
 measured clock offset),

@@ -17,7 +17,7 @@ func TestParseAcceptsADocumentedPolicy(t *testing.T) {
 		"sync_interval_seconds": 900,
 		"update_channel": "beta",
 		"retention_hours": 24,
-		"modules": {"inventory": true, "patch": false}
+		"modules": {"inventory": true, "patch": false, "config": false}
 	}`))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -30,6 +30,9 @@ func TestParseAcceptsADocumentedPolicy(t *testing.T) {
 	}
 	if doc.Modules == nil || doc.Modules.Patch == nil || *doc.Modules.Patch {
 		t.Errorf("modules = %+v, want patch disabled and the explicit value kept", doc.Modules)
+	}
+	if doc.Modules == nil || doc.Modules.Config == nil || *doc.Modules.Config {
+		t.Errorf("modules = %+v, want config disabled and the explicit value kept", doc.Modules)
 	}
 }
 
