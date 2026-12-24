@@ -190,8 +190,9 @@ func operatorThrottled(w http.ResponseWriter, r *http.Request, retry time.Durati
 }
 
 // requireAdmin returns the authenticated account when it may perform an
-// administrative action. A viewer is refused with 403 and the refusal is
-// audited; the action is never performed on a role check that did not pass.
+// administrative action. A viewer, or an admin whose optional actions list
+// does not name the action, is refused with 403 and the refusal is audited; the
+// action is never performed on a check that did not pass.
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request, action, target string) (accounts.Account, bool) {
 	acct, ok := operatorFrom(r.Context())
 	if !ok {
@@ -199,8 +200,12 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request, action, ta
 		s.challengeOperator(w, r)
 		return accounts.Account{}, false
 	}
-	if acct.Role == accounts.RoleAdmin {
+	if acct.AllowsAction(action) {
 		return acct, true
+	}
+	detail := "the " + string(acct.Role) + " role does not allow this action"
+	if acct.Role == accounts.RoleAdmin {
+		detail = "the account's actions list does not include " + action
 	}
 	s.appendAudit(w, r, audit.Event{
 		Actor:   acct.Username,
@@ -208,7 +213,7 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request, action, ta
 		Action:  action,
 		Target:  target,
 		Outcome: audit.OutcomeRefused,
-		Detail:  "the " + string(acct.Role) + " role does not allow this action",
+		Detail:  detail,
 	})
 	writeError(w, http.StatusForbidden, protocol.CodeForbidden,
 		"this account's role does not allow that action")

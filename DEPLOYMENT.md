@@ -302,7 +302,11 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
   the file, followed by a restart) to scope it to devices in those groups and to those device
   ids: it then sees only those devices, may act on them (an admin) and is refused fleet-wide
   views and decisions with `403 forbidden`. When both lists are set, a device must be in a
-  listed group and in the device list.
+  listed group and in the device list. An `admin` account may also carry an optional
+  `"actions":["release.approve","finding.triage"]` list (edited in the file, followed by a
+  restart): it may take only the named administrative actions and is refused any other with
+  `403 forbidden`. The names are the audit action names listed in `SECURITY.md` §3.4; the
+  list never grants an action to a `viewer`, and an admin with no list keeps every action.
 - `-policy <file>` publishes the fleet-wide policy revision. `-policy-group <group>=<file>`
   (repeatable; one `policy_group` value in the configuration file) publishes a revision for one
   device group: devices in that group are offered it in their sync response, and every other

@@ -307,8 +307,12 @@ the other.
 - Operator accounts carry an `admin` or `viewer` role and optional `groups` and `devices`
   lists: an account with either list sees only devices that satisfy its scope and may act
   only on them, a device must satisfy both lists when both are set, and fleet-wide actions
-  and views are refused for it (SECURITY.md §3.4). Authorization is by role and device scope
-  only; there is no per-action or per-finding permission model. Operator lockout sources
+  and views are refused for it (SECURITY.md §3.4). An admin account may also carry an
+  optional `actions` list, which limits its administrative actions to the named ones (the
+  audit action names of those calls); an action outside the list is refused with `403`
+  and recorded. The list is a restriction: a `viewer` still cannot act, and an admin with
+  no list keeps every action. Authorization is by role, device scope and action scope;
+  there is no per-finding permission model. Operator lockout sources
   and audit remote addresses use the connection peer unless that peer is a configured trusted
   reverse proxy (`-trusted-proxies`), in which case the rightmost untrusted `X-Forwarded-For`
   hop is used. The agent's

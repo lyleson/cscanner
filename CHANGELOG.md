@@ -13,6 +13,21 @@ and what remains for a production release. The `0.3.0-alpha.1` GitHub prerelease
 New public releases still need the owner's
 explicit approval.
 
+## Unreleased (after 0.4.0-alpha.3)
+
+### Per-action operator account scope (increment 59)
+
+- An admin account in `users.json` may carry an optional `actions` list naming the
+  administrative actions it may take. The names are the audit action names of those calls
+  (`device.revoke`, `device.approve`, `device.group`, `job.assign`, `job.cancel`,
+  `finding.triage`, `release.approve`, `release.reject`, `rollout.start`, `rollout.halt`,
+  `rollout.resume`, `rollout.cancel`, `vuln_intel.refresh`). An action outside the list is
+  refused with `403 forbidden` and recorded under the attempted action with the reason.
+  Unknown or duplicate names are refused at load. The list is a restriction and never
+  grants an action to a `viewer`; an admin with no list keeps every action.
+- Documented in `SECURITY.md` §3.4, `ARCHITECTURE.md` §4.4, `DEPLOYMENT.md`, `README.md`,
+  `COMPATIBILITY.md` §4.9 and `DEVELOPMENT.md`.
+
 ## Laboratory release 0.4.0-alpha.3 (published as GitHub prereleases, 2026-12-24)
 
 Release `0.4.0-alpha.3` is the laboratory release after `0.4.0-alpha.2`. It ships the three

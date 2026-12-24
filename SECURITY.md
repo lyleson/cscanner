@@ -145,8 +145,15 @@ These are permanent requirements from the project's architectural mandates.
   refused with `403 forbidden`. Both lists are restrictions: with both set a device must be in
   a listed group and in the device list. Scope refusals are recorded in the audit trail, as
   `access.refused` for a fleet-wide read and under the attempted action for a device or
-  fleet-wide change; an account with neither list is unrestricted, as before. Authorization
-  is by role and device scope only; there is no per-action or per-finding permission model.
+  fleet-wide change; an account with neither list is unrestricted, as before. An admin
+  account may also carry an optional `actions` list naming the administrative actions it
+  may take (`device.revoke`, `device.approve`, `device.group`, `job.assign`, `job.cancel`,
+  `finding.triage`, `release.approve`, `release.reject`, `rollout.start`, `rollout.halt`,
+  `rollout.resume`, `rollout.cancel`, `vuln_intel.refresh`): it may take only those
+  actions, and any other action is refused with `403 forbidden` and recorded under the
+  attempted action. The list is a restriction, never a grant: it does not let a `viewer`
+  act, and an admin with no list keeps every action. Authorization is by role, device
+  scope and action scope; there is no per-finding permission model.
   Behind an unconfigured reverse
   proxy every operator still appears to come from the proxy's address and shares one bucket;
   listing the proxy's address or range in `trusted_proxies` gives each forwarded client its

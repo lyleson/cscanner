@@ -33,6 +33,9 @@ const (
 	testDeviceAdminPassword  = "dana-operator-password-01"
 	testDeviceViewerUser     = "dina"
 	testDeviceViewerPassword = "dina-operator-password-01"
+
+	testActionAdminUser     = "ari"
+	testActionAdminPassword = "ari-operator-password-001"
 )
 
 // sharedTestAccounts hashes the two test passwords once for the whole test
@@ -45,19 +48,22 @@ var sharedTestAccounts = sync.OnceValue(func() *accounts.Set {
 		pass    string
 		groups  []string
 		devices []string
+		actions []string
 	}{
-		{testAdminUser, accounts.RoleAdmin, testAdminPassword, nil, nil},
-		{testViewerUser, accounts.RoleViewer, testViewerPassword, nil, nil},
-		{testScopedAdminUser, accounts.RoleAdmin, testScopedAdminPassword, []string{"ring-a"}, nil},
-		{testScopedViewerUser, accounts.RoleViewer, testScopedViewerPassword, []string{"ring-a"}, nil},
-		{testDeviceAdminUser, accounts.RoleAdmin, testDeviceAdminPassword, nil, []string{"device-dev-a"}},
-		{testDeviceViewerUser, accounts.RoleViewer, testDeviceViewerPassword, nil, []string{"device-dev-a"}},
+		{testAdminUser, accounts.RoleAdmin, testAdminPassword, nil, nil, nil},
+		{testViewerUser, accounts.RoleViewer, testViewerPassword, nil, nil, nil},
+		{testScopedAdminUser, accounts.RoleAdmin, testScopedAdminPassword, []string{"ring-a"}, nil, nil},
+		{testScopedViewerUser, accounts.RoleViewer, testScopedViewerPassword, []string{"ring-a"}, nil, nil},
+		{testDeviceAdminUser, accounts.RoleAdmin, testDeviceAdminPassword, nil, []string{"device-dev-a"}, nil},
+		{testDeviceViewerUser, accounts.RoleViewer, testDeviceViewerPassword, nil, []string{"device-dev-a"}, nil},
+		{testActionAdminUser, accounts.RoleAdmin, testActionAdminPassword, nil, nil,
+			[]string{accounts.ActionReleaseApprove, accounts.ActionDeviceRevoke}},
 	} {
 		hash, err := accounts.HashPassword(a.pass)
 		if err != nil {
 			panic("hashing the test operator password: " + err.Error())
 		}
-		if err := set.Add(accounts.Account{Username: a.name, Role: a.role, PasswordHash: hash, Groups: a.groups, Devices: a.devices}); err != nil {
+		if err := set.Add(accounts.Account{Username: a.name, Role: a.role, PasswordHash: hash, Groups: a.groups, Devices: a.devices, Actions: a.actions}); err != nil {
 			panic("building the test operator accounts: " + err.Error())
 		}
 	}
@@ -98,6 +104,10 @@ func deviceAdminAuth() map[string]string {
 
 func deviceViewerAuth() map[string]string {
 	return map[string]string{"Authorization": basicAuth(testDeviceViewerUser, testDeviceViewerPassword)}
+}
+
+func actionAdminAuth() map[string]string {
+	return map[string]string{"Authorization": basicAuth(testActionAdminUser, testActionAdminPassword)}
 }
 
 // newOperatorServer is a local server with the console closed by accounts and no
@@ -475,6 +485,68 @@ func TestViewerCannotAdminister(t *testing.T) {
 	}
 	if resp, payload := syncAs(t, srv, device, syncBodyFor(device.ID)); resp.StatusCode != http.StatusOK {
 		t.Fatalf("the device can no longer sync after a refused revocation: %d: %s", resp.StatusCode, payload)
+	}
+}
+
+// An admin whose optional actions list names only some actions may take those
+// and no others: an allowed action succeeds, a disallowed one is refused with
+// 403 and recorded, and reading the fleet still works.
+func TestActionScopedAdminIsLimitedToItsActions(t *testing.T) {
+	srv, _, _, _, path := newEnrolledServerWith(t)
+	device := enrollDevice(t, srv)
+	approve := `{"channel":"stable","release":"0.3.0","sha256":"` + testApprovalSHA + `"}`
+	reject := `{"channel":"stable","release":"0.4.0","sha256":"` + testApprovalSHA + `","state":"rejected"}`
+
+	resp, body := post(t, srv, v1.PathReleases, approve, actionAdminAuth())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("action-scoped admin approval status = %d, want 201; body: %s", resp.StatusCode, body)
+	}
+	resp, body = post(t, srv, v1.PathRevoke,
+		`{"device_id":"`+device.ID+`","reason":"retired"}`, actionAdminAuth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("action-scoped admin revoke status = %d, want 200; body: %s", resp.StatusCode, body)
+	}
+
+	resp, body = post(t, srv, v1.PathReleases, reject, actionAdminAuth())
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("action-scoped admin reject status = %d, want 403; body: %s", resp.StatusCode, body)
+	}
+	assertErrorCode(t, body, protocol.CodeForbidden)
+	resp, body = post(t, srv, "/api/v1/admin/jobs",
+		`{"device_id":"`+device.ID+`","kind":"collect"}`, actionAdminAuth())
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("action-scoped admin job status = %d, want 403; body: %s", resp.StatusCode, body)
+	}
+	assertErrorCode(t, body, protocol.CodeForbidden)
+
+	readReq, err := http.NewRequest(http.MethodGet, srv.URL+v1.PathDevices, nil)
+	if err != nil {
+		t.Fatalf("building the device list request: %v", err)
+	}
+	readReq.Header.Set("Authorization", actionAdminAuth()["Authorization"])
+	readResp, err := srv.Client().Do(readReq)
+	if err != nil {
+		t.Fatalf("GET %s: %v", v1.PathDevices, err)
+	}
+	readResp.Body.Close()
+	if readResp.StatusCode != http.StatusOK {
+		t.Fatalf("action-scoped admin device list status = %d, want 200", readResp.StatusCode)
+	}
+
+	records := readTrail(t, path)
+	for _, action := range []string{audit.ActionReleaseApprove, audit.ActionDeviceRevoke} {
+		if _, ok := findRecord(records, testActionAdminUser, action, audit.OutcomeAllowed); !ok {
+			t.Errorf("no allowed %s record for %s: %+v", action, testActionAdminUser, records)
+		}
+	}
+	for _, action := range []string{audit.ActionReleaseReject, audit.ActionJobAssign} {
+		rec, ok := findRecord(records, testActionAdminUser, action, audit.OutcomeRefused)
+		if !ok {
+			t.Fatalf("no refused %s record for %s: %+v", action, testActionAdminUser, records)
+		}
+		if rec.Role != string(accounts.RoleAdmin) || !strings.Contains(rec.Detail, "actions list") {
+			t.Errorf("%s refusal = %+v, want the admin role and the actions-list reason", action, rec)
+		}
 	}
 }
 

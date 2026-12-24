@@ -743,6 +743,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 56 | Configuration auditing (`config` module): read-only checks on Linux (SSH root login, password auth, empty passwords, sshd_config/shadow/passwd permissions) and Windows (firewall profiles, SMBv1, Guest account, Defender real-time protection, UAC) report `source = config` findings with stable `CFG:<CHECK>` identifiers, open on failure and resolved on pass; policy `modules.config` can disable it, `-diag` lists the `config` module, and checks that cannot be evaluated are omitted | done |
 | 57 | Policy drift view: the device view (`GET /api/v1/devices`) compares the policy revision each device last reported holding with the revision the server offers it (`policy_state` is `current`, `behind`, `ahead` or `none` when no policy is published, with `policy_offered_revision`), computed on read; the console shows the state in a Policy column with a `Policy drift` filter, and `cscanner-cli policy drift` prints the drifted devices; both are read-only and write no audit record | done |
 | 58 | Findings export: read-only `GET /api/v1/admin/findings/export` returns the merged findings of the devices in the account's scope as JSON (`format=json`, the default) or CSV (`format=csv`), flattened with the device id, group, platform and OS; either role may read it, scoped accounts see only their devices, reading writes no audit record, and CSV cells that look like spreadsheet formulas are prefixed with an apostrophe; `cscanner-cli findings export [-format json|csv]` prints the same export | done |
+| 59 | Per-action operator account scope: an optional `actions` list on an admin account in `users.json` limits it to the named administrative actions (the audit action names: `device.revoke`, `device.approve`, `device.group`, `job.assign`, `job.cancel`, `finding.triage`, `release.approve`, `release.reject`, `rollout.start`, `rollout.halt`, `rollout.resume`, `rollout.cancel`, `vuln_intel.refresh`); any other action is refused with the existing `403 forbidden` code and recorded under the attempted action; unknown or duplicate names are refused at load; the list is a restriction and never grants an action to a viewer; an admin with no list keeps every action | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -1132,6 +1133,23 @@ fleet-wide sections, and the page can only read the assignments. README and AGEN
 say the console renders policy assignments while jobs stay API-only. Covered by
 `TestGroupPolicyIsAssignedByTheDevicesGroup` (the rendered page) and
 `TestGroupPolicyOverridesTheFleetPolicyAndPersists` (assignment order and publish time).
+
+Increment 59 added per-action scope for operator accounts. `SECURITY.md` §3.4 and
+`ARCHITECTURE.md` §4.4 said authorization was by role and device scope only, with no
+per-action model. An admin account in `users.json` may now carry an optional `actions` list
+naming the administrative actions it may take: the names are the audit action names of
+those calls (`device.revoke`, `device.approve`, `device.group`, `job.assign`, `job.cancel`,
+`finding.triage`, `release.approve`, `release.reject`, `rollout.start`, `rollout.halt`,
+`rollout.resume`, `rollout.cancel`, `vuln_intel.refresh`), listed in the `accounts` package
+next to the role. Every action route already passed its audit action name to
+`requireAdmin`; that check now asks `Account.AllowsAction`, so the rule lives in one place.
+A viewer still cannot act even if the list names actions, an admin with no list keeps every
+action, and an unknown or duplicate name is refused when the file loads. An action outside
+the list is refused with the existing `403 forbidden` code and recorded under the attempted
+action with the reason that the actions list does not include it. Per-finding permissions
+stay out of scope. Covered by `TestAccountActionsScopeTheAccount`,
+`TestKnownActionsMatchTheAuditActions` (the list and the audit constants cannot drift
+apart) and `TestActionScopedAdminIsLimitedToItsActions`.
 
 Increment 58 added the read-only findings export. Findings live in three per-device lists
 (agent findings, the patch assessment and the vulnerability assessment) and were only

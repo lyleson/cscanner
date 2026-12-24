@@ -5,8 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
+
+	"cscanner/internal/audit"
 )
 
 // PBKDF2 is implemented in-tree, so it is checked against vectors produced by an
@@ -275,6 +278,76 @@ func TestAccountDevicesScopeTheAccount(t *testing.T) {
 	}
 	if err := set.Add(Account{Username: "empty", Role: RoleAdmin, PasswordHash: hash, Devices: []string{""}}); err == nil {
 		t.Error("Add accepted an empty device id")
+	}
+}
+
+func TestAccountActionsScopeTheAccount(t *testing.T) {
+	hash := mustHash(t)
+	set := New()
+	if err := set.Add(Account{
+		Username: "ari", Role: RoleAdmin, PasswordHash: hash,
+		Actions: []string{" release.approve ", ActionDeviceRevoke},
+	}); err != nil {
+		t.Fatalf("Add with actions: %v", err)
+	}
+	got, ok := set.Lookup("ari")
+	if !ok {
+		t.Fatalf("Lookup(ari) = %+v, %v; want the account", got, ok)
+	}
+	if len(got.Actions) != 2 || got.Actions[0] != ActionDeviceRevoke || got.Actions[1] != "release.approve" {
+		t.Errorf("actions = %v, want sorted device.revoke, release.approve", got.Actions)
+	}
+	for action, want := range map[string]bool{
+		ActionDeviceRevoke:     true,
+		ActionReleaseApprove:   true,
+		ActionReleaseReject:    false,
+		ActionJobAssign:        false,
+		ActionFindingTriage:    false,
+		ActionVulnIntelRefresh: false,
+	} {
+		if got.AllowsAction(action) != want {
+			t.Errorf("AllowsAction(%q) = %v, want %v", action, got.AllowsAction(action), want)
+		}
+	}
+
+	unrestricted := Account{Username: "alice", Role: RoleAdmin}
+	if !unrestricted.AllowsAction(ActionJobAssign) || !unrestricted.AllowsAction("any.action") {
+		t.Error("an admin with no actions list must allow every action")
+	}
+	viewer := Account{Username: "vic", Role: RoleViewer}
+	if viewer.AllowsAction(ActionJobAssign) {
+		t.Error("a viewer must not be allowed an action")
+	}
+	// An actions list never grants an action to a viewer.
+	if (Account{Username: "vic", Role: RoleViewer, Actions: []string{ActionJobAssign}}).AllowsAction(ActionJobAssign) {
+		t.Error("an actions list must not grant an action to a viewer")
+	}
+
+	if err := set.Add(Account{Username: "bad", Role: RoleAdmin, PasswordHash: hash, Actions: []string{"job.delete"}}); err == nil {
+		t.Error("Add accepted an unknown action")
+	}
+	if err := set.Add(Account{Username: "dup", Role: RoleAdmin, PasswordHash: hash, Actions: []string{ActionJobAssign, ActionJobAssign}}); err == nil {
+		t.Error("Add accepted a duplicate action")
+	}
+	if err := set.Add(Account{Username: "empty", Role: RoleAdmin, PasswordHash: hash, Actions: []string{""}}); err == nil {
+		t.Error("Add accepted an empty action")
+	}
+}
+
+// The names an actions list may use must be exactly the audit action names of
+// the administrative calls, so an operator writes in the file the same names
+// the trail records.
+func TestKnownActionsMatchTheAuditActions(t *testing.T) {
+	want := []string{
+		audit.ActionDeviceApprove, audit.ActionDeviceGroup, audit.ActionDeviceRevoke,
+		audit.ActionFindingTriage, audit.ActionJobAssign, audit.ActionJobCancel,
+		audit.ActionReleaseApprove, audit.ActionReleaseReject, audit.ActionRolloutCancel,
+		audit.ActionRolloutHalt, audit.ActionRolloutResume, audit.ActionRolloutStart,
+		audit.ActionVulnIntelRefresh,
+	}
+	sort.Strings(want)
+	if got := KnownActions(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("KnownActions() = %v, want %v", got, want)
 	}
 }
 

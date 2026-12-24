@@ -30,11 +30,59 @@ import (
 type Role string
 
 const (
-	// RoleAdmin may read the fleet, revoke a device and assign work.
+	// RoleAdmin may read the fleet, revoke a device and assign work. An optional
+	// actions list on the account can limit which administrative actions it may
+	// take (SECURITY.md §3.4).
 	RoleAdmin Role = "admin"
 	// RoleViewer may read the fleet and nothing else.
 	RoleViewer Role = "viewer"
 )
+
+// Administrative actions an account's optional actions list may name. They are
+// the same names the audit trail records for these actions, so an audit record
+// and an actions list speak the same language.
+const (
+	ActionDeviceRevoke     = "device.revoke"
+	ActionDeviceApprove    = "device.approve"
+	ActionDeviceGroup      = "device.group"
+	ActionJobAssign        = "job.assign"
+	ActionJobCancel        = "job.cancel"
+	ActionFindingTriage    = "finding.triage"
+	ActionReleaseApprove   = "release.approve"
+	ActionReleaseReject    = "release.reject"
+	ActionRolloutStart     = "rollout.start"
+	ActionRolloutHalt      = "rollout.halt"
+	ActionRolloutResume    = "rollout.resume"
+	ActionRolloutCancel    = "rollout.cancel"
+	ActionVulnIntelRefresh = "vuln_intel.refresh"
+)
+
+// knownActions is every action an actions list may name.
+var knownActions = map[string]bool{
+	ActionDeviceRevoke:     true,
+	ActionDeviceApprove:    true,
+	ActionDeviceGroup:      true,
+	ActionJobAssign:        true,
+	ActionJobCancel:        true,
+	ActionFindingTriage:    true,
+	ActionReleaseApprove:   true,
+	ActionReleaseReject:    true,
+	ActionRolloutStart:     true,
+	ActionRolloutHalt:      true,
+	ActionRolloutResume:    true,
+	ActionRolloutCancel:    true,
+	ActionVulnIntelRefresh: true,
+}
+
+// KnownActions returns the actions an actions list may name, sorted.
+func KnownActions() []string {
+	out := make([]string, 0, len(knownActions))
+	for a := range knownActions {
+		out = append(out, a)
+	}
+	sort.Strings(out)
+	return out
+}
 
 const (
 	// DefaultIterations is the PBKDF2 work factor new hashes are created with.
@@ -52,12 +100,36 @@ const (
 // account to the devices whose recorded group is one of these, and Devices,
 // when non-empty, scopes it to those device ids (SECURITY.md §3.4). An account
 // with neither is unrestricted; with both, a device must satisfy both lists.
+// Actions, when non-empty on an admin account, limits the administrative actions
+// the account may take to those named; it is a restriction and never grants an
+// action to a viewer.
 type Account struct {
 	Username     string   `json:"username"`
 	Role         Role     `json:"role"`
 	PasswordHash string   `json:"password_hash"`
 	Groups       []string `json:"groups,omitempty"`
 	Devices      []string `json:"devices,omitempty"`
+	Actions      []string `json:"actions,omitempty"`
+}
+
+// AllowsAction reports whether the account's role and optional actions list
+// allow an administrative action. A viewer never acts, whatever its list says.
+// An admin with no actions list may take every action; one with a list may take
+// only the actions it names. Like the device lists, the actions list is a
+// restriction, never a grant.
+func (a Account) AllowsAction(action string) bool {
+	if a.Role != RoleAdmin {
+		return false
+	}
+	if len(a.Actions) == 0 {
+		return true
+	}
+	for _, x := range a.Actions {
+		if x == action {
+			return true
+		}
+	}
+	return false
 }
 
 // Scoped reports whether the account is limited to particular devices, by
@@ -244,7 +316,25 @@ func (s *Set) Add(a Account) error {
 		}
 		sort.Strings(devices)
 	}
-	s.byName[name] = Account{Username: name, Role: a.Role, PasswordHash: hash, Groups: groups, Devices: devices}
+	var actions []string
+	if len(a.Actions) > 0 {
+		seen := make(map[string]bool, len(a.Actions))
+		actions = make([]string, 0, len(a.Actions))
+		for _, act := range a.Actions {
+			act = strings.TrimSpace(act)
+			if !knownActions[act] {
+				return fmt.Errorf("account %q: unknown action %q (known actions are %s)",
+					name, act, strings.Join(KnownActions(), ", "))
+			}
+			if seen[act] {
+				return fmt.Errorf("account %q: action %q is listed twice", name, act)
+			}
+			seen[act] = true
+			actions = append(actions, act)
+		}
+		sort.Strings(actions)
+	}
+	s.byName[name] = Account{Username: name, Role: a.Role, PasswordHash: hash, Groups: groups, Devices: devices, Actions: actions}
 	return nil
 }
 

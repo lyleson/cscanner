@@ -278,6 +278,15 @@ policy schema or server state schema changes.
 | `GET /api/v1/admin/findings/export` (`?format=json` or `?format=csv`, default `json`) | Operator-only, additive API. Either role may read it; a scoped account sees only its own devices. Reading it changes nothing and writes no audit record. The JSON body is `FindingsExportView` in the v1 protocol package; the CSV has the same rows and sort order. |
 | CLI `findings export [-format json|csv]` | Operator-only read surface over the same endpoint; adds no privilege. |
 
+### 4.9 Per-action operator account scope (additive)
+
+Increment 59 adds an optional `actions` list to an operator account in `users.json`. No
+agent wire type, policy schema, server state schema or PostgreSQL migration changes.
+
+| Addition | Compatibility rule |
+| --- | --- |
+| Optional `actions` list on an operator account | An account without the field keeps its role's full behaviour, so an existing `users.json` is read unchanged. An unknown or duplicate action name is refused at load. A listed action gives an admin only those actions; an action outside the list is refused with the existing `403 forbidden` code, so no wire shape or error code changes. The list is a restriction and never grants an action to a `viewer`. |
+
 ## 5. Deprecation and migration policy
 
 1. A version axis is never removed in a patch release.

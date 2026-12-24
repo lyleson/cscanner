@@ -342,7 +342,9 @@ be open; `-allow-unauthenticated-nonloopback` accepts that exposure explicitly. 
 console and `GET /api/v1/devices` require an operator account and agent sync requires mutual
 TLS and a signed envelope. Accounts are per-operator, carry an `admin` or `viewer` role and may
 carry an optional `groups` list that scopes the account to its device groups (device view and
-console filtered, device actions limited, fleet-wide views and decisions refused). See
+console filtered, device actions limited, fleet-wide views and decisions refused), and an
+admin account may carry an optional `actions` list that limits it to the named
+administrative actions. See
 [`SECURITY.md`](SECURITY.md) §3 for the full authorization rules and what is still missing
 before exposing the server.
 Behind a reverse proxy, pass its address or CIDR range in `-trusted-proxies` (or
