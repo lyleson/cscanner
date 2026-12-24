@@ -8,14 +8,23 @@ release; those published packages keep `Maintainer: Kline` without the email). U
 laboratory packages are approved for controlled testing and
 trusted signing is deferred to production. `DEVELOPMENT.md` §10 records the owner decisions
 and what remains for a production release. The `0.3.0-alpha.1` GitHub prereleases were published on
-2026-12-22 with the owner's explicit approval. The next laboratory release, `0.4.0-alpha.1`, was published as GitHub prereleases on
-2026-12-24 with the owner's explicit approval (see below).
+2026-12-22 with the owner's explicit approval. The `0.4.0-alpha.1` GitHub prereleases were published on
+2026-12-24 with the owner's explicit approval. The next laboratory release, `0.4.0-alpha.2`, is prepared on
+2026-12-24 with the owner's approval to publish (see below).
 New public releases still need the owner's
 explicit approval. The earlier laboratory tags `server-v0.1.0-alpha.1`, `win-agent-v0.1.0-alpha.1` and
 `linux-agent-v0.1.0-alpha.1` are pushed to `origin` and remain unchanged; no GitHub release
 exists for `0.1.0-alpha.1`.
 
-## Unreleased
+## Laboratory release 0.4.0-alpha.2 (prepared 2026-12-24)
+
+Release `0.4.0-alpha.2` is the laboratory release after `0.4.0-alpha.1`. It ships the three
+products together for controlled testing and adds increment 57: the read-only policy drift
+view in the device view, the console and the CLI. Agent protocol stays v1, server state
+schema stays 6 and policy schema stays 1; the change is additive and read-only. MSI
+ProductVersion maps `0.4.0-alpha.2` to `0.4.0.2`; RPM Version maps it to
+`0.4.0~alpha.2`; Debian and the server image tag keep `0.4.0-alpha.2`. Unsigned laboratory
+build; trusted signing is still deferred to production.
 
 ### Policy drift view (increment 57, after 0.4.0-alpha.1)
 

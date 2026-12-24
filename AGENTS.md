@@ -107,7 +107,7 @@ These decisions are recorded with the owner's approval. They do not weaken §2.
   is **Kline**. The maintainer email is pinlocknet@gmail.com (owner-confirmed 2026-12-21) and
   must not be replaced with an invented one. The MIT licence and existing contributor
   attribution are preserved.
-- The first laboratory release is `0.1.0-alpha.1`, with its tags and artifacts unchanged. The `0.2.0-alpha.1` GitHub prereleases were published on 2026-12-21 (unsigned). The `0.3.0-alpha.1` GitHub prereleases were published on 2026-12-22 with the owner's approval (unsigned). The `0.4.0-alpha.1` GitHub prereleases were published on 2026-12-24 with the owner's approval (unsigned); the production release target is `1.0.0`.
+- The first laboratory release is `0.1.0-alpha.1`, with its tags and artifacts unchanged. The `0.2.0-alpha.1` GitHub prereleases were published on 2026-12-21 (unsigned). The `0.3.0-alpha.1` GitHub prereleases were published on 2026-12-22 with the owner's approval (unsigned). The `0.4.0-alpha.1` GitHub prereleases were published on 2026-12-24 with the owner's approval (unsigned). The next laboratory release is `0.4.0-alpha.2` (prepared 2026-12-24 with the owner's approval to publish, unsigned); the production release target is `1.0.0`.
 - Trusted code signing is deferred until the production release. Unsigned laboratory
   packages are approved for controlled testing; `scripts/sign-windows.ps1` and the signing
   steps stay in place and are not removed.
