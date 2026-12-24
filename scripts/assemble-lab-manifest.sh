@@ -6,7 +6,7 @@
 # and every acceptance evidence file. It never publishes anything.
 set -euo pipefail
 root=${1:?pass the directory containing downloaded workflow artifacts}
-version=${2:-0.4.0-alpha.3}
+version=${2:-0.4.0-alpha.4}
 root=$(cd -- "$root" && pwd)
 cd "$root"
 mkdir -p dist/acceptance
