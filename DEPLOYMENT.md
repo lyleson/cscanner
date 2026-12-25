@@ -192,8 +192,11 @@ docker run -d --name cscanner-server -p 8443:8443 \
   device in a group; an empty `group` takes it out. A wave with `promote_on_health` stays
   `blocked` until the wave before it is complete and reported no failure, and its devices are
   not offered the release until then. The console at `/` shows the same decisions and every
-  plan's waves — targets, windows, state, progress and failures — read-only; approve and plan
-  through the API or `cscanner-cli` ([`README.md`](README.md) §5). Publish 8443 to the
+  plan's waves — targets, windows, state, progress and failures — and offers forms for the
+  actions an account may take there: assign or cancel a `collect` job, approve or reject a
+  release, triage a finding and approve a pending enrollment. Those forms use the same
+  handlers, checks and audit records as the API; plan or change rollouts through the API or
+  `cscanner-cli` ([`README.md`](README.md) §5). Publish 8443 to the
   management network only
   ([`DEVELOPMENT.md`](DEVELOPMENT.md) §10).
 - Monitoring: `GET /readyz` is open, like `/healthz`, and carries no device data. It reports
@@ -413,7 +416,7 @@ cscanner-agent -server https://cscanner.example.internal -state-dir /var/lib/csc
 - [ ] Data-directory backups encrypted and tested with `-restore` (§6).
 - [ ] Time synchronisation (NTP/chrony) on server and endpoints; skew is reported by agents.
 - [ ] Administrators use individual accounts with MFA at the proxy or identity layer if available.
-- [x] Console sessions require re-authentication for high-impact actions (release approval, key rotation). There is no console session to re-authenticate: the console at `/` is read-only, and every administrative API or CLI request carries the operator's Basic credentials and is verified on that request, so release approval, rollout changes, revocation and triage already require the credential each time. Key rotation is an out-of-band operation with offline keys (`UPGRADE.md`). If a session cookie or a UI write action is ever added, require re-authentication for these actions.
+- [x] Console sessions require re-authentication for high-impact actions (release approval, key rotation). There is no console session to re-authenticate: every console read and every console form post carries the operator's Basic credentials and is verified on that request, and a form post also needs the account's per-account form token. Release approval, job assignment and cancellation, finding triage and enrollment approval from the console or the API therefore check the credential, role, device scope and actions list each time and are audited each time. Rollout changes and key rotation stay on the API, CLI or offline procedure. If a session cookie is ever added, require re-authentication for these actions.
 
 ## 6. Backup and restore
 

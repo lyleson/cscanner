@@ -13,6 +13,28 @@ and what remains for a production release. The `0.3.0-alpha.1` GitHub prerelease
 New public releases still need the owner's
 explicit approval.
 
+## Unreleased (after 0.4.0-alpha.4)
+
+### Console write actions (increment 60)
+
+- The console at `/` now carries plain HTML write forms (no script) for the actions an
+  operator may take from the page: assigning and cancelling a `collect` job, approving or
+  rejecting a release, acknowledging, accepting as an exception or reopening a vulnerability
+  finding, and approving a pending enrollment. Each form posts to `/console/jobs`,
+  `/console/jobs/cancel`, `/console/releases`, `/console/findings` or
+  `/console/device-approve` on the same server, and the handler hands it to the same admin API
+  handler, so validation, role, device scope, actions-list check and audit records are the
+  API's own. Forms appear only for accounts whose role, scope and actions list allow the
+  action; a viewer sees none.
+- Every form carries a per-account token (an HMAC of the user name keyed with the stored
+  PBKDF2 hash). A form post with a missing or wrong token is refused with `403 forbidden` and
+  recorded as `access.refused` before any action runs. The console CSP allows form submission
+  only to this server (`form-action 'self'`). Rollout planning and state changes stay on the
+  API or CLI.
+- No agent protocol, policy schema, server state schema or PostgreSQL schema change.
+- Documented in `ARCHITECTURE.md` §4.4, `SECURITY.md` §3.4, `THREAT_MODEL.md` TB1,
+  `AGENT_SPEC.md`, `README.md`, `DEPLOYMENT.md`, `COMPATIBILITY.md` §4.10 and `DEVELOPMENT.md`.
+
 ## Laboratory release 0.4.0-alpha.4 (published as GitHub prereleases, 2026-12-24)
 
 Release `0.4.0-alpha.4` is the laboratory release after `0.4.0-alpha.3`. It ships the three

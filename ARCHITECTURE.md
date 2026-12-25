@@ -138,12 +138,17 @@ the other.
 
 - `api`: `POST /api/v1/enroll`, `POST /api/v1/sync`, `POST /api/v1/admin/revoke`,
   `GET /healthz`, `GET /api/v1/devices`, the release and rollout endpoints of §9, and a
-  read-only server-rendered console at `/` with no external assets. The console renders the
+  server-rendered console at `/` with no external assets and no script. The console renders the
   fleet, the release decisions and the rollouts: each plan's waves with their targets,
   scheduled start, maintenance window closing time, state, installed count and the update
   failures the devices reported. Both sections read the same views the JSON endpoints return,
-  so a page and a script cannot report different wave states, and the page carries no form and
-  no script: approval and rollout decisions stay on the API.
+  so a page and a script cannot report different wave states. The console also carries plain
+  HTML write forms for the actions an operator may take from the page — assigning and
+  cancelling a `collect` job, recording a release approval or rejection, triaging a
+  vulnerability finding and approving a pending enrollment — and each form posts back to the
+  server, where the handler hands it to the same admin API handler with the same role,
+  device scope, actions-list check and audit record. Every form carries a per-account token;
+  a viewer sees no form, and rollout planning and state changes stay on the API or the CLI.
 - `cli` (`cmd/cscanner-cli`): the operator client over the same admin API. `release
   list|approve|reject`, `rollout list|show|plan|halt|resume|cancel`, `device
   group|ungroup|approve|revoke`, `job collect`, `policy drift`, `findings export` and `audit`
@@ -169,7 +174,11 @@ the other.
   An enrollment token with `require_approval` leaves its device pending until an admin
   approves it; the identity view shows `pending_approval`, the console marks the device
   pending approval, and sync and renewal refuse it with `device_pending_approval`. `/healthz` stays open for a load
-  balancer. The read surfaces are GET-only, so there is no session cookie and no CSRF surface.
+  balancer. There is no session cookie. Read surfaces are GET-only; the console's write forms
+  are POSTs back to the same server, each carrying a per-account token (an HMAC of the user
+  name keyed with the account's stored PBKDF2 hash) checked before the shared API handler
+  runs. A form post with a missing or wrong token is refused with `403 forbidden` and recorded
+  as `access.refused`, so another site cannot submit a form with the browser's credentials.
   Verification is bounded for the whole process: one PBKDF2 runs at a time, a request that
   cannot start one within two seconds is answered `503 busy` with `Retry-After` instead of
   being queued behind an unbounded backlog, and a successful verification is reused for sixty

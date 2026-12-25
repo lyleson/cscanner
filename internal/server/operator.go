@@ -22,8 +22,11 @@ import (
 // a navigation and answers a Basic challenge by itself; the password is verified
 // against the stored PBKDF2 hash in constant time.
 //
-// There is no session cookie and the console and device view are GET-only, so
-// there is nothing to steal outside the request and no CSRF surface. Verification
+// There is no session cookie. Read surfaces are GET-only; the console write
+// forms are POSTs with a per-account token (console_actions.go), checked before
+// the shared API handler runs, so another site cannot submit a form with the
+// browser's credentials and there is no cookie or token in a URL to steal.
+// Verification
 // is bounded for the whole process (accounts.Verifier), failures are counted per
 // attempted account and per peer address and lock the key out for a capped
 // cooldown, and a read is not an event: refused credentials and every

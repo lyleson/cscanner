@@ -117,7 +117,7 @@ cscanner/
 
 The server and agent build, run and talk to each other. Windows and Linux agents collect
 real inventory, patch state and configuration audit results from the endpoint, and the server stores it and serves
-a read-only console at `/`.
+an operator console at `/`.
 
 Implemented today:
 
@@ -140,7 +140,7 @@ Implemented today:
   its device is enrolled but stays pending (its sync and renewal are refused with
   `403 device_pending_approval`) until an admin approves it through
   `POST /api/v1/admin/device-approve`, audited as `device.approve`.
-- `GET /healthz`, `GET /api/v1/devices` (JSON) and `GET /` (read-only HTML console).
+- `GET /healthz`, `GET /api/v1/devices` (JSON) and `GET /` (HTML console).
   Filter the device table by platform, incomplete assessment, open findings, missing
   patches or pending reboot. Overview totals stay fleet-wide. Missing reports and
   incomplete catalogue verdicts count as incomplete assessments.
@@ -162,7 +162,9 @@ Implemented today:
   `GET /api/v1/admin/rollouts/{id}` shows each wave's progress and the devices that reported a
   failed update; a halt withholds the release from the whole channel. The console at `/`
   renders the decisions and each plan's waves — targets, scheduled start, maintenance window,
-  progress and failures — read-only; approving and planning stay on the API.
+  progress and failures — and offers write forms to assign or cancel a `collect` job, approve
+  or reject a release, triage a finding and approve a pending enrollment; rollout planning
+  stays on the API or the CLI.
 - Operator CLI: `cmd/cscanner-cli` is a client over the same admin API, so approving a
   release, planning or halting a rollout, setting a device group, approving a pending
   enrollment, revoking a device and
@@ -220,8 +222,9 @@ Implemented today:
   jobs appear in `GET /api/v1/devices`. An admin cancels a pending job with
   `POST /api/v1/admin/jobs/{id}/cancel` (audited as `job.cancel`), and a job whose window closes
   without a result expires automatically; neither is dispatched again. The console renders the
-  current policy assignments (fleet-wide and per-group, revision and publish time) read-only;
-  jobs are API-only for now and appear in `GET /api/v1/devices`. The device view and console
+  current policy assignments (fleet-wide and per-group, revision and publish time), shows each
+  device's jobs with forms to assign a `collect` job or cancel a pending one, and the same jobs
+  appear in `GET /api/v1/devices`. The device view and console
   compare each device's reported policy revision with the revision it is offered (`behind`,
   `ahead` or `current`), and the console filter `Policy drift` narrows the device table to
   drifted devices.
@@ -273,7 +276,8 @@ Implemented today:
   health at `GET /api/v1/admin/vuln-intel`, force a refresh with
   `POST /api/v1/admin/vuln-intel/refresh`, and triage findings with
   `POST /api/v1/admin/findings`; both writes are admin-only and audited. The console shows feed
-  health and the actual findings. An incomplete endpoint report or an unavailable, failed or
+  health and the actual findings, with forms to acknowledge, accept as an exception or reopen
+  a finding. An incomplete endpoint report or an unavailable, failed or
   stale feed marks the assessment incomplete and never clean, and never resolves existing
   findings. Detection tests and fixed acceptance criteria are in `DEVELOPMENT.md` §10
   increment 28.

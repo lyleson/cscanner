@@ -111,9 +111,18 @@ These are permanent requirements from the project's architectural mandates.
   and an `admin` or `viewer` role, presented as HTTP Basic credentials on every request and
   verified in constant time. An unknown user name costs the same PBKDF2 work as a wrong
   password. A `viewer` may read the console and `GET /api/v1/devices`; revoking a device or
-  assigning work requires `admin` and is otherwise `403 forbidden`. The read surfaces are
-  GET-only, so the credential rides the TLS connection rather than a session cookie, and
-  there is no CSRF surface. The hashing work one request can cause is bounded: one PBKDF2
+  assigning work requires `admin` and is otherwise `403 forbidden`. The credential rides the
+  TLS connection rather than a session cookie. Read surfaces are GET-only. The console's write
+  forms (assigning and cancelling collect jobs, release approval or rejection, finding triage
+  and pending enrollment approval) are POSTs back to the same server; every form carries a
+  per-account token, an HMAC of the user name keyed with the account's stored PBKDF2 hash. The
+  token is not a credential and reveals nothing about the hash; it is stable across server
+  instances that load the same account file and changes when the password changes. A form
+  post with a missing or wrong token is refused with `403 forbidden` and recorded as
+  `access.refused` before the shared API handler runs, so another site cannot submit a form
+  with the browser's credentials. An accepted form then goes through the same handler, role,
+  device scope, actions-list check and audit record as the JSON API, and the page's CSP allows
+  form submission only to this server (`form-action 'self'`) and carries no script. The hashing work one request can cause is bounded: one PBKDF2
   runs per process at a time, a request that cannot start one within two seconds is answered
   `503 busy` with `Retry-After` rather than queued, and a successful verification is reused
   for sixty seconds, keyed by an HMAC of the credentials under a per-process key and never by

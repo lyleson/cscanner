@@ -28,7 +28,11 @@ release `0.4.0-alpha.4` ships the three products together for controlled testing
 per-action scope for operator accounts (increment 59): an admin account in `users.json`
 may carry an optional `actions` list that limits it to the named administrative actions,
 and any other action is refused with the existing `403 forbidden` code. The agent protocol
-remains v1, server state schema stays 6 and every change is additive. MSI package version
+remains v1, server state schema stays 6 and every change is additive. After that release, the
+unreleased increment 60 adds console write forms (§4.10): the console at `/` posts job
+assignment and cancellation, release approval and rejection, finding triage and pending
+enrollment approval to operator-only form endpoints on the same server, with no agent protocol,
+policy schema or state schema change. MSI package version
 maps to `0.4.0.4` and RPM version maps to `0.4.0~alpha.4` for their package managers
 (DEVELOPMENT.md §4); the product version strings stay `0.4.0-alpha.4`. The earlier
 laboratory release `0.4.0-alpha.3` adds
@@ -293,6 +297,16 @@ agent wire type, policy schema, server state schema or PostgreSQL migration chan
 | Addition | Compatibility rule |
 | --- | --- |
 | Optional `actions` list on an operator account | An account without the field keeps its role's full behaviour, so an existing `users.json` is read unchanged. An unknown or duplicate action name is refused at load. A listed action gives an admin only those actions; an action outside the list is refused with the existing `403 forbidden` code, so no wire shape or error code changes. The list is a restriction and never grants an action to a `viewer`. |
+
+### 4.10 Console write forms (additive)
+
+Increment 60 lets the console record the actions an operator may take from the page. No agent
+wire type, policy schema, server state schema or PostgreSQL migration changes.
+
+| Addition | Compatibility rule |
+| --- | --- |
+| Operator-only form endpoints `POST /console/jobs`, `POST /console/jobs/cancel`, `POST /console/releases`, `POST /console/findings` and `POST /console/device-approve` | Server-rendered console form targets, not agent or JSON API routes. Each needs an operator account and the account's per-account form token; the handler then hands the submission to the same admin API handler, so validation, role, device scope, actions-list check and audit records are the API's own. Success answers `303 See Other` back to the console section; a refusal or failure re-renders the console with the API's status and message, and keeps the API's audit record (`access.refused` for a missing or wrong form token). No agent endpoint changes. |
+| Console CSP `form-action 'self'` (was `'none'`) | Form submission is allowed only back to this server; the page still carries no script (`default-src 'none'`). A viewer still sees no form. |
 
 ## 5. Deprecation and migration policy
 

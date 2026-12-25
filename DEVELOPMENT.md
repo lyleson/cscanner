@@ -769,6 +769,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 57 | Policy drift view: the device view (`GET /api/v1/devices`) compares the policy revision each device last reported holding with the revision the server offers it (`policy_state` is `current`, `behind`, `ahead` or `none` when no policy is published, with `policy_offered_revision`), computed on read; the console shows the state in a Policy column with a `Policy drift` filter, and `cscanner-cli policy drift` prints the drifted devices; both are read-only and write no audit record | done |
 | 58 | Findings export: read-only `GET /api/v1/admin/findings/export` returns the merged findings of the devices in the account's scope as JSON (`format=json`, the default) or CSV (`format=csv`), flattened with the device id, group, platform and OS; either role may read it, scoped accounts see only their devices, reading writes no audit record, and CSV cells that look like spreadsheet formulas are prefixed with an apostrophe; `cscanner-cli findings export [-format json|csv]` prints the same export | done |
 | 59 | Per-action operator account scope: an optional `actions` list on an admin account in `users.json` limits it to the named administrative actions (the audit action names: `device.revoke`, `device.approve`, `device.group`, `job.assign`, `job.cancel`, `finding.triage`, `release.approve`, `release.reject`, `rollout.start`, `rollout.halt`, `rollout.resume`, `rollout.cancel`, `vuln_intel.refresh`); any other action is refused with the existing `403 forbidden` code and recorded under the attempted action; unknown or duplicate names are refused at load; the list is a restriction and never grants an action to a viewer; an admin with no list keeps every action | done |
+| 60 | Console write actions: plain HTML forms on `/` (no script) for assigning and cancelling a `collect` job, recording a release approval or rejection, triaging a vulnerability finding and approving a pending enrollment; each form posts back to the server and is handed to the same admin API handler, so validation, role, device scope, actions-list check and audit records are identical; a per-account form token (HMAC of the user name keyed with the stored PBKDF2 hash) is checked before the action runs and a missing or wrong token is refused `403 forbidden` and recorded as `access.refused`; forms appear only for accounts allowed to take the action (a viewer sees none); CSP allows `form-action 'self'` | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and
@@ -1176,6 +1177,36 @@ stay out of scope. Covered by `TestAccountActionsScopeTheAccount`,
 `TestKnownActionsMatchTheAuditActions` (the list and the audit constants cannot drift
 apart) and `TestActionScopedAdminIsLimitedToItsActions`.
 
+Increment 60 gave the console the write actions the gap list named: jobs, approvals and
+triage. The console was read-only, and `ARCHITECTURE.md` §4.4 said approval and rollout
+decisions stay on the API. The page at `/` now carries plain HTML POST forms (no script) for
+assigning a `collect` job to a device, cancelling a pending job, recording a release approval
+or rejection, acknowledging, accepting as an exception or reopening a vulnerability finding,
+and approving a pending enrollment. Each form posts to `/console/jobs`,
+`/console/jobs/cancel`, `/console/releases`, `/console/findings` or
+`/console/device-approve`; the handler checks the per-account form token, builds the JSON
+request and hands it to the same admin API handler with the authenticated account in the
+request context. Validation, role, device scope, actions-list check and audit records are
+therefore the API's own, and the console adds no privilege. A success answers
+`303 See Other` back to the console section; a refusal or failure re-renders the console with
+the API's status and message, so the operator sees why nothing changed. Forms appear only
+for accounts whose role, device scope and actions list allow the action: a viewer, a scoped
+account on a fleet-wide section and an action-scoped admin without `job.assign` see no such
+form. The form token is an HMAC of the user name keyed with the account's stored PBKDF2
+hash, carried in the page body and the POST body only; it is stable across server instances
+that load the same `users.json`, changes when the password changes, and is not a credential.
+A form post with a missing or wrong token is refused with `403 forbidden` and recorded as
+`access.refused` before any action runs, which is what stops another site from submitting a
+form with the browser's Basic credentials. The console CSP changes from `form-action 'none'`
+to `form-action 'self'`, so forms can post only back to this server, and the page still
+carries no script. Rollout planning and state changes stay on the API or the CLI. No agent
+wire type, policy schema, server state schema or PostgreSQL schema changes. Covered by
+`TestConsoleOffersActionsOnlyToAccountsThatMayTakeThem`,
+`TestConsoleFormsPerformAuditedActions`, `TestConsoleFormsRefuseAMissingOrWrongToken`,
+`TestConsoleShowsTheReasonAnActionFailed`, `TestConsoleApprovesAPendingDevice`,
+`TestConsoleFormsNeedOperatorAccounts`, `TestConsoleFormTokenBindsTheAccount` and
+`TestViewerPostedConsoleFormIsRefusedAndAudited`.
+
 Increment 58 added the read-only findings export. Findings live in three per-device lists
 (agent findings, the patch assessment and the vulnerability assessment) and were only
 visible inside `GET /api/v1/devices`; an operator who needed a report had to flatten them
@@ -1318,8 +1349,9 @@ former item 3). The console at `/` now renders the release decisions and the rol
 the fleet: each channel's approved or rejected release with its hash, who decided it and when,
 and each plan with its state, its waves' targets, scheduled start, maintenance window closing
 time, state, installed count and the update failures the devices reported. Both sections read
-the same views the API returns, so a page and a script cannot disagree, and the page stays
-GET-only with no form and no script.
+the same views the API returns, so a page and a script cannot disagree, and the page stayed
+GET-only with no form and no script until increment 60 added write forms for jobs, release
+decisions, triage and device approval.
 
 Closed by increment 17, and so no longer a blocker: **sign-in throttling and lockout** (the
 former item 3). Failures are counted per attempted account and per peer address, five
@@ -1408,8 +1440,10 @@ targets (share, device ids, groups), its scheduled start, when its maintenance w
 its state (`pending`, `blocked`, `active`, `complete` or `closed`), how many of its devices
 report the release, and the update errors the devices logged. Both sections are built from the
 same `releaseView` and `rolloutView` the JSON endpoints use, so the page and the API cannot
-report different wave states. The console stays read-only: decisions and rollouts are still
-made through the API, and the page carries no form and no script. Covered by
+report different wave states. At that point the console was read-only: decisions and rollouts
+were still made through the API, and the page carried no form and no script (increment 60
+later added forms for jobs, release decisions, triage and device approval; rollout planning
+and state changes stay on the API or CLI). Covered by
 `TestConsoleShowsReleasesAndRollouts`, which reads the page as a viewer and asserts the
 decision, the plan, a closed wave and its window.
 

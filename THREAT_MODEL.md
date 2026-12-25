@@ -110,8 +110,13 @@ policy (`DEPLOYMENT.md` §5). One read scans at most 64 MiB and holds the trail'
 while it does, so either role can delay an audited action by at most one scan; that cost is
 the price of never reading a half-written record, and it is stated rather than left out. The
 read routes are GET-only and no session cookie exists, so
-there is no cookie to steal (row 1) and no mutating request to forge (row 2); a token in a URL
-or cookie is not part of the design. The hashing work one request can cause is bounded: one
+there is no cookie to steal (row 1). The console's write forms are POSTs back to this server
+with a per-account token (an HMAC of the user name keyed with the account's stored PBKDF2
+hash, carried in the page body and the POST body, never in a URL or cookie), checked before
+the shared API handler runs; the page's CSP sets `form-action 'self'` and disallows script.
+A form post without the account's token is refused `403` and recorded as `access.refused`
+(row 2), and an accepted form is validated, authorised and audited by the API handler itself
+(rows 3 and 6). The hashing work one request can cause is bounded: one
 verification runs at a time process-wide, a request waits at most two seconds before `503
 busy`, and a success is reused for sixty seconds.
 

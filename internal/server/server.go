@@ -272,6 +272,14 @@ func New(cfg Config) (*Server, error) {
 	// GET /api/v1/sync) is not swallowed by the console route and still gets its
 	// own 404 or 405.
 	mux.Handle("GET /{$}", s.operatorRoute(s.handleConsole))
+	// Console write forms post back to this server; each handler hands the
+	// submission to the same admin API handler the JSON endpoint uses, so the
+	// role, scope, actions-list check and audit record are identical.
+	mux.Handle("POST "+pathConsoleJobAssign, s.operatorRoute(s.handleConsoleJobAssign))
+	mux.Handle("POST "+pathConsoleJobCancel, s.operatorRoute(s.handleConsoleJobCancel))
+	mux.Handle("POST "+pathConsoleRelease, s.operatorRoute(s.handleConsoleRelease))
+	mux.Handle("POST "+pathConsoleFinding, s.operatorRoute(s.handleConsoleFinding))
+	mux.Handle("POST "+pathConsoleDeviceApprove, s.operatorRoute(s.handleConsoleDeviceApprove))
 	mux.Handle("GET "+v1.PathDevices, s.operatorRoute(s.handleDevices))
 	mux.HandleFunc("GET "+v1.PathCRL, s.handleCRL)
 	mux.HandleFunc("POST "+v1.PathEnroll, s.handleEnroll)

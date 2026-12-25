@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"cscanner/internal/accounts"
 	"cscanner/internal/audit"
 	"cscanner/internal/buildinfo"
 	"cscanner/internal/protocol"
@@ -17,8 +18,16 @@ import (
 
 // The console is server-rendered HTML with no external assets, so it works on
 // an air-gapped deployment and needs no build step or browser-side data access.
-// It is read-only: nothing here can change state or reach an endpoint.
+// Reading renders state; the write actions (collect jobs, release decisions,
+// finding triage and pending enrollment approval) are plain POST forms to this
+// server that hand the submission to the same API handler, authorization and
+// audit trail the JSON endpoint uses (console_actions.go). The page carries no
+// script. A viewer sees no forms, and every form carries a per-account token so
+// another site cannot submit it with the browser's credentials.
 var consoleTemplate = template.Must(template.New("console").Funcs(template.FuncMap{
+	// can reports whether the signed-in account may take an action; the
+	// template offers only actions the account is allowed to take.
+	"can": func(a accounts.Account, action string) bool { return a.AllowsAction(action) },
 	"ts": func(t time.Time) string {
 		if t.IsZero() {
 			return "never"
@@ -97,6 +106,15 @@ type consoleView struct {
 	// Scoped reports that the account is limited to particular device groups or
 	// devices, so the page shows only its devices and hides the fleet-wide sections.
 	Scoped bool
+	// Account is the authenticated operator. The template offers only the actions
+	// its role, device scope and actions list allow; a local server with no
+	// accounts has none, so it offers no forms.
+	Account accounts.Account
+	// CSRF is the per-account token every write form carries.
+	CSRF string
+	// ActionError is the reason a submitted form was not applied, shown above
+	// the page when the console re-renders a refused or failed action.
+	ActionError string
 }
 
 // totalsFor computes the console header counts over the devices the operator
@@ -172,9 +190,15 @@ func filterFleet(devices []deviceView, filter string) []deviceView {
 	return out
 }
 
-// handleConsole renders the read-only fleet, release and rollout view.
+// handleConsole renders the fleet, release, rollout and audit view, with the
+// write forms the signed-in account may use.
 func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	acct := operatorOrLocal(r)
+	s.writeConsole(w, http.StatusOK, s.buildConsoleView(r, acct))
+}
+
+// buildConsoleView computes everything the page renders for one account.
+func (s *Server) buildConsoleView(r *http.Request, acct accounts.Account) consoleView {
 	now := time.Now().UTC()
 	devices := s.deviceViews(acct)
 	totals := s.data.Totals()
@@ -191,6 +215,8 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		Retention:   audit.RetentionPolicy,
 		IntelHealth: s.vulnIntelHealth(now),
 		Scoped:      acct.Scoped(),
+		Account:     acct,
+		CSRF:        consoleCSRFToken(acct),
 	}
 	if !acct.Scoped() {
 		view.Releases = s.releaseViews()
@@ -229,15 +255,21 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		view.AuditDamaged = auditPart.Damaged
 		view.AuditTruncated = auditPart.Truncated
 	}
+	return view
+}
 
+// writeConsole sends one rendered console page. Form submission is limited to
+// this server (form-action 'self'): the write forms post back here and nowhere
+// else, and the page still carries no script.
+func (s *Server) writeConsole(w http.ResponseWriter, status int, view consoleView) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(status)
 	if err := consoleTemplate.Execute(w, view); err != nil {
 		s.log.Error("rendering console", "error", err)
 	}
@@ -369,6 +401,13 @@ const consoleHTML = `<!doctype html>
      break it rather than push the plan sideways. */
   .wave p { margin: .3rem 0 0; overflow-wrap: anywhere; }
   .empty { border: 1px dashed var(--line); border-radius: .5rem; padding: 2rem; text-align: center; color: var(--muted); }
+  /* Write forms are plain HTML with no script: one row of fields and a button. */
+  form.inline { display: inline; }
+  .formrow { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin-top: .4rem; }
+  .formrow input[type="text"] { font: inherit; padding: .25rem .45rem; border: 1px solid var(--line); border-radius: .35rem; background: transparent; color: inherit; max-width: 100%; }
+  form button { font: inherit; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .35rem; background: transparent; color: inherit; cursor: pointer; }
+  form button:hover, form button:focus-visible { border-color: currentColor; }
+  .action-error { border: 1px solid #b45309; border-radius: .5rem; padding: .75rem 1rem; margin-bottom: 1rem; }
   footer { margin-top: 3rem; color: var(--muted); font-size: .8rem; }
   @media (max-width: 44rem) {
     body { padding: 1.25rem 1rem 3rem; font-size: 14px; }
@@ -406,8 +445,9 @@ const consoleHTML = `<!doctype html>
 <body>
 <header>
   <h1>CScanner</h1>
-  <span class="sub">server <code>{{.Version}}</code> &middot; read-only view &middot; <span class="nowrap">{{ts .Now}}</span></span>
+  <span class="sub">server <code>{{.Version}}</code> &middot; operator console &middot; <span class="nowrap">{{ts .Now}}</span>{{if .Account.Username}} &middot; signed in as <span class="mono">{{.Account.Username}}</span> ({{.Account.Role}}){{end}}</span>
 </header>
+{{if .ActionError}}<p class="action-error" role="alert"><strong>The action was not done.</strong> <span class="wrap">{{.ActionError}}</span></p>{{end}}
 <nav aria-label="Console sections">
   <a href="#vulnerabilities">Vulnerabilities</a><a href="#devices">Devices</a>
   {{if not .Scoped}}<a href="#policy">Policy</a><a href="#releases">Releases</a><a href="#rollouts">Rollouts</a><a href="#audit">Audit trail</a>{{end}}
@@ -464,7 +504,18 @@ const consoleHTML = `<!doctype html>
       <td class="num" data-label="EPSS">{{if index .Finding.Evidence "epss_score"}}{{.Finding.EPSSScore}} ({{.Finding.EPSSPercentile}} pct){{else}}<span class="muted">not published</span>{{end}}</td>
       <td data-label="KEV">{{if .Finding.KEV}}<span class="badge warn">KEV</span>{{if .Finding.KEVDueDate}}<br><span class="muted nowrap">due {{.Finding.KEVDueDate}}</span>{{end}}{{else}}<span class="muted">no</span>{{end}}</td>
       <td data-label="Matched package"><span class="wrap">{{index .Finding.Evidence "packages"}}</span>{{with index .Finding.Evidence "installed"}}<br><span class="muted">installed {{.}}</span>{{end}}{{with index .Finding.Evidence "fixed"}} &middot; fixed {{.}}{{end}}{{with index .Finding.Evidence "advisories"}}<br><span class="muted">{{.}}</span>{{end}}</td>
-      <td data-label="Lifecycle"><span class="badge{{if ne .Finding.State "open"}} warn{{end}}">{{.Finding.State}}</span><br><span class="muted">{{.Triage}}{{if .Finding.ResolvedAt}} {{tsp .Finding.ResolvedAt}}{{end}}{{if .Finding.Reopens}} &middot; reopened {{.Finding.Reopens}}x{{end}}{{if .Finding.Note}}<br>{{.Finding.Note}}{{end}}</span></td>
+      <td data-label="Lifecycle"><span class="badge{{if ne .Finding.State "open"}} warn{{end}}">{{.Finding.State}}</span><br><span class="muted">{{.Triage}}{{if .Finding.ResolvedAt}} {{tsp .Finding.ResolvedAt}}{{end}}{{if .Finding.Reopens}} &middot; reopened {{.Finding.Reopens}}x{{end}}{{if .Finding.Note}}<br>{{.Finding.Note}}{{end}}</span>
+        {{if can $.Account "finding.triage"}}
+        <form method="post" action="/console/findings" class="formrow">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="device_id" value="{{.DeviceID}}">
+          <input type="hidden" name="identifier" value="{{.Finding.Identifier}}">
+          <input type="text" name="note" maxlength="500" placeholder="note (optional)" aria-label="Triage note for {{.Finding.Identifier}}">
+          {{if ne .Finding.State "resolved"}}<button type="submit" name="action" value="acknowledge">Acknowledge</button><button type="submit" name="action" value="exception">Exception</button>{{end}}
+          <button type="submit" name="action" value="reopen">Reopen</button>
+        </form>
+        {{end}}
+      </td>
       <td data-label="Last seen">{{ago .Finding.LastSeen}}<br><span class="muted nowrap">{{ts .Finding.LastSeen}}</span><br><span class="muted">first {{ts .Finding.FirstSeen}}</span></td>
     </tr>
   {{end}}
@@ -527,6 +578,18 @@ const consoleHTML = `<!doctype html>
 </div>
 {{else}}
 <p class="empty">No release decisions yet. An operator approves one release per channel and its exact package hash before any agent will install it.</p>
+{{end}}
+{{if and (not .Scoped) (or (can .Account "release.approve") (can .Account "release.reject"))}}
+<form method="post" action="/console/releases" class="formrow" aria-label="Record a release decision">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="text" name="channel" placeholder="channel (for example stable)" aria-label="Channel" required>
+  <input type="text" name="release" placeholder="release version" aria-label="Release version" required>
+  <input type="text" name="sha256" placeholder="package SHA-256 (needed to approve)" aria-label="Package SHA-256">
+  <input type="text" name="not_before" placeholder="not before, RFC3339 (optional)" aria-label="Not before">
+  <input type="text" name="reason" placeholder="reason (optional)" aria-label="Reason">
+  {{if can .Account "release.approve"}}<button type="submit" name="state" value="approved">Approve</button>{{end}}
+  {{if can .Account "release.reject"}}<button type="submit" name="state" value="rejected">Reject</button>{{end}}
+</form>
 {{end}}
 
 </section>
@@ -610,7 +673,7 @@ const consoleHTML = `<!doctype html>
   <thead>
     <tr>
       <th>Device</th><th>OS</th><th>Agent</th><th>Policy</th><th>Last seen</th>
-      <th>Patch state</th><th>Findings</th>
+      <th>Patch state</th><th>Findings</th><th>Jobs</th>
     </tr>
   </thead>
   <tbody>
@@ -622,6 +685,13 @@ const consoleHTML = `<!doctype html>
         {{if .Identity}}
           {{if .Identity.Revoked}}<br><span class="badge warn">revoked</span>
           {{else if .Identity.PendingApproval}}<br><span class="badge warn">pending approval</span>
+            {{if can $.Account "device.approve"}}
+            <form method="post" action="/console/device-approve" class="inline">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="device_id" value="{{.UUID}}">
+              <button type="submit">Approve</button>
+            </form>
+            {{end}}
           {{else}}<br><span class="badge">enrolled</span> <span class="muted">cert <span class="nowrap">{{ts .Identity.ExpiresAt}}</span></span>{{end}}
         {{else if $.Enrollment}}<br><span class="badge warn">unenrolled</span>{{end}}
       </td>
@@ -672,6 +742,31 @@ const consoleHTML = `<!doctype html>
             </div>
           </details>
         {{else}}<span class="muted">none</span>{{end}}
+      </td>
+      <td data-label="Jobs">
+        {{$device := .UUID}}
+        {{range .Jobs}}
+          <div>
+            <span class="mono">{{.Kind}}</span>
+            <span class="badge{{if eq .State "pending"}} warn{{end}}">{{.State}}</span>
+            {{if and (eq .State "pending") (can $.Account "job.cancel")}}
+            <form method="post" action="/console/jobs/cancel" class="inline">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="id" value="{{.ID}}">
+              <button type="submit">Cancel</button>
+            </form>
+            {{end}}
+            <br><span class="muted mono wrap">{{.ID}}</span>
+          </div>
+        {{else}}<span class="muted">none</span>{{end}}
+        {{if can $.Account "job.assign"}}
+        <form method="post" action="/console/jobs" class="formrow">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="device_id" value="{{$device}}">
+          <input type="hidden" name="kind" value="collect">
+          <button type="submit">Run collect</button>
+        </form>
+        {{end}}
       </td>
     </tr>
   {{end}}
@@ -742,6 +837,10 @@ const consoleHTML = `<!doctype html>
   Release decisions and rollout progress are shown exactly as the API reports
   them: a plan can only narrow the release its channel already approved, and a
   wave stops offering it when its maintenance window closes.
+  Console actions (collect jobs, release decisions, finding triage and pending
+  enrollment approval) post back to this server only, use the same handlers,
+  role, device scope and actions-list checks and audit records as the admin API,
+  and carry a per-account form token. A viewer sees no forms.
   The audit trail is shown as it was written, newest first: the server appends to
   it and never deletes, truncates or rewrites a record.
 </footer>

@@ -826,10 +826,15 @@ build: a build that cannot start at all is retried the same way and then left fa
 starts the very bytes that do not run.
 
 The console at `/` renders the current policy assignments (fleet-wide and per device group,
-with revision, schema version and publish time), release approval and rollouts read-only, from
+with revision, schema version and publish time), release approval and rollouts, from
 the same views the API returns: each channel's decision and each plan's waves with their targets, scheduled
-start, maintenance window closing time, state, progress and reported failures. Approving and
-planning stay on the API, so the page can read the rollout but cannot change it. The device
+start, maintenance window closing time, state, progress and reported failures. The console
+also carries write forms for the actions an admin account may take from the page — assigning
+and cancelling a `collect` job, recording a release approval or rejection, triaging a
+vulnerability finding and approving a pending enrollment — with a per-account form token and
+the same API handler, role, device scope, actions-list check and audit record as the JSON
+endpoints. A viewer sees no form. Rollout planning and state changes stay on the API or the
+CLI. The device
 table shows each device's policy drift — reported against offered revision, marked `behind`,
 `ahead` or `current` — and a `Policy drift` filter narrows the table to drifted devices;
 the CLI `policy drift` command prints the same rows. The merged findings of the devices in the

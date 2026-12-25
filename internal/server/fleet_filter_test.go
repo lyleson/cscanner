@@ -32,8 +32,9 @@ func TestFleetFilters(t *testing.T) {
 		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), tc.want) {
 			t.Errorf("filter %q: expected %q, status %d", tc.filter, tc.want, resp.StatusCode)
 		}
-		if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "form-action 'none'") {
-			t.Error("console form submission is not disabled")
+		csp := resp.Header.Get("Content-Security-Policy")
+		if !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "form-action 'self'") {
+			t.Errorf("console CSP %q does not block scripts and limit form submission to this server", csp)
 		}
 	}
 }
