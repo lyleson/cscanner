@@ -9,11 +9,11 @@ laboratory packages are approved for controlled testing and
 trusted signing is deferred to production. `DEVELOPMENT.md` §10 records the owner decisions
 and what remains for a production release. The `0.3.0-alpha.1` GitHub prereleases were published on
 2026-12-22 with the owner's explicit approval. The `0.4.0-alpha.1` GitHub prereleases were published on
-2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.2` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.3` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The next laboratory release, `0.4.0-alpha.4`, is prepared on 2026-12-24 with the owner's approval to publish (see below).
+2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.2` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.3` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.4` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval (see below).
 New public releases still need the owner's
 explicit approval.
 
-## Laboratory release 0.4.0-alpha.4 (prepared 2026-12-24)
+## Laboratory release 0.4.0-alpha.4 (published as GitHub prereleases, 2026-12-24)
 
 Release `0.4.0-alpha.4` is the laboratory release after `0.4.0-alpha.3`. It ships the three
 products together for controlled testing and adds increment 59: per-action scope for
@@ -21,6 +21,12 @@ operator accounts. Agent protocol stays v1, server state schema stays 6 and poli
 stays 1; the change is additive. MSI ProductVersion maps `0.4.0-alpha.4` to `0.4.0.4`; RPM
 Version maps it to `0.4.0~alpha.4`; Debian and the server image tag keep
 `0.4.0-alpha.4`. Unsigned laboratory build; trusted signing is still deferred to production.
+- Published with owner approval as three prereleases on the tags `server-v0.4.0-alpha.4`,
+  `win-agent-v0.4.0-alpha.4` and `linux-agent-v0.4.0-alpha.4`, all at commit `d5d816b`.
+  Assets are the exact unsigned CI bytes from workflow run 51557341826: the workflow artifact
+  zips, the MSI, `.deb`, `.rpm`, `RELEASE.txt`, `SHA256SUMS` (25 entries) and the acceptance
+  evidence. GitHub normalizes the `~` in the attached RPM asset name to `.`; the RPM bytes and
+  the artifact zip keep the original name. Nothing is signed.
 
 ### Per-action operator account scope (increment 59)
 

@@ -10,8 +10,8 @@ any release that alters a version relationship.
 
 | Axis | Where it appears | Current |
 | --- | --- | --- |
-| Management server version | `cscanner-server --version`, release tag `server-vX.Y.Z` | `0.4.0-alpha.4` (prepared laboratory release, 2026-12-24); `1.0.0` production target |
-| Windows agent version | Agent binary, API payload, tag `win-agent-vX.Y.Z` | `0.4.0-alpha.4` (prepared laboratory release, 2026-12-24); independent versioning thereafter |
+| Management server version | `cscanner-server --version`, release tag `server-vX.Y.Z` | `0.4.0-alpha.4` (published laboratory release, 2026-12-24); `1.0.0` production target |
+| Windows agent version | Agent binary, API payload, tag `win-agent-vX.Y.Z` | `0.4.0-alpha.4` (published laboratory release, 2026-12-24); independent versioning thereafter |
 | Linux agent version | Agent binary, API payload, tag `linux-agent-vX.Y.Z` | `0.4.0-alpha.4` (prepared laboratory release, 2026-12-24); independent versioning thereafter |
 | Agent protocol version | URL prefix `/api/vN`, payload field `protocol` | `1` |
 | Policy schema version | Policy document field `schema_version` | `1` |
