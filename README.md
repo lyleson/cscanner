@@ -7,8 +7,8 @@ remediating vulnerabilities and missing patches across Windows and Linux endpoin
 designed to run entirely inside the operator's own infrastructure, with no dependency on a
 hosted service.
 
-> **Status: laboratory release 0.4.0-alpha.5 (pre-alpha; prepared for owner-approved GitHub
-> prereleases on 2026-12-25; publication is recorded in CHANGELOG.md).**
+> **Status: laboratory release 0.4.0-alpha.5 (pre-alpha; published as GitHub prereleases on
+> 2026-12-25 with owner approval).**
 > Publisher, manufacturer and public-facing maintainer: **Kline** (maintainer email
 > pinlocknet@gmail.com). Production release target: `1.0.0`. Unsigned laboratory packages are approved
 > for controlled testing; trusted signing is deferred to production. Further public

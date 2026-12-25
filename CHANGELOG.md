@@ -9,11 +9,11 @@ laboratory packages are approved for controlled testing and
 trusted signing is deferred to production. `DEVELOPMENT.md` §10 records the owner decisions
 and what remains for a production release. The `0.3.0-alpha.1` GitHub prereleases were published on
 2026-12-22 with the owner's explicit approval. The `0.4.0-alpha.1` GitHub prereleases were published on
-2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.2` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.3` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.4` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The next laboratory release, `0.4.0-alpha.5`, is prepared on 2026-12-25 with the owner's approval to publish (see below).
+2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.2` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.3` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.4` GitHub prereleases were published on 2026-12-24 with the owner's explicit approval. The `0.4.0-alpha.5` GitHub prereleases were published on 2026-12-25 with the owner's explicit approval (see below).
 New public releases still need the owner's
 explicit approval.
 
-## Laboratory release 0.4.0-alpha.5 (prepared 2026-12-25)
+## Laboratory release 0.4.0-alpha.5 (published as GitHub prereleases, 2026-12-25)
 
 Release `0.4.0-alpha.5` is the laboratory release after `0.4.0-alpha.4`. It ships the three
 products together for controlled testing and adds increment 60: console write actions for
@@ -21,6 +21,12 @@ jobs, approvals and triage. Agent protocol stays v1, server state schema stays 6
 schema stays 1; the change is additive. MSI ProductVersion maps `0.4.0-alpha.5` to
 `0.4.0.5`; RPM Version maps it to `0.4.0~alpha.5`; Debian and the server image tag keep
 `0.4.0-alpha.5`. Unsigned laboratory build; trusted signing is still deferred to production.
+- Published with owner approval as three prereleases on the tags `server-v0.4.0-alpha.5`,
+  `win-agent-v0.4.0-alpha.5` and `linux-agent-v0.4.0-alpha.5`, all at commit `c25b7d7`.
+  Assets are the exact unsigned CI bytes from workflow run 51744860054: the workflow artifact
+  zips, the MSI, `.deb`, `.rpm`, `RELEASE.txt`, `SHA256SUMS` (27 entries) and the acceptance
+  evidence. GitHub normalizes the `~` in the attached RPM asset name to `.`; the RPM bytes and
+  the artifact zip keep the original name. Nothing is signed.
 
 ### Console write actions (increment 60)
 
