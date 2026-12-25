@@ -28,7 +28,11 @@ release `0.4.0-alpha.5` ships the three products together for controlled testing
 console write forms (§4.10, increment 60): the console at `/` posts job assignment and
 cancellation, release approval and rejection, finding triage and pending enrollment approval
 to operator-only form endpoints on the same server, with no agent protocol, policy schema
-or state schema change. MSI package
+or state schema change. After that release, the unreleased increment 61 adds agent-side
+maintenance windows (§4.11): policy schema 1 gains an optional `maintenance_window`
+(`not_before`, `not_after`) and the agent enforces it, together with the update directive's
+`not_before` and each job's own window, before running a job or checking for or installing
+an update, with no agent protocol, state schema or PostgreSQL change. MSI package
 version maps to `0.4.0.5` and RPM version maps to `0.4.0~alpha.5` for their package
 managers (DEVELOPMENT.md §4); the product version strings stay `0.4.0-alpha.5`. The earlier
 laboratory release `0.4.0-alpha.4` adds per-action scope for operator accounts
@@ -307,6 +311,17 @@ wire type, policy schema, server state schema or PostgreSQL migration changes.
 | --- | --- |
 | Operator-only form endpoints `POST /console/jobs`, `POST /console/jobs/cancel`, `POST /console/releases`, `POST /console/findings` and `POST /console/device-approve` | Server-rendered console form targets, not agent or JSON API routes. Each needs an operator account and the account's per-account form token; the handler then hands the submission to the same admin API handler, so validation, role, device scope, actions-list check and audit records are the API's own. Success answers `303 See Other` back to the console section; a refusal or failure re-renders the console with the API's status and message, and keeps the API's audit record (`access.refused` for a missing or wrong form token). No agent endpoint changes. |
 | Console CSP `form-action 'self'` (was `'none'`) | Form submission is allowed only back to this server; the page still carries no script (`default-src 'none'`). A viewer still sees no form. |
+
+### 4.11 Agent-side maintenance windows (additive)
+
+Increment 61 adds agent-side enforcement of maintenance windows and `not_before`. No agent
+protocol, state schema or PostgreSQL migration changes.
+
+| Addition | Compatibility rule |
+| --- | --- |
+| Policy document field `maintenance_window` (`not_before`, `not_after`) | Optional within policy schema 1. An older agent that does not know it refuses the whole document (fail closed, previous revision stays active), as for `modules.config`. Bounds are RFC 3339 UTC timestamps with `not_before <= not_after`; both are required. |
+| Update directive `not_before` | Already on the wire; the agent now refuses to check for or install an update before it and reports `blocked(window)`. Older agents ignore it, as before. |
+| Job `not_before`/`not_after`/`deadline` | Already on the wire; the agent now also skips a job while the active policy maintenance window is closed. Older agents keep their existing checks. |
 
 ## 5. Deprecation and migration policy
 

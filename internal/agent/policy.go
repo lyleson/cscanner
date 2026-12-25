@@ -230,6 +230,11 @@ func (a *Agent) activatePolicy(p *activePolicy) error {
 			a.log.Error("applying the policy retention window", "error", err)
 		}
 	}
+	a.maintenanceNotBefore, a.maintenanceNotAfter = time.Time{}, time.Time{}
+	if w := doc.MaintenanceWindow; w != nil {
+		a.maintenanceNotBefore = w.NotBefore.UTC()
+		a.maintenanceNotAfter = w.NotAfter.UTC()
+	}
 	if doc.Modules != nil {
 		if doc.Modules.Inventory != nil {
 			a.inventoryEnabled = *doc.Modules.Inventory
@@ -242,6 +247,45 @@ func (a *Agent) activatePolicy(p *activePolicy) error {
 		}
 	}
 	return nil
+}
+
+// maintenanceWindowOpen reports whether disruptive work may run at now under the
+// active policy's maintenance window. No window means always open.
+func (a *Agent) maintenanceWindowOpen(now time.Time) bool {
+	if a.maintenanceNotBefore.IsZero() && a.maintenanceNotAfter.IsZero() {
+		return true
+	}
+	if !a.maintenanceNotBefore.IsZero() && now.Before(a.maintenanceNotBefore) {
+		return false
+	}
+	if !a.maintenanceNotAfter.IsZero() && now.After(a.maintenanceNotAfter) {
+		return false
+	}
+	return true
+}
+
+// updateWindowBlock reports why an update must wait, if it must. A zero return
+// means the window is open.
+func (a *Agent) updateWindowBlock(now time.Time, directive *v1.UpdateDirective) (string, bool) {
+	if directive != nil && !directive.NotBefore.IsZero() && now.Before(directive.NotBefore) {
+		return "the release is not offered before " + directive.NotBefore.UTC().Format(time.RFC3339), true
+	}
+	if a.maintenanceWindowOpen(now) {
+		return "", false
+	}
+	if !a.maintenanceNotBefore.IsZero() && now.Before(a.maintenanceNotBefore) {
+		return "the policy maintenance window opens at " + a.maintenanceNotBefore.UTC().Format(time.RFC3339), true
+	}
+	return "the policy maintenance window closed at " + a.maintenanceNotAfter.UTC().Format(time.RFC3339), true
+}
+
+func (a *Agent) reportUpdateBlocked(reason string) {
+	if a.reportedUpdateBlock == reason {
+		return
+	}
+	a.reportedUpdateBlock = reason
+	a.log.Info("update blocked (window)", "reason", reason)
+	a.updateEvent("info", "update blocked (window): "+reason)
 }
 
 // fetchPolicy downloads one revision with a signed request, so the fetch is

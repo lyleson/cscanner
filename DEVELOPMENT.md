@@ -662,6 +662,22 @@ and [`UPGRADE.md`](UPGRADE.md) §3.
   `0.2.0-alpha.1` and `0.1.0-alpha.1` tags and releases stay unchanged. New public releases
   still need the owner's explicit approval.
 
+### Increment 61 — Agent-side maintenance windows (unreleased after 0.4.0-alpha.5)
+
+- Policy schema 1 gains an optional `maintenance_window` with `not_before` and `not_after`
+  (RFC 3339 UTC, `not_before <= not_after`). The field is additive within schema 1: an older
+  agent that does not know it refuses the whole document (fail closed, previous revision
+  stays active). The agent applies the window on policy activation and clears it when a later
+  revision omits it.
+- The agent enforces the window itself: a job is skipped while the policy window is closed,
+  and an update is not checked for or installed before the update directive's `not_before` or
+  outside the policy window; a blocked update is reported once as `blocked(window)` instead of
+  staging or installing. Automatic collection continues outside the window, so offline-first
+  collection and queueing are unchanged. A window that has closed stays closed until a new
+  policy revision replaces or removes it.
+- Agent protocol stays v1; server state schema stays 6 and policy schema stays 1; the change
+  is additive. No server, protocol or storage changes.
+
 ### Laboratory release 0.4.0-alpha.4 (prepared 2026-12-24; published as GitHub prereleases 2026-12-24)
 
 - Version `0.4.0-alpha.4` includes increment 59: per-action scope for operator accounts. An
@@ -796,6 +812,7 @@ Keep `ARCHITECTURE.md` §4.4 and `README.md` §5 accurate about what runs.
 | 58 | Findings export: read-only `GET /api/v1/admin/findings/export` returns the merged findings of the devices in the account's scope as JSON (`format=json`, the default) or CSV (`format=csv`), flattened with the device id, group, platform and OS; either role may read it, scoped accounts see only their devices, reading writes no audit record, and CSV cells that look like spreadsheet formulas are prefixed with an apostrophe; `cscanner-cli findings export [-format json|csv]` prints the same export | done |
 | 59 | Per-action operator account scope: an optional `actions` list on an admin account in `users.json` limits it to the named administrative actions (the audit action names: `device.revoke`, `device.approve`, `device.group`, `job.assign`, `job.cancel`, `finding.triage`, `release.approve`, `release.reject`, `rollout.start`, `rollout.halt`, `rollout.resume`, `rollout.cancel`, `vuln_intel.refresh`); any other action is refused with the existing `403 forbidden` code and recorded under the attempted action; unknown or duplicate names are refused at load; the list is a restriction and never grants an action to a viewer; an admin with no list keeps every action | done |
 | 60 | Console write actions: plain HTML forms on `/` (no script) for assigning and cancelling a `collect` job, recording a release approval or rejection, triaging a vulnerability finding and approving a pending enrollment; each form posts back to the server and is handed to the same admin API handler, so validation, role, device scope, actions-list check and audit records are identical; a per-account form token (HMAC of the user name keyed with the stored PBKDF2 hash) is checked before the action runs and a missing or wrong token is refused `403 forbidden` and recorded as `access.refused`; forms appear only for accounts allowed to take the action (a viewer sees none); CSP allows `form-action 'self'` | done |
+| 61 | Agent-side maintenance windows: policy schema 1 gains an optional `maintenance_window` (`not_before`, `not_after`, RFC 3339 UTC, `not_before <= not_after`); the agent applies it on policy activation and clears it when a later revision omits it; a job is skipped while the policy window is closed; an update is not checked for or installed before the update directive's `not_before` or outside the policy window, and is reported once as `blocked(window)`; automatic collection continues outside the window | done |
 
 Increment 29 added a shared PostgreSQL store without changing the `store.Backend`
 contract. `store.Postgres` keeps devices, enrollment tokens, policy, jobs, releases and

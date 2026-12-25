@@ -13,6 +13,21 @@ and what remains for a production release. The `0.3.0-alpha.1` GitHub prerelease
 New public releases still need the owner's
 explicit approval.
 
+## Unreleased (after 0.4.0-alpha.5)
+
+### Agent-side maintenance windows (increment 61)
+
+- Policy schema 1 gains an optional `maintenance_window` with `not_before` and `not_after`
+  (RFC 3339 UTC, `not_before <= not_after`). The field is additive within schema 1: an older
+  agent that does not know it refuses the whole document (fail closed, previous revision stays
+  active).
+- The agent applies the window on policy activation and clears it when a later revision omits
+  it. A job is skipped while the policy window is closed; an update is not checked for or
+  installed before the update directive's `not_before` or outside the policy window, and a
+  blocked update is reported once as `blocked(window)`. Automatic collection continues outside
+  the window. Agent protocol stays v1; server state schema stays 6 and policy schema stays 1;
+  no server, protocol or storage changes.
+
 ## Laboratory release 0.4.0-alpha.5 (published as GitHub prereleases, 2026-12-25)
 
 Release `0.4.0-alpha.5` is the laboratory release after `0.4.0-alpha.4`. It ships the three

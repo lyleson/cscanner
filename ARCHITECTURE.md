@@ -384,7 +384,7 @@ no independently downloadable executable plugin exists in the initial release.
 | `patch_state` | device id, kind (`kb`/`package`), os release/build/revision, products, installed, installed_truncated, missing, pending reboot, complete, collected_at | Supersedence is resolved on read against the catalogue, not stored per device |
 | `patch_entry` | id, kind, products, classification, severity, cves, supersedes, superseded_by, released_at, catalogue_version | Server-maintained catalogue; the `supersedes` DAG collapses cumulative updates (see §6.1) |
 | `os_release_baseline` | os_product, os_release, build_prefix, minimum_build, cycle_at, support_end, track | Expected build floor per release; makes a stale device visible even with no outstanding KB (see §6.1) |
-| `policy` | id, revision, schema_version, document, signature, status | Versioned, immutable once published |
+| `policy` | id, revision, schema_version, document, signature, status | Versioned, immutable once published; the document may carry an optional maintenance window (`not_before`, `not_after`) that the agent enforces itself |
 | `job` | id, device/group, kind, schedule, window, state, attempts | Retained with outcome for audit |
 | `release` | channel, version, sha256, state (approved/rejected), not_before, decided_at, decided_by | The channel's install pointer. Approval is a server decision; authenticity is a TUF decision |
 | `rollout` | id, channel, version, sha256, waves (percent, device ids, groups, promote_on_health, starts_after, window), starts_at, state (active/halted/cancelled), created_at, created_by | Narrows the channel's pointer wave by wave; progress and failures are derived from device reports, not stored |

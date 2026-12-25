@@ -169,6 +169,13 @@ type Agent struct {
 	// reportedUpdateVersion is the staged version already reported, so a staged
 	// update that is not installed does not queue the same log every sync.
 	reportedUpdateVersion string
+	// reportedUpdateBlock remembers the last blocked(window) reason reported, so a
+	// standing block does not queue the same log every sync.
+	reportedUpdateBlock string
+	// maintenanceNotBefore and maintenanceNotAfter are the active policy's
+	// maintenance window bounds. Both zero means no window is set.
+	maintenanceNotBefore time.Time
+	maintenanceNotAfter  time.Time
 	// pendingRestart is the install this process has to prove after a restart:
 	// set once at startup and cleared when it syncs or is rolled back.
 	pendingRestart *update.PendingRestart

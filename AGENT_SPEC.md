@@ -624,13 +624,14 @@ time value is not used to change local clocks.
   constraints before use.
 - Invalid or unverifiable policy is rejected atomically; the previous valid revision stays
   active and the rejection is reported.
-- Policy can configure: sync interval, update channel, queue retention and module enablement.
-  Policy MUST NOT be able to make the agent execute arbitrary commands or load unsigned code.
-- Not in this schema: schedules, maintenance windows, assessment profiles, resource limits and
-  logging level. They remain design targets (the recommended defaults are in §13 and the
-  agent's own flags), but no field carries them and the closed schema refuses a document that
-  names them rather than accepting a setting no code enforces. Adding one is a schema version
-  bump delivered only to agents that implement it.
+- Policy can configure: sync interval, update channel, queue retention, module enablement and
+  an optional maintenance window (not_before and not_after). Policy MUST NOT be able to make
+  the agent execute arbitrary commands or load unsigned code.
+- Not in this schema: recurring schedules, assessment profiles, resource limits and logging
+  level. They remain design targets (the recommended defaults are in §13 and the agent's own
+  flags), but no field carries them and the closed schema refuses a document that names them
+  rather than accepting a setting no code enforces. Adding one is a schema version bump
+  delivered only to agents that implement it.
 
 **As implemented in this build:** the server publishes policy from `-policy <file>` (the
 fleet-wide policy) or `-policy-group <group>=<file>` (repeatable, one policy per device group),
@@ -647,13 +648,20 @@ policy. The group is server-side metadata (set at enrollment from the token or b
 an agent cannot move itself to another policy. Policy fetch serves any current revision (fleet
 or group) by number; the sync response decides which revision a device must apply. The v1 schema is closed: it accepts
 only `schema_version`, `revision`, `issued_at`, `sync_interval_seconds` (60–86400),
-`update_channel` (`stable`/`beta`/`lts`), `retention_hours` (1–8760, or `-1` to disable) and
-`modules` (`inventory`, `patch`, `config`). Unknown fields and unknown schema versions are refused rather
-than partially applied. Applied settings reach the sync interval, update channel, queue retention
-and module enablement. No field can name a command, path or download. Configuration auditing is
-enabled by default and switched by `modules.config`; the optional field is additive within
-schema 1, and an older agent that does not know it refuses the whole document (fail closed,
-previous revision stays active).
+`update_channel` (`stable`/`beta`/`lts`), `retention_hours` (1–8760, or `-1` to disable),
+`modules` (`inventory`, `patch`, `config`) and an optional `maintenance_window` (`not_before`
+and `not_after`, RFC 3339 UTC timestamps with `not_before <= not_after`). Unknown fields and
+unknown schema versions are refused rather than partially applied. Applied settings reach the
+sync interval, update channel, queue retention, module enablement and the maintenance window.
+No field can name a command, path or download. Configuration auditing is enabled by default
+and switched by `modules.config`; the optional field is additive within schema 1, and an older
+agent that does not know it refuses the whole document (fail closed, previous revision stays
+active). The maintenance window is additive in the same way. While it is active the agent
+performs disruptive work — running an assigned job and checking for or installing an update —
+only inside `not_before`..`not_after`; outside it a job stays pending and an update reports
+`blocked(window)` instead of staging or installing. Automatic collection continues outside the
+window, so offline-first collection and queueing are unchanged. A window that has closed stays
+closed until a new policy revision replaces or removes it.
 
 The server also compares the revision a device last reported holding with the revision its sync
 response offers it. The device view (`GET /api/v1/devices`) carries the result as
@@ -671,7 +679,9 @@ it. Omitted window fields default to now, one hour later and the end of the wind
 must satisfy `not_before <= not_after <= deadline`.
 
 A sync response lists the jobs that are pending and inside their window for that device. The agent
-runs each job at most once by keeping one queued result per `job_id` and skipping a job whose
+checks the job's own `not_before`, `not_after` and `deadline` again and also skips a job while the
+active policy's maintenance window is closed, so the agent never runs work before its scheduling
+allows it. It runs each job at most once by keeping one queued result per `job_id` and skipping a job whose
 result is still unsent; after running one it syncs again immediately so the result does not wait a
 full interval. The result travels in `job_results` like any other queued item and is protected
 from queue pressure (§7.2). The server accepts a result only from the device the job was assigned
@@ -849,9 +859,11 @@ in `blocked(approval)`. Also not implemented: the packaging that
 installs the service definitions and
 starts the agent with `-service` (the systemd unit with its `Restart=` policy, the SCM service
 with its recovery actions; `DEVELOPMENT.md` §10), detached package signatures and OS package
-installers,
-and maintenance windows and `not_before` carried by policy or jobs (a rollout wave's window
-is enforced by the server withholding the directive, not by the agent on its own).
+installers. The agent now enforces the delivery window itself: it does not check for or install
+an update before the update directive's `not_before` or outside the policy maintenance window
+(`blocked(window)`), and it does not run a job outside its own window or the policy maintenance
+window. A rollout wave's window is still enforced by the server withholding the directive, and
+the agent-side checks are an additional defence, not a substitute.
 
 Root key rotation is implemented: a newer root is accepted only when it satisfies both the
 currently trusted root role's threshold and the new root role's own threshold, so the old

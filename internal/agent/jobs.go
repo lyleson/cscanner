@@ -37,6 +37,9 @@ func (a *Agent) runJobs(ctx context.Context, jobs []v1.Job) int {
 		if !job.Deadline.IsZero() && now.After(job.Deadline) {
 			continue
 		}
+		if !a.maintenanceWindowOpen(now) {
+			continue
+		}
 		if ctx.Err() != nil {
 			return ran
 		}

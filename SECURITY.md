@@ -62,7 +62,9 @@ These are permanent requirements from the project's architectural mandates.
   started, or has closed its maintenance window. A wave's targets — device ids, the groups an
   admin set on devices, or a share of the channel — its promotion on the health of the wave
   before it, and the end of its window decide only which devices see that pointer, so none of
-  them can substitute a release.
+  them can substitute a release. A policy maintenance window and the update directive's
+  `not_before` can only hold an update back: the agent enforces them itself and still requires
+  TUF verification and the approved release pointer, so they cannot authorise an install.
 - Production signing keys live on an offline/isolated signing workstation or HSM, separate
   from application credentials and infrastructure credentials.
 - Root metadata is threshold-signed, and a rotated root must satisfy both the currently

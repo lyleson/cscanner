@@ -41,6 +41,16 @@ type Modules struct {
 	Config    *bool `json:"config,omitempty"`
 }
 
+// MaintenanceWindow is the interval during which the agent may perform
+// disruptive work: running an assigned job and checking for or installing an
+// update. Both bounds are RFC 3339 UTC timestamps and the window must satisfy
+// not_before <= not_after. A nil pointer means no maintenance window is set,
+// so disruptive work is not restricted by it.
+type MaintenanceWindow struct {
+	NotBefore time.Time `json:"not_before"`
+	NotAfter  time.Time `json:"not_after"`
+}
+
 // Document is a policy revision. Zero means "unset" for the optional tunables;
 // Revision and SchemaVersion are always required.
 type Document struct {
@@ -50,8 +60,9 @@ type Document struct {
 	SyncIntervalSeconds int        `json:"sync_interval_seconds,omitempty"`
 	UpdateChannel       string     `json:"update_channel,omitempty"`
 	// RetentionHours is the local non-finding retention; -1 disables it.
-	RetentionHours int      `json:"retention_hours,omitempty"`
-	Modules        *Modules `json:"modules,omitempty"`
+	RetentionHours    int                `json:"retention_hours,omitempty"`
+	Modules           *Modules           `json:"modules,omitempty"`
+	MaintenanceWindow *MaintenanceWindow `json:"maintenance_window,omitempty"`
 }
 
 // Parse decodes and validates a policy document. Unknown fields are refused, so
@@ -89,6 +100,17 @@ func Parse(raw []byte) (Document, error) {
 		(doc.RetentionHours < 1 || doc.RetentionHours > MaxRetentionHours) {
 		return Document{}, fmt.Errorf("policy retention_hours %d is outside 1..%d (or -1 to disable)",
 			doc.RetentionHours, MaxRetentionHours)
+	}
+	if w := doc.MaintenanceWindow; w != nil {
+		if w.NotBefore.IsZero() {
+			return Document{}, errors.New("policy maintenance_window requires not_before")
+		}
+		if w.NotAfter.IsZero() {
+			return Document{}, errors.New("policy maintenance_window requires not_after")
+		}
+		if w.NotAfter.Before(w.NotBefore) {
+			return Document{}, errors.New("policy maintenance_window must satisfy not_before <= not_after")
+		}
 	}
 	return doc, nil
 }

@@ -144,6 +144,15 @@ func (a *Agent) checkForUpdate(ctx context.Context, directive *v1.UpdateDirectiv
 		}
 		check = a.updateClient.CheckApproved
 	}
+	// Disruptive work only happens inside the release's and the policy's windows.
+	// The check is an additional defence: the server already withholds the
+	// directive outside them, and a blocked update is reported once rather than
+	// retried every sync.
+	if reason, blocked := a.updateWindowBlock(time.Now().UTC(), directive); blocked {
+		a.reportUpdateBlocked(reason)
+		return
+	}
+	a.reportedUpdateBlock = ""
 	var approved *update.Approval
 	if directive != nil && directive.Release != "" {
 		approved = &update.Approval{

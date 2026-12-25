@@ -8,7 +8,21 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestParseMaintenanceWindow(t *testing.T) {
+	doc, err := Parse([]byte(`{"schema_version":1,"revision":1,"maintenance_window":{"not_before":"2026-11-23T22:00:00Z","not_after":"2026-11-24T02:00:00Z"}}`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if doc.MaintenanceWindow == nil || !doc.MaintenanceWindow.NotBefore.Equal(time.Date(2026, 11, 23, 22, 0, 0, 0, time.UTC)) {
+		t.Errorf("not_before = %v, want 2026-11-23T22:00:00Z", doc.MaintenanceWindow)
+	}
+	if doc.MaintenanceWindow == nil || !doc.MaintenanceWindow.NotAfter.Equal(time.Date(2026, 11, 24, 2, 0, 0, 0, time.UTC)) {
+		t.Errorf("not_after = %v, want 2026-11-24T02:00:00Z", doc.MaintenanceWindow)
+	}
+}
 
 func TestParseAcceptsADocumentedPolicy(t *testing.T) {
 	doc, err := Parse([]byte(`{
@@ -51,6 +65,10 @@ func TestParseRejectsInvalidPolicy(t *testing.T) {
 		{"unknown channel", `{"schema_version": 1, "revision": 1, "update_channel": "nightly"}`, "update_channel"},
 		{"bad retention", `{"schema_version": 1, "revision": 1, "retention_hours": -5}`, "retention_hours"},
 		{"unknown module field", `{"schema_version": 1, "revision": 1, "modules": {"shell": true}}`, "shell"},
+		{"window missing not_before", `{"schema_version": 1, "revision": 1, "maintenance_window": {"not_after": "2026-11-24T02:00:00Z"}}`, "not_before"},
+		{"window missing not_after", `{"schema_version": 1, "revision": 1, "maintenance_window": {"not_before": "2026-11-23T22:00:00Z"}}`, "not_after"},
+		{"window inverted", `{"schema_version": 1, "revision": 1, "maintenance_window": {"not_before": "2026-11-24T02:00:00Z", "not_after": "2026-11-23T22:00:00Z"}}`, "not_before <= not_after"},
+		{"window unknown field", `{"schema_version": 1, "revision": 1, "maintenance_window": {"not_before": "2026-11-23T22:00:00Z", "not_after": "2026-11-24T02:00:00Z", "cron": "*"}}`, "cron"},
 		{"two objects", `{"schema_version": 1, "revision": 1} {}`, "exactly one JSON object"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
