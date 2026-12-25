@@ -1,7 +1,7 @@
 # Continuous integration: the tests and the reproducible release build, so neither
 # depends on one developer machine (DEVELOPMENT.md section 4 and 8).
 #
-# This builds the laboratory release 0.4.0-alpha.4 packages and acceptance evidence,
+# This builds the laboratory release 0.4.0-alpha.5 packages and acceptance evidence,
 # and uploads them as workflow artifacts. It does not tag a product, sign anything,
 # publish a release or create a public release: those steps still need the owner's
 # approval (DEVELOPMENT.md section 10).
@@ -146,7 +146,7 @@ jobs:
         run: bash scripts/test-package-release.sh
       - name: Build the laboratory release binaries
         env:
-          VERSION: "0.4.0-alpha.4"
+          VERSION: "0.4.0-alpha.5"
         run: bash scripts/build-release.sh
       # A build that produced no binaries, or a checksum file that does not match
       # them, is a failed release build. Nothing is published.
@@ -159,14 +159,14 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: cscanner-lab-0.4.0-alpha.4-binaries
+          name: cscanner-lab-0.4.0-alpha.5-binaries
           path: dist/release/
 
   linux-packages:
     name: Linux lab packages
     runs-on: ubuntu-latest
     env:
-      VERSION: "0.4.0-alpha.4"
+      VERSION: "0.4.0-alpha.5"
       EVIDENCE_DIR: "dist/acceptance"
     steps:
       - uses: actions/checkout@v4
@@ -195,8 +195,8 @@ jobs:
             echo "# lab edit" >> /etc/cscanner/agent.conf
             install -d -m 0700 /var/lib/cscanner-agent
             echo retained > /var/lib/cscanner-agent/marker
-            dpkg -i /packages/cscanner-agent_0.4.0-alpha.4_amd64.deb
-            test "$(dpkg-query -W -f="\${Version}" cscanner-agent)" = 0.4.0-alpha.4
+            dpkg -i /packages/cscanner-agent_0.4.0-alpha.5_amd64.deb
+            test "$(dpkg-query -W -f="\${Version}" cscanner-agent)" = 0.4.0-alpha.5
             grep -Fx "# lab edit" /etc/cscanner/agent.conf
             test "$(stat -c %a /etc/cscanner/agent.conf)" = 600
             dpkg -r cscanner-agent
@@ -209,7 +209,7 @@ jobs:
       - name: Write DEB package evidence
         run: |
           mkdir -p "$EVIDENCE_DIR"
-          deb="dist/cscanner-agent_0.4.0-alpha.4_amd64.deb"
+          deb="dist/cscanner-agent_0.4.0-alpha.5_amd64.deb"
           hash=$(sha256sum "$deb" | awk '{print $1}')
           cat >"$EVIDENCE_DIR/linux-deb-package.md" <<EOF
           # Linux DEB package acceptance evidence
@@ -219,21 +219,21 @@ jobs:
           | Check | Observed | Pass |
           | --- | --- | --- |
           | DEB SHA-256 | \`$hash\` | Pass |
-          | Install, upgrade, remove and purge in debian:bookworm-slim | exit 0; version 0.4.0-alpha.4, config edit kept, state retained | Pass |
+          | Install, upgrade, remove and purge in debian:bookworm-slim | exit 0; version 0.4.0-alpha.5, config edit kept, state retained | Pass |
           EOF
           cat "$EVIDENCE_DIR/linux-deb-package.md"
       - uses: actions/upload-artifact@v4
         with:
-          name: cscanner-lab-0.4.0-alpha.4-linux
+          name: cscanner-lab-0.4.0-alpha.5-linux
           path: |
-            dist/cscanner-agent_0.4.0-alpha.4_amd64.deb
+            dist/cscanner-agent_0.4.0-alpha.5_amd64.deb
             dist/acceptance/
 
   rpm:
     name: Fedora RPM
     runs-on: ubuntu-latest
     env:
-      VERSION: "0.4.0-alpha.4"
+      VERSION: "0.4.0-alpha.5"
       EVIDENCE_DIR: "dist/acceptance"
     steps:
       - uses: actions/checkout@v4
@@ -247,7 +247,7 @@ jobs:
       # Git checkout, so the embedded agent is bit-for-bit identical.
       - name: Build release binaries for payload comparison
         env:
-          VERSION: "0.4.0-alpha.4"
+          VERSION: "0.4.0-alpha.5"
         run: bash scripts/build-release.sh
       - name: Build RPM with Fedora systemd macros
         run: |
@@ -275,7 +275,7 @@ jobs:
             bash packaging/linux/build-rpm.sh
             set -- dist/*.rpm
             test "$#" = 1
-            test "$(rpm -qp --queryformat "%{VERSION}" "$1")" = "0.4.0~alpha.4"
+            test "$(rpm -qp --queryformat "%{VERSION}" "$1")" = "0.4.0~alpha.5"
             rpm -qlp "$1" | grep -Fx /usr/libexec/cscanner/cscanner-agent
             rpm -qp --scripts "$1" > /tmp/scriptlets
             if grep -F "%systemd_" /tmp/scriptlets; then exit 1; fi
@@ -290,19 +290,19 @@ jobs:
             echo "# lab edit" >> /etc/cscanner/agent.conf
             install -d -m 0700 /var/lib/cscanner-agent
             echo retained > /var/lib/cscanner-agent/marker
-            dnf upgrade -y ./dist/cscanner-agent-0.4.0~alpha.4-*.rpm
-            test "$(rpm -q --queryformat "%{VERSION}" cscanner-agent)" = "0.4.0~alpha.4"
+            dnf upgrade -y ./dist/cscanner-agent-0.4.0~alpha.5-*.rpm
+            test "$(rpm -q --queryformat "%{VERSION}" cscanner-agent)" = "0.4.0~alpha.5"
             grep -Fx "# lab edit" /etc/cscanner/agent.conf
             test "$(stat -c %a /etc/cscanner/agent.conf)" = 600
             rpm -e cscanner-agent
             test ! -e /usr/libexec/cscanner/cscanner-agent
             grep -Fx retained /var/lib/cscanner-agent/marker
-            cp dist/cscanner-agent-0.4.0~alpha.4-*.rpm /out/
+            cp dist/cscanner-agent-0.4.0~alpha.5-*.rpm /out/
           '
       - name: Write RPM package evidence
         run: |
           mkdir -p "$EVIDENCE_DIR"
-          rpm=$(ls dist/cscanner-agent-0.4.0~alpha.4-*.rpm)
+          rpm=$(ls dist/cscanner-agent-0.4.0~alpha.5-*.rpm)
           hash=$(sha256sum "$rpm" | awk '{print $1}')
           cat >"$EVIDENCE_DIR/linux-rpm-package.md" <<EOF
           # Linux RPM package acceptance evidence
@@ -312,22 +312,22 @@ jobs:
           | Check | Observed | Pass |
           | --- | --- | --- |
           | RPM SHA-256 | \`$hash\` | Pass |
-          | Package version | \`0.4.0~alpha.4\` (SemVer \`0.4.0-alpha.4\` mapped for RPM) | Pass |
-          | Install, upgrade and remove in fedora:latest | exit 0; version 0.4.0~alpha.4, config edit kept, state retained | Pass |
+          | Package version | \`0.4.0~alpha.5\` (SemVer \`0.4.0-alpha.5\` mapped for RPM) | Pass |
+          | Install, upgrade and remove in fedora:latest | exit 0; version 0.4.0~alpha.5, config edit kept, state retained | Pass |
           EOF
           cat "$EVIDENCE_DIR/linux-rpm-package.md"
       - uses: actions/upload-artifact@v4
         with:
-          name: cscanner-lab-0.4.0-alpha.4-rpm
+          name: cscanner-lab-0.4.0-alpha.5-rpm
           path: |
-            dist/cscanner-agent-0.4.0~alpha.4-*.rpm
+            dist/cscanner-agent-0.4.0~alpha.5-*.rpm
             dist/acceptance/
 
   server-image:
     name: Server image smoke test
     runs-on: ubuntu-latest
     env:
-      VERSION: "0.4.0-alpha.4"
+      VERSION: "0.4.0-alpha.5"
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f packaging/server/Dockerfile --build-arg VERSION="$VERSION" -t "cscanner-server:$VERSION" .
@@ -367,14 +367,14 @@ jobs:
           cat dist/acceptance/server-image.md
       - uses: actions/upload-artifact@v4
         with:
-          name: cscanner-lab-0.4.0-alpha.4-server-image
+          name: cscanner-lab-0.4.0-alpha.5-server-image
           path: dist/acceptance/
 
   windows-msi:
     name: Unsigned lab MSI
     runs-on: windows-latest
     env:
-      VERSION: "0.4.0-alpha.4"
+      VERSION: "0.4.0-alpha.5"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -401,9 +401,9 @@ jobs:
           ./scripts/acceptance-windows-msi.ps1 -Msi "dist/cscanner-agent-$env:VERSION-x64.msi" -Version $env:VERSION -EvidenceDir dist/acceptance
       - uses: actions/upload-artifact@v4
         with:
-          name: cscanner-lab-0.4.0-alpha.4-windows
+          name: cscanner-lab-0.4.0-alpha.5-windows
           path: |
-            dist/cscanner-agent-0.4.0-alpha.4-x64.msi
+            dist/cscanner-agent-0.4.0-alpha.5-x64.msi
             dist/acceptance/
 
   service-recovery:
@@ -438,12 +438,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: lab-artifacts
-          pattern: cscanner-lab-0.4.0-alpha.4-*
+          pattern: cscanner-lab-0.4.0-alpha.5-*
       - name: Assemble and verify the laboratory release manifest
-        run: bash scripts/assemble-lab-manifest.sh lab-artifacts 0.4.0-alpha.4
+        run: bash scripts/assemble-lab-manifest.sh lab-artifacts 0.4.0-alpha.5
       - uses: actions/upload-artifact@v4
         with:
-          name: cscanner-lab-0.4.0-alpha.4-release-manifest
+          name: cscanner-lab-0.4.0-alpha.5-release-manifest
           path: |
             lab-artifacts/SHA256SUMS
             lab-artifacts/RELEASE.txt

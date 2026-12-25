@@ -10,9 +10,9 @@ any release that alters a version relationship.
 
 | Axis | Where it appears | Current |
 | --- | --- | --- |
-| Management server version | `cscanner-server --version`, release tag `server-vX.Y.Z` | `0.4.0-alpha.4` (published laboratory release, 2026-12-24); `1.0.0` production target |
-| Windows agent version | Agent binary, API payload, tag `win-agent-vX.Y.Z` | `0.4.0-alpha.4` (published laboratory release, 2026-12-24); independent versioning thereafter |
-| Linux agent version | Agent binary, API payload, tag `linux-agent-vX.Y.Z` | `0.4.0-alpha.4` (prepared laboratory release, 2026-12-24); independent versioning thereafter |
+| Management server version | `cscanner-server --version`, release tag `server-vX.Y.Z` | `0.4.0-alpha.5` (prepared laboratory release, 2026-12-25); `1.0.0` production target |
+| Windows agent version | Agent binary, API payload, tag `win-agent-vX.Y.Z` | `0.4.0-alpha.5` (prepared laboratory release, 2026-12-25); independent versioning thereafter |
+| Linux agent version | Agent binary, API payload, tag `linux-agent-vX.Y.Z` | `0.4.0-alpha.5` (prepared laboratory release, 2026-12-25); independent versioning thereafter |
 | Agent protocol version | URL prefix `/api/vN`, payload field `protocol` | `1` |
 | Policy schema version | Policy document field `schema_version` | `1` |
 | Update metadata version | TUF metadata `spec_version` / metadata versions | TUF 1.0.x |
@@ -24,18 +24,18 @@ any release that alters a version relationship.
 
 Server, Windows agent and Linux agent versions are independent. Protocol, policy schema,
 inventory schema and update metadata versions are the *contract* between them. The laboratory
-release `0.4.0-alpha.4` ships the three products together for controlled testing. It adds
-per-action scope for operator accounts (increment 59): an admin account in `users.json`
-may carry an optional `actions` list that limits it to the named administrative actions,
-and any other action is refused with the existing `403 forbidden` code. The agent protocol
-remains v1, server state schema stays 6 and every change is additive. After that release, the
-unreleased increment 60 adds console write forms (§4.10): the console at `/` posts job
-assignment and cancellation, release approval and rejection, finding triage and pending
-enrollment approval to operator-only form endpoints on the same server, with no agent protocol,
-policy schema or state schema change. MSI package version
-maps to `0.4.0.4` and RPM version maps to `0.4.0~alpha.4` for their package managers
-(DEVELOPMENT.md §4); the product version strings stay `0.4.0-alpha.4`. The earlier
-laboratory release `0.4.0-alpha.3` adds
+release `0.4.0-alpha.5` ships the three products together for controlled testing. It adds
+console write forms (§4.10, increment 60): the console at `/` posts job assignment and
+cancellation, release approval and rejection, finding triage and pending enrollment approval
+to operator-only form endpoints on the same server, with no agent protocol, policy schema
+or state schema change. MSI package
+version maps to `0.4.0.5` and RPM version maps to `0.4.0~alpha.5` for their package
+managers (DEVELOPMENT.md §4); the product version strings stay `0.4.0-alpha.5`. The earlier
+laboratory release `0.4.0-alpha.4` adds per-action scope for operator accounts
+(increment 59): an admin account in `users.json` may carry an optional `actions` list that
+limits it to the named administrative actions, and any other action is refused with the
+existing `403 forbidden` code. The agent protocol remains v1, server state schema stays 6
+and every change is additive. The earlier laboratory release `0.4.0-alpha.3` adds
 the read-only findings export (increment 58): `GET /api/v1/admin/findings/export` returns
 the merged findings as JSON or CSV, and `cscanner-cli findings export` prints the same
 export. The agent protocol remains v1, server state schema stays 6 and every change is
